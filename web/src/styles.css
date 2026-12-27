@@ -116,7 +116,7 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 
 /* shell: title bar, rail and folders lie on the desk, everything one works on is a sheet on top of it */
 .app { display: grid; grid-template: var(--bar) minmax(0, 1fr) / 80px minmax(0, 1fr); height: 100%; padding-block-end: var(--gap); padding-inline-end: var(--gap); }
-.app.bare { grid-template-columns: minmax(0, 1fr); padding: 0; }
+.app.bare { --rail: var(--gap); grid-template-columns: minmax(0, 1fr); padding: 0; }
 .bar { grid-column: 1 / -1; display: grid; grid-template-columns: 80px minmax(0, 1fr) minmax(240px, 580px) minmax(0, 1fr); align-items: center; margin-inline-end: calc(var(--gap) * -1); padding-bottom: 2px; -webkit-app-region: drag; user-select: none;
   /* The buttons of the system are on the left or on the right, whatever the direction of the text. */
   padding-left: env(titlebar-area-x, 0px); padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
@@ -276,15 +276,15 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 /* compose */
 .compose { position: fixed; z-index: 20; inset-inline-end: 20px; bottom: 20px; display: flex; flex-direction: column; width: min(720px, calc(100vw - 36px)); height: min(700px, calc(100vh - var(--bar) - 28px)); border-radius: 18px; background: var(--raised); box-shadow: var(--shadow); animation: rise .28s var(--out); --from: 24px; }
 /* Large: a workspace of its own that covers the page but neither title bar nor rail; replies share it with the original. */
-.compose-desk { position: fixed; z-index: 19; inset-block: var(--bar) 0; inset-inline: 80px 0; padding-block-end: var(--gap); padding-inline-end: var(--gap); background: var(--desk); }
+.compose-desk { position: fixed; z-index: 19; inset-block: var(--bar) 0; inset-inline: var(--rail, 80px) 0; padding-block-end: var(--gap); padding-inline-end: var(--gap); background: var(--desk); }
 .app:has(> .compose-desk) > :is(.page, .mail) { visibility: hidden; }
-.compose.large { inset-block: var(--bar) var(--gap); inset-inline: 80px var(--gap); width: auto; height: auto; border-radius: var(--sheet); background: var(--paper); box-shadow: var(--edge); --from: 10px; }
+.compose.large { inset-block: var(--bar) var(--gap); inset-inline: var(--rail, 80px) var(--gap); width: auto; height: auto; border-radius: var(--sheet); background: var(--paper); box-shadow: var(--edge); --from: 10px; }
 .compose.large > :is(header, .compose-fields, .compose-scroll, .files, .wishes, .toolbar, footer) { width: 100%; max-width: 900px; margin-inline: auto; }
 .original { display: none; }
 @media (min-width: 1000px) {
   .original { display: block; width: calc(46% - var(--gap)); height: 100%; overflow: auto; padding: 22px 26px; border-radius: var(--sheet); background: var(--paper); box-shadow: var(--edge); animation: rise .28s var(--out); }
   .original .subject { font-size: 20px; } .original .message > header { flex-wrap: wrap; } .original .message > header time { order: 3; flex-basis: 100%; padding-inline-start: 50px; margin-top: -10px; }
-  .compose.large.paired { inset-inline-start: calc(80px + (100vw - 80px - var(--gap)) * .46); }
+  .compose.large.paired { inset-inline-start: calc(var(--rail, 80px) + (100vw - var(--rail, 80px) - var(--gap)) * .46); }
 }
 .drop-hint { position: absolute; z-index: 6; inset: 0; padding: 8px; border-radius: inherit; background: color-mix(in oklab, var(--raised) 75%, transparent); display: flex; flex-direction: column; gap: 8px; color: var(--plum); font-weight: 600; } .drop-hint > div { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; border: 2px dashed; border-radius: 12px; background: color-mix(in oklab, var(--tint) 92%, transparent); } .drop-hint > .into { flex: 2.4; } .drop-hint svg { pointer-events: none; }
 .compose > header { display: flex; align-items: center; gap: 2px; padding: 10px 10px 4px; padding-inline-start: 20px; } .compose > header h2 { font-size: 14px; font-weight: 650; color: var(--soft); } .compose > header small { margin-inline-start: 4px; animation: rise .2s var(--out); --from: 3px; } .compose > header small::before { content: '· '; }

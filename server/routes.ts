@@ -217,6 +217,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.post('/api/outbox/:id/cancel', (req) => ({ payload: outbox.cancel(params.parse(req.params).id) }));
   app.post('/api/outbox/:id/retry', (req) => { outbox.retry(params.parse(req.params).id); return ok; });
   app.get('/api/drafts', () => drafts.list());
+  app.get('/api/drafts/:id', (req) => drafts.get(params.parse(req.params).id));
   app.post('/api/drafts', (req) => {
     const b = z.object({ id: nullableId, payload: composeShape, done: z.boolean().default(false) }).parse(req.body);
     return { id: drafts.save(b.id, b.payload, b.done) };
