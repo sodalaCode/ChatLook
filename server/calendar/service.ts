@@ -102,6 +102,11 @@ export class CalendarService {
       this.#exclude(r, occurrenceStart);
       return this.create({ ...e, rrule: null }, r.invite_account_id);
     }
+    if (r.rrule && occurrenceStart !== null && !!r.all_day === e.allDay) {
+      // The form shows one date of the series; what it was moved by applies to the start of the series.
+      const by = localDiff(this.#local(occurrenceStart, r), e.start), length = localDiff(e.start, e.end), start = addLocal(r.start_local, by);
+      e = { ...e, start, end: addLocal(start, length) };
+    }
     const before = JSON.parse(r.attendees) as Attendee[];
     const attendees = e.attendees.map((a) => ({ ...a, status: before.find((b) => b.address.toLowerCase() === a.address.toLowerCase())?.status ?? 'needs-action' as const }));
     this.#db.run(`UPDATE events SET title=?, location=?, description=?, start_local=?, end_local=?, tz=?, all_day=?, start_utc=?, end_utc=?, rrule=?, reminder_minutes=?, show_as=?,

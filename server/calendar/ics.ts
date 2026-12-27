@@ -1,5 +1,6 @@
 import ICAL from 'ical.js';
 import type { Address, Attendee, AttendeeStatus } from '../../shared/types.ts';
+import { ianaZone } from '../providers/ews/timezones.ts';
 import { localToUtc, utcToLocal, validTz } from './time.ts';
 
 export interface IcsEvent {
@@ -13,14 +14,7 @@ export interface IcsEvent {
 }
 
 /** Outlook writes Windows zone names into invitations. */
-const WINDOWS: Record<string, string> = {
-  'W. Europe Standard Time': 'Europe/Berlin', 'Central European Standard Time': 'Europe/Warsaw', 'Central Europe Standard Time': 'Europe/Budapest',
-  'Romance Standard Time': 'Europe/Paris', 'GMT Standard Time': 'Europe/London', 'Greenwich Standard Time': 'Atlantic/Reykjavik', 'E. Europe Standard Time': 'Europe/Chisinau',
-  'FLE Standard Time': 'Europe/Kiev', 'GTB Standard Time': 'Europe/Bucharest', 'Turkey Standard Time': 'Europe/Istanbul', 'Russian Standard Time': 'Europe/Moscow',
-  'Eastern Standard Time': 'America/New_York', 'Central Standard Time': 'America/Chicago', 'Mountain Standard Time': 'America/Denver', 'Pacific Standard Time': 'America/Los_Angeles',
-  'India Standard Time': 'Asia/Kolkata', 'China Standard Time': 'Asia/Shanghai', 'Tokyo Standard Time': 'Asia/Tokyo', 'Singapore Standard Time': 'Asia/Singapore',
-  'Arabian Standard Time': 'Asia/Dubai', 'AUS Eastern Standard Time': 'Australia/Sydney', 'UTC': 'UTC',
-};
+const zoneName = (tzid: string) => validTz(ianaZone(tzid) ?? tzid);
 const STATUS: Record<string, AttendeeStatus> = { ACCEPTED: 'accepted', TENTATIVE: 'tentative', DECLINED: 'declined' };
 const systemTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
@@ -36,14 +30,14 @@ export function parseIcs(text: string): { method: string; events: IcsEvent[] } {
     if (!ev.startDate) return [];
     const allDay = ev.startDate.isDate;
     const tzidOf = (name: string) => String(v.getFirstProperty(name)?.getParameter('tzid') ?? '');
-    const known = validTz(WINDOWS[tzidOf('dtstart')] ?? tzidOf('dtstart'));
+    const known = zoneName(tzidOf('dtstart'));
     // Unknown zone names are resolved with the definition inside the file and stored in local time.
     const tz = known ?? systemTz();
     const at = (t: InstanceType<typeof ICAL.Time>, tzid = tzidOf('dtstart')) => {
       const wall = t.toString().slice(0, 16);
       if (allDay) return { local: wall.slice(0, 10), utc: Date.parse(`${wall.slice(0, 10)}T00:00:00Z`) };
       if (t.zone === ICAL.Timezone.utcTimezone) { const utc = Date.parse(t.toString()); return { local: utcToLocal(utc, tz), utc }; }
-      const zone = zones.get(tzid), own = validTz(WINDOWS[tzid] ?? tzid);
+      const zone = zones.get(tzid), own = zoneName(tzid);
       const utc = own ? localToUtc(wall, own) : zone ? Date.parse(t.convertToZone.call(Object.assign(t.clone(), { zone }), ICAL.Timezone.utcTimezone).toString()) : localToUtc(wall, tz);
       return { local: own === tz ? wall : utcToLocal(utc, tz), utc };
     };

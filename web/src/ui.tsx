@@ -1,0 +1,89 @@
+import { X } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+
+type Kind = 'plain' | 'main' | 'quiet' | 'danger';
+export function Button({ kind = 'plain', icon, children, className = '', ...rest }: { kind?: Kind; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={`btn ${kind} ${className}`} {...rest}>{icon}{children}</button>;
+}
+export function IconButton({ label, children, on, ...rest }: { label: string; on?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={`icon-btn${on ? ' on' : ''}`} aria-label={label} title={label} aria-pressed={on} {...rest}>{children}</button>;
+}
+
+export interface Toast { id: number; text: string; error?: boolean; action?: { label: string; run: () => void } }
+export interface UiState { toast: (text: string, more?: Partial<Omit<Toast, 'id' | 'text'>> & { ms?: number }) => void; attempt: <T>(job: Promise<T>, done?: string) => Promise<T | undefined> }
+export const UiContext = createContext<UiState>(null as never);
+export const useUi = () => useContext(UiContext);
+
+export function UiProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const next = useRef(1);
+  const drop = (id: number) => setToasts((t) => t.filter((x) => x.id !== id));
+  const [ui] = useState<UiState>(() => {
+    const toast: UiState['toast'] = (text, { ms, ...more } = {}) => {
+      const id = next.current++;
+      setToasts((t) => [...t.slice(-3), { id, text, ...more }]);
+      setTimeout(() => drop(id), ms ?? (more.error ? 9000 : 4500));
+    };
+    return {
+      toast,
+      attempt: async (job, done) => {
+        try { const r = await job; if (done) toast(done); return r; } catch (e) { toast((e as Error).message, { error: true }); return undefined; }
+      },
+    };
+  });
+  return (
+    <UiContext.Provider value={ui}>
+      {children}
+      <div className="toasts" role="status">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>
+            <span>{t.text}</span>
+            {t.action && <button type="button" onClick={() => { t.action!.run(); drop(t.id); }}>{t.action.label}</button>}
+            <button type="button" aria-label="Schließen" onClick={() => drop(t.id)}><X size={15} /></button>
+          </div>
+        ))}
+      </div>
+    </UiContext.Provider>
+  );
+}
+
+export function Dialog({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  return (
+    <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+      <header><h2>{title}</h2><IconButton label="Schließen" onClick={onClose}><X size={18} /></IconButton></header>
+      <div className="dialog-body">{children}</div>
+      {footer && <footer>{footer}</footer>}
+    </dialog>
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+export function Check({ label, hint, checked, onChange, disabled }: { label: string; hint?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return <label className="check"><input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>;
+}
+
+/** Button with a small menu; closes on choice, outside click and Escape. */
+export function Menu({ label, icon, children, text }: { label: string; icon: ReactNode; text?: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener('pointerdown', out); document.addEventListener('keydown', key, true);
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key, true); };
+  }, [open]);
+  return (
+    <div className="menu" ref={ref}>
+      <button type="button" className={text ? 'btn plain' : 'icon-btn'} aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}>{icon}{text}</button>
+      {open && <div className="menu-list">{children(() => setOpen(false))}</div>}
+    </div>
+  );
+}
+export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
+  return <div className="empty">{icon}<h3>{title}</h3>{children}</div>;
+}

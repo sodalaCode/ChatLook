@@ -49,6 +49,9 @@ test('Serie bleibt über die Zeitumstellung bei 9 Uhr; einzelner Termin lässt s
   const third = all()[1]!;
   await cal.update(third.eventId, { ...base, title: 'Verschoben', start: '2026-04-07T14:00', end: '2026-04-07T15:00' }, 'occurrence', third.start);
   assert.deepEqual(all().map((e) => e.title), ['Jour fixe', 'Verschoben', 'Jour fixe']);
+  const last = all().at(-1)!;
+  await cal.update(last.eventId, { ...base, start: '2026-04-13T11:00', end: '2026-04-13T11:30' }, 'series', last.start);
+  assert.equal(new Date(all()[0]!.start).toISOString(), '2026-03-23T10:00:00.000Z');
   await cal.remove(second.eventId, 'series', null);
   assert.equal(all().length, 1);
 });
