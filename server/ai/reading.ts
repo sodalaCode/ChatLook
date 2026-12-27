@@ -6,7 +6,7 @@ import type { SettingsStore } from '../settings.ts';
 import { isHidden } from './access.ts';
 import { cite } from './assistant.ts';
 import type { AttachmentReader } from './attachments.ts';
-import { mailRef, type Mailbox } from './mailbox.ts';
+import { current, mailRef, type Mailbox } from './mailbox.ts';
 import type { AiPipeline } from './pipeline.ts';
 import { askSchema, askShape, describe, fence, limit, uiLanguage, UNTRUSTED } from './prompts.ts';
 
@@ -56,7 +56,7 @@ export class Reading {
   }
   #note(about: string, kind: NoteKind, stamp?: string): AiNote | null {
     const r = this.#db.get('SELECT * FROM ai_notes WHERE about = ? AND kind = ?', about, kind);
-    return r ? { kind, text: r.text, refs: JSON.parse(r.refs) as MailRef[], createdAt: r.created_at, outdated: stamp !== undefined && r.stamp !== stamp } : null;
+    return r ? { kind, text: r.text, refs: (JSON.parse(r.refs) as MailRef[]).map((x) => current(x, (id) => this.#mail.store.row(id))), createdAt: r.created_at, outdated: stamp !== undefined && r.stamp !== stamp } : null;
   }
 
   #thread(m: Row): Row[] { return this.#mail.store.thread(m.id).filter((r) => this.#open(r)).slice(-THREAD); }
