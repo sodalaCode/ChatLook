@@ -287,9 +287,10 @@ const windowOptions = (): BrowserWindowConstructorOptions => ({
   },
 });
 
-/** Windows in which the UI draws the title bar itself, next to the main one: messages of their own. Pictures and files keep the bar of the system. */
+/** Windows in which the UI draws the title bar itself, next to the main one: messages, read or written. Pictures and files keep the bar of the system. */
 const framed = new Set<BrowserWindow>();
-const drawsBar = (url: string) => isOwn(url) && new URL(url).hash.startsWith('#/message/');
+const asked = (features: string, what: string) => Math.min(Number(new RegExp(`\\b${what}=(\\d{3,4})\\b`).exec(features)?.[1] ?? 0), 2000);
+const drawsBar = (url: string) => isOwn(url) && /^#\/(message|compose)\//.test(new URL(url).hash);
 
 /** Applies to every window: navigation only within the own server, everything else goes to the browser. */
 function guard(contents: WebContents): void {
@@ -307,10 +308,10 @@ function guard(contents: WebContents): void {
     if (!isOwn(event.url)) event.preventDefault();
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url, features }) => {
     if (isOwn(url) || url === 'about:blank' || (url.startsWith('blob:') && isOwn(url.slice(5)))) {
       // Show only once there is content: if the address leads to a download, an empty window would remain otherwise.
-      return { action: 'allow', overrideBrowserWindowOptions: { ...windowOptions(), ...(drawsBar(url) && frameOptions(process.platform, nativeTheme.shouldUseDarkColors, state.value.accent)), width: 960, height: 760, show: url === 'about:blank' } };
+      return { action: 'allow', overrideBrowserWindowOptions: { ...windowOptions(), ...(drawsBar(url) && frameOptions(process.platform, nativeTheme.shouldUseDarkColors, state.value.accent)), width: asked(features, 'width') || 960, height: asked(features, 'height') || 760, show: url === 'about:blank' } };
     }
     openExternal(url);
     return { action: 'deny' };

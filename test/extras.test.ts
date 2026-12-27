@@ -164,6 +164,12 @@ test('templates and further addresses', async () => {
     await t.api('DELETE', `/templates/${id}`);
     assert.ok(!(await t.api('GET', '/templates')).some((x: any) => x.id === id));
 
+    // A window of its own loads just the one draft.
+    const own = await t.api('POST', '/drafts', { id: null, payload: payload((await t.boot()).accounts[0]!.id, { subject: 'Own window' }) });
+    assert.equal((await t.api('GET', `/drafts/${own.id}`)).payload.subject, 'Own window');
+    await t.api('DELETE', `/drafts/${own.id}`);
+    await assert.rejects(t.api('GET', `/drafts/${own.id}`), /no longer exists/);
+
     const a = (await t.boot()).accounts[0]!, m = await t.find(/School internship/);
     await assert.rejects(t.api('PATCH', `/accounts/${a.id}`, { name: a.name, signature: a.signature, aliases: [{ name: '', address: 'nonsense' }] }), /nonsense/);
     await t.api('PATCH', `/accounts/${a.id}`, { name: a.name, signature: a.signature, aliases: [{ name: 'Sales', address: 'sales@lindner-furniture.example' }] });

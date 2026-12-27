@@ -2,7 +2,7 @@ import { BookOpen, CalendarDays, CheckSquare, Mail, MessageCircleQuestion, Setti
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
-import { api, emptyMail, escapeHtml, listen, mainAccount, parseAddresses, refresh, useBoot, useGet, type Left } from './api.ts';
+import { api, emptyMail, escapeHtml, listen, mainAccount, openDraft, parseAddresses, refresh, tell, useBoot, useGet, type Left } from './api.ts';
 import type { ComposeState } from './compose.tsx';
 import { TitleBar } from './frame.tsx';
 import { MailPage, MailWindow } from './mail.tsx';
@@ -12,6 +12,7 @@ import { Button, Dialog, Guard, useUi } from './ui.tsx';
 
 const editor = () => import('./compose.tsx');
 const Compose = lazy(() => editor().then((m) => ({ default: m.Compose })));
+const ComposeWindow = lazy(() => editor().then((m) => ({ default: m.ComposeWindow })));
 const TodayPage = lazy(() => import('./today.tsx'));
 const AskPage = lazy(() => import('./ask.tsx'));
 const CalendarPage = lazy(() => import('./calendar.tsx'));
@@ -42,6 +43,9 @@ export const useApp = () => useContext(Context);
 
 /** The message this window belongs to, if it is not the main one. */
 export const alone = (): number | null => Number(/^#\/?message\/(\d+)$/.exec(location.hash)?.[1]) || null;
+/** The draft that is written in this window, if it is there for nothing else. */
+const writing = (): number | null => Number(/^#\/?compose\/(\d+)(\?|$)/.exec(location.hash)?.[1]) || null;
+const apart = () => !!(alone() || writing());
 function readHash(): { page: Page; detail: string } {
   const [page = '', ...detail] = location.hash.replace(/^#\/?/, '').split('/');
   return { page: PAGES.find(([p]) => p === page)?.[0] ?? 'mail', detail: decodeURIComponent(detail.join('/')) };
@@ -58,13 +62,19 @@ export function App() {
   const ui = useUi();
   const [route, setRoute] = useState(readHash);
   const [compose, setCompose] = useState<ComposeState | null>(null);
-  const [wanted, want] = useState<number | null>(null);
+  const [wanted, setWanted] = useState<number | null>(null);
+  const want = useCallback((id: number | null) => { if (!id || !apart()) return setWanted(id); tell({ want: id }); (window.opener as Window | null)?.focus(); }, []);
   const [query, setQuery] = useState('');
   const bootRef = useRef(boot);
   bootRef.current = boot;
 
-  const go = useCallback((page: Page, detail = '') => { location.hash = `/${page}${detail ? `/${encodeURIComponent(detail)}` : ''}`; }, []);
-  const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null) => setCompose({ key: Date.now(), payload, draftId }), []);
+  const go = useCallback((page: Page, detail = '') => { if (apart()) { tell({ go: [page, detail] }); (window.opener as Window | null)?.focus(); return; } location.hash = `/${page}${detail ? `/${encodeURIComponent(detail)}` : ''}`; }, []);
+  const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null) => {
+    const start = () => setCompose({ key: Date.now(), payload, draftId });
+    if (!draftId) return start();
+    // Open in a window of its own already: two of them would overwrite each other.
+    void navigator.locks.query().then(({ held }) => { if (held?.some((x) => x.name === `draft-${draftId}`)) openDraft(draftId); else start(); }, start);
+  }, []);
 
   const loaded = !!boot;
   // The editor is large: it loads after the mail is on the screen, but before anyone needs it.
@@ -86,7 +96,7 @@ export function App() {
   }, [loaded, openCompose]);
 
   useEffect(() => listen((n) => {
-    if (alone()) return; // the main window tells it
+    if (apart()) return; // the main window tells it
     const open = n.messageId ? () => { want(n.messageId!); go('mail'); window.focus(); } : undefined;
     if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
       const note = new Notification(n.title, { body: n.body, silent: n.kind === 'ai' });
@@ -100,27 +110,30 @@ export function App() {
   const newer = update?.version ?? null;
   useEffect(() => {
     // Once per version; after that the mark on "Settings" is reminder enough.
-    if (!loaded || !newer || alone() || localStorage.getItem('update') === newer) return;
+    if (!loaded || !newer || apart() || localStorage.getItem('update') === newer) return;
     localStorage.setItem('update', newer);
     ui.toast(t('ChatLook {version} is available.', { version: newer }), { ms: 15_000, action: { label: t('View'), run: () => go('settings', 'general') } });
   }, [loaded, newer, go, ui]);
 
   useEffect(() => {
-    if (alone()) return;
+    if (apart()) return;
     const channel = new BroadcastChannel('left');
     channel.onmessage = (e: MessageEvent<Left>) => {
-      const { done, undo } = e.data, seen = () => refresh('list', 'boot', 'thread', 'today');
+      const { done, undo, sent, go: to, want: message } = e.data, seen = () => refresh('list', 'boot', 'thread', 'today', 'drafts');
+      if (to) return go(to[0] as Page, to[1]);
+      if (message) { want(message); return go('mail'); }
       seen();
+      if (sent) onSent.current(sent);
       if (done) ui.toast(done, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(seen) } } : {});
     };
     return () => channel.close();
-  }, [ui]);
+  }, [ui, go]);
 
   const theme = boot?.settings.theme ?? 'system';
   const accent = boot?.settings.accent ?? 'plum';
   useEffect(() => { Object.assign(document.documentElement.dataset, { theme, accent }); }, [theme, accent]);
   const unread = boot?.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0) ?? 0;
-  useEffect(() => { if (!alone()) document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
+  useEffect(() => { if (!apart()) document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
 
   const [found, setFound] = useState<{ problems: string[]; sending: boolean; decide: (go: boolean) => void } | null>(null);
   const check = useCallback<AppState['check']>(async (payload, sending) => {
@@ -132,30 +145,37 @@ export function App() {
     if (!r.problems.length) { if (!sending && !r.error) ui.toast(t('Nothing stands out.')); return true; }
     return new Promise((ok) => setFound({ problems: r.problems, sending, decide: (yes) => { setFound(null); ok(yes); } }));
   }, [ui]);
+  const sent = ({ ids, sendAt, payload }: NonNullable<Left['sent']>) => {
+    const seconds = bootRef.current?.settings.undoSeconds ?? 0;
+    const undo = async () => {
+      const back: ComposePayload[] = [];
+      for (const id of [...ids].reverse()) { const { payload: p } = await api<{ payload: ComposePayload | null }>('POST', `/outbox/${id}/cancel`); if (p) back.push(p); }
+      // Of messages to each person separately, only those that have not left yet come back.
+      if (back.length) openCompose(ids.length > 1 ? { ...payload, to: back.reverse().flatMap((p) => p.to) } : back[0]!); else ui.toast(t('The message is already on its way.'), { error: true });
+    };
+    ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
+    refresh('outbox', 'boot', 'drafts', 'thread');
+  };
+  const onSent = useRef(sent);
+  onSent.current = sent;
   const send = useCallback<AppState['send']>(async (payload, { sendAt = null, draftId = null } = {}) => {
     if (!await check(payload, true)) return false;
     const r = await ui.attempt(api<{ id: number; ids: number[] }>('POST', '/send', { payload, sendAt, draftId }));
     if (!r) return false;
-    const seconds = bootRef.current?.settings.undoSeconds ?? 0;
-    const undo = async () => {
-      const back: ComposePayload[] = [];
-      for (const id of [...r.ids].reverse()) { const { payload: p } = await api<{ payload: ComposePayload | null }>('POST', `/outbox/${id}/cancel`); if (p) back.push(p); }
-      // Of messages to each person separately, only those that have not left yet come back.
-      if (back.length) openCompose(r.ids.length > 1 ? { ...payload, to: back.reverse().flatMap((p) => p.to) } : back[0]!); else ui.toast(t('The message is already on its way.'), { error: true });
-    };
-    ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
-    refresh('outbox', 'boot', 'drafts', 'thread');
+    // A window that closes now cannot offer to undo it.
+    if (writing()) tell({ sent: { ids: r.ids, sendAt, payload } }); else onSent.current({ ids: r.ids, sendAt, payload });
     return true;
-  }, [check, openCompose, ui]);
+  }, [check, ui]);
 
-  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, check, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, check, wanted, query]);
+  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, check, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, check, wanted, want, query]);
   if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
   if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Welcome /></div></Context.Provider>;
   const over = <>
         {compose && <Guard key={compose.key} onFail={(e) => { setCompose(null); void ui.attempt(Promise.reject(e)); }}><Suspense><Compose state={compose} onClose={() => setCompose(null)} /></Suspense></Guard>}
         {found && <Dialog title={found.sending ? t('Before you send') : t('What stands out')} onClose={() => found.decide(false)} footer={found.sending ? <><Button onClick={() => found.decide(true)}>{t('Send anyway')}</Button><Button kind="main" onClick={() => found.decide(false)}>{t('Keep editing')}</Button></> : <Button kind="main" onClick={() => found.decide(false)}>{t('OK')}</Button>}>
           <ul className="problems">{found.problems.map((x) => <li key={x} dir="auto">{x}</li>)}</ul></Dialog>}
-  </>, only = alone();
+  </>, only = alone(), draft = writing();
+  if (draft) return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Guard><Suspense><ComposeWindow id={draft} /></Suspense></Guard>{over}</div></Context.Provider>;
   if (only) return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Guard><MailWindow id={only} /></Guard>{over}</div></Context.Provider>;
   return (
     <Context.Provider value={state}>
