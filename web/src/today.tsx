@@ -18,7 +18,7 @@ export default function TodayPage() {
   const ui = useUi();
   const { data, error, refetch } = useGet<Today>('today', '/today', { refetchInterval: 5 * 60_000 });
   const [busy, setBusy] = useState(0);
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState(false), [taking, setTaking] = useState(false);
   const [plan, setPlan] = useState(() => (kept && kept.day >= isoDay(new Date()) ? kept : null));
   const keep = (p: DayPlan | null) => { kept = p; setPlan(p); };
   if (!data) return <main className="page narrow">{error ? <Failed error={error} refetch={refetch} /> : <Bones lines={5} />}</main>;
@@ -27,12 +27,12 @@ export default function TodayPage() {
   /** Puts blocks of the plan into the calendar. */
   const take = async (blocks: DayPlan['blocks']) => {
     const own = boot.calendars.find((c) => c.accountId && c.main && c.writable && !boot.accounts.find((a) => a.id === c.accountId)?.shared) ?? boot.calendars[0]!;
-    let left = plan!.blocks;
+    setTaking(true);
     for (const b of blocks) {
       if (!await ui.attempt(api('POST', '/calendar', { sendFrom: null, event: { accountId: own.accountId, calendarId: own.id, title: b.title, location: '', description: b.why, start: b.start, end: b.end, tz: TZ, allDay: false, rrule: null, reminderMinutes: null, showAs: 'busy', attendees: [] } }))) break;
-      left = left.filter((x) => x !== b);
-      keep({ ...plan!, blocks: left });
+      if (kept) keep({ ...kept, blocks: kept.blocks.filter((x) => x !== b) });
     }
+    setTaking(false);
     refresh('calendar', 'today');
   };
   const followUp = async (f: FollowUp, body: object) => { await ui.attempt(api('POST', `/follow-ups/${f.id}`, body)); refresh('today'); };
@@ -65,8 +65,8 @@ export default function TodayPage() {
       {(data.brief || plan) && <div className="brief"><Sparkles size={17} /><div>{data.brief && <><Answer text={data.brief.text} refs={data.brief.refs} onOpen={open} /><small className="soft">{t('Written by the AI, {time}', { time: time(data.brief.createdAt) })}</small></>}
         {plan && (plan.blocks.length > 0 || plan.note) && <div className="plan"><h2>{plan.day === isoDay(new Date()) ? t('Suggested plan for today') : t('Suggested plan for {day}', { day: new Date(`${plan.day}T12:00:00`).toLocaleDateString(locale(), { weekday: 'long' }) })}</h2>
           {plan.blocks.length ? <><ul>{plan.blocks.map((b) => <li key={b.start}><time>{time(new Date(b.start).getTime())}<small>{time(new Date(b.end).getTime())}</small></time><span><b dir="auto">{b.title}</b>{b.why && <small dir="auto">{b.why}</small>}</span>
-            <IconButton label={t('Add {title} to the calendar', { title: b.title })} onClick={() => void take([b])}><CalendarPlus size={16} /></IconButton></li>)}</ul>
-            <div className="actions"><button type="button" className="text-btn" onClick={() => void take(plan.blocks)}>{t('Add all to the calendar')}</button><button type="button" className="text-btn" onClick={() => keep(null)}>{t('Discard')}</button></div></> : <p className="soft">{plan.note}</p>}</div>}</div></div>}
+            <IconButton label={t('Add {title} to the calendar', { title: b.title })} disabled={taking} onClick={() => void take([b])}><CalendarPlus size={16} /></IconButton></li>)}</ul>
+            <div className="actions"><button type="button" className="text-btn" disabled={taking} onClick={() => void take(plan.blocks)}>{t('Add all to the calendar')}</button><button type="button" className="text-btn" onClick={() => keep(null)}>{t('Discard')}</button></div></> : <p className="soft">{plan.note}</p>}</div>}</div></div>}
       {nothing && <Empty icon={<Sun size={30} strokeWidth={1.4} />} title={t('Nothing urgent today')} />}
       <div className="today-grid">
         {data.events.length + data.tasks.length > 0 && <div>

@@ -19,7 +19,7 @@ export function registerPlanningRoutes(app: FastifyInstance, s: Services) {
 
   app.post('/api/ai/meeting', (req) => {
     const { eventId, ...b } = z.object({ eventId: id.nullable(), title: line, description: text, location: line, start: z.number(), end: z.number(), people: z.array(address).max(200) }).parse(req.body);
-    return planner.meeting({ ...b, uid: eventId ? calendar.uidOf(eventId) : '' });
+    return planner.meeting({ ...b, uid: eventId ? calendar.uidOf(eventId) : '', organizer: eventId ? calendar.organizerOf(eventId) : null });
   });
   app.get('/api/calendar/:id/note', (req) => ({ note: planner.meetingNote(calendar.uidOf(params.parse(req.params).id), z.object({ start: z.coerce.number() }).parse(req.query).start) }));
   app.get('/api/ai/person', (req) => ({ note: planner.personNote(z.object({ address: line }).parse(req.query).address) }));

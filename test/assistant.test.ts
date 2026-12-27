@@ -67,11 +67,18 @@ test('proposals: filled in for the user, with nobody the user does not know', as
     const counts = async () => [(await t.api('GET', '/tasks')).length, (await t.api('GET', '/contacts')).length, (await t.api('GET', '/messages?view=inbox')).length], before = await counts();
     const turn = await t.api('POST', '/ask', { question: 'Write to them about 2417, copy to new@friend.example.', chatId: null });
     assert.deepEqual(turn.proposals, [
-      { kind: 'mail', to: [m.from, { name: '', address: 'new@friend.example' }], subject: 'Quote', text: 'Hello', replyTo: id }, { kind: 'mail', to: [], subject: 'Quote', text: 'Hello', replyTo: null },
+      { kind: 'mail', to: [m.from, { name: '', address: 'new@friend.example' }], subject: 'Quote', text: 'Hello', replyTo: { id, from: m.from.name, subject: m.subject, date: m.date } }, { kind: 'mail', to: [], subject: 'Quote', text: 'Hello', replyTo: null },
       { kind: 'event', title: 'Visit', start: '2027-03-05T10:00', end: '2027-03-05T11:00', allDay: false, location: '', attendees: [] },
     ]);
     assert.deepEqual((await t.api('GET', `/ask/${turn.chatId}`))[0].proposals, turn.proposals);
     assert.deepEqual(await counts(), before);
+    // Another mail that has got the same number since is not answered by mistake, and notes do not lead to it.
+    t.sql("INSERT INTO ai_notes (about, kind, text, refs, stamp, created_at) VALUES ('px@y.example', 'person', 'x', ?, '', ?)", JSON.stringify([turn.proposals[0].replyTo]), Date.now());
+    const note = async () => (await t.api('GET', '/ai/person?address=x@y.example')).note.refs[0].gone;
+    assert.equal(await note(), undefined);
+    t.sql("UPDATE messages SET subject = 'Something else' WHERE id = ?", id);
+    assert.equal((await t.api('GET', `/ask/${turn.chatId}`))[0].proposals[0].replyTo.gone, true);
+    assert.equal(await note(), true);
   } finally { await t.stop(); }
 });
 
