@@ -123,7 +123,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/messages', (req) => mail.store.list({ single: !settings.get().conversations, ...z.object({
     folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai', 'important']).optional(), categoryId: id.optional(),
     filter: z.enum(['unread', 'flagged', 'attachments', 'ai']).optional(), q: line.optional(), before: z.coerce.number().optional(), limit: z.coerce.number().int().min(1).optional(),
-    part: z.enum(['focused', 'other']).optional(), sort: z.enum(['newest', 'oldest', 'from', 'subject']).optional(),
+    part: z.enum(['focused', 'other']).optional(), sort: z.enum(['newest', 'oldest', 'important', 'from', 'subject']).optional(),
   }).parse(req.query) }));
   app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
   app.get('/api/messages/:id/thread', (req) => (settings.get().conversations ? mail.store.thread(params.parse(req.params).id) : [mail.store.row(params.parse(req.params).id)].filter((r) => !!r)).map((r) => mail.store.full(r, calendar.invite(r))));

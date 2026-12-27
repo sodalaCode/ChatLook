@@ -188,7 +188,8 @@ const INDEXES = `
   CREATE TABLE IF NOT EXISTS used_ids (kind TEXT PRIMARY KEY, id INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TRIGGER IF NOT EXISTS used_messages AFTER DELETE ON messages BEGIN INSERT INTO used_ids VALUES ('messages', old.id) ON CONFLICT (kind) DO UPDATE SET id = MAX(id, excluded.id); END;
   CREATE TRIGGER IF NOT EXISTS used_attachments AFTER DELETE ON attachments BEGIN INSERT INTO used_ids VALUES ('attachments', old.id) ON CONFLICT (kind) DO UPDATE SET id = MAX(id, excluded.id); END;
-  CREATE INDEX IF NOT EXISTS messages_list ON messages (folder_id, date DESC, account_id, thread_id, snoozed_until, seen, flagged, has_attachments, bulk, from_addr, pinned);
+  CREATE INDEX IF NOT EXISTS messages_lines ON messages (folder_id, date DESC, account_id, thread_id, snoozed_until, seen, flagged, has_attachments, bulk, from_addr, pinned, answered, importance);
+  DROP INDEX IF EXISTS messages_list;
   DROP INDEX IF EXISTS messages_folder;
   CREATE INDEX IF NOT EXISTS messages_reply ON messages (account_id, in_reply_to) WHERE in_reply_to <> '';
   CREATE INDEX IF NOT EXISTS messages_snoozed ON messages (snoozed_until) WHERE snoozed_until IS NOT NULL;
