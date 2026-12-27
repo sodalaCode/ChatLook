@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ICAL from 'ical.js';
+import { ahead, startTime } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
 import { Db } from '../server/db.ts';
 import { calm, EventBus } from '../server/events.ts';
@@ -113,4 +115,55 @@ test('Old series cost little, and reminders are not worked out anew each time', 
   assert.deepEqual(shown, ['daily', 'new']);
   // Every date of the asked period, none before or after it.
   assert.deepEqual(calendar.list(soon - 2 * 86_400_000, soon + 86_400_000).filter((e) => e.title === 'daily').map((e) => e.start), [2, 1, 0].map((d) => soon - d * 86_400_000));
+});
+
+test('A series that began long ago gives the same dates without walking through all of them', () => {
+  const dates = (rule: string, start: string, from: string) => {
+    const it = ICAL.Recur.fromString(rule).iterator(startTime(start)), out: string[] = [];
+    for (let d = it.next(); d && out.length < 5; d = it.next()) if (d.toString().slice(0, 16) >= from) out.push(d.toString());
+    return out;
+  };
+  const early = '2026-12-01T09:00';
+  for (const [rule, start] of [
+    ['FREQ=DAILY;INTERVAL=3', '2001-02-03T09:00'], ['FREQ=DAILY;BYDAY=MO,FR', '2001-02-03T09:00'], ['FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU', '2001-02-07T09:00'],
+    ['FREQ=MONTHLY', '2000-01-31T09:00'], ['FREQ=MONTHLY;INTERVAL=5;BYDAY=-1FR', '2000-01-31T09:00'], ['FREQ=YEARLY', '2000-02-29T09:00'], ['FREQ=DAILY;UNTIL=20261203T090000', '2001-02-03T09:00'],
+  ] as const) {
+    const later = ahead(ICAL.Recur.fromString(rule), start, early);
+    assert.ok(later > start && later < early, rule);
+    assert.deepEqual(dates(rule, later, early), dates(rule, start, early), rule);
+  }
+  // A count begins at the first date.
+  assert.equal(ahead(ICAL.Recur.fromString('FREQ=DAILY;COUNT=9000'), '2001-02-03T09:00', early), '2001-02-03T09:00');
+});
+
+test('A subscribed calendar full of series is limited and leaves the own events alone', () => {
+  const { db } = box(), calendar = new CalendarService(db, null as never, null as never, new EventBus()), from = Date.UTC(2026, 11, 1);
+  db.run(`INSERT INTO calendars (id, name, color, writable, url) VALUES (9, 'f', '#000000', 0, 'https://calendar.example/a.ics')`);
+  const add = (uid: string, id: number) => db.run(`INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, show_as, is_organizer, calendar_id)
+    VALUES (?, ?, '', '', '2020-01-01T09:00', '2020-01-01T10:00', 'UTC', 0, ?, ?, 'FREQ=HOURLY', 'busy', 0, ?)`, uid, uid, Date.UTC(2020, 0, 1, 9), Date.UTC(2020, 0, 1, 10), id);
+  for (let i = 0; i < 300; i++) add(`feed${i}`, 9);
+  add('own', 1);
+  const events = calendar.list(from, from + 10 * 86_400_000);
+  assert.ok(events.length < 11_000, `${events.length} events`);
+  assert.equal(events.filter((e) => e.title === 'own').length, 240);
+});
+
+test('Calendar and contacts wait as well after a refused password', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { db } = box(), provider = { ...createDemoProvider(), listFolders: async () => [], watch: () => () => {} };
+  const service = new MailService(db, {} as never, new SettingsStore(db, {} as never), new EventBus(), new MailStore(db), () => provider as never);
+  service.start();
+  service.setDavError(1, new Error('The server cannot be reached.'));
+  assert.equal(service.davPaused(1), false);
+  service.setDavError(1, new AuthError('refused'));
+  t.mock.timers.tick(29 * 60_000);
+  assert.equal(service.davPaused(1), true);
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal(service.davPaused(1), false);
+  service.setDavError(1, new AuthError('refused'));
+  t.mock.timers.tick(31 * 60_000);
+  assert.equal(service.davPaused(1), true);
+  service.setDavError(1, null);
+  assert.equal(service.davPaused(1), false);
+  void service.stop();
 });
