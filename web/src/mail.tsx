@@ -338,9 +338,9 @@ function RowActions({ rows, act, full, onGone = () => {} }: { full?: MessageFull
         <StepItems rows={rows} act={act} close={close} />
         <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />{unread ? t('Mark as read') : t('Mark as unread')}</button>
         <button type="button" onClick={() => { close(); void act(rows, { type: 'junk' }, t('Moved to junk')); }}><ShieldAlert size={15} />{t('Move to junk')}</button>
-        {full ? <MoreItems m={full} many={r.threadCount > 1} close={close} ask={setAsked} onGone={onGone} /> : <button type="button" onClick={() => { close(); setAsked('due'); }}><AlarmClock size={15} />{t('Flag with a date …')}</button>}
         {boot.categories.length > 0 && <hr />}
         {boot.categories.map((c) => { const has = rows.every((x) => x.categoryIds.includes(c.id)); return <button key={c.id} type="button" onClick={() => { close(); void act(rows, { type: has ? 'uncategory' : 'category', categoryId: c.id }); }}><Tag size={15} style={{ color: c.color }} />{has ? t('Remove {name}', { name: c.name }) : c.name}</button>; })}
+        {full ? <MoreItems m={full} many={r.threadCount > 1} close={close} ask={setAsked} onGone={onGone} /> : <><hr /><button type="button" onClick={() => { close(); setAsked('due'); }}><AlarmClock size={15} />{t('Flag with a date …')}</button></>}
       </>}</Menu>
       {asked && <OrganizeDialogs what={asked} rows={rows} full={full} act={act} onClose={() => setAsked(null)} onGone={onGone} />}
     </div>
