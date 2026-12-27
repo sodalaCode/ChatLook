@@ -26,9 +26,12 @@ const vault = (user = 7, available = true, backend = 'gnome_libsecret'): KeyVaul
 
 test('Window buttons stand on the color of the title bar', () => {
   const css = readFileSync(join(import.meta.dirname, '../../web/src/styles.css'), 'utf8');
-  const color = (name: string) => new RegExp(`--${name}: light-dark\\((#\\w+), (#\\w+)\\)`).exec(css)!.slice(1);
-  assert.deepEqual([FRAME.light.color, FRAME.dark.color], color('desk'));
-  assert.deepEqual([FRAME.light.symbolColor, FRAME.dark.symbolColor], color('ink'));
+  for (const [accent, frame] of Object.entries(FRAME)) {
+    const rules = accent === 'plum' ? css : css.slice(css.indexOf(`:root[data-accent='${accent}']`));
+    const color = (name: string) => new RegExp(`--${name}: light-dark\\((#\\w+), (#\\w+)\\)`).exec(rules)!.slice(1);
+    assert.deepEqual([frame.light.color, frame.dark.color], color('desk'), accent);
+    assert.deepEqual([frame.light.symbolColor, frame.dark.symbolColor], color('ink'), accent);
+  }
   // The buttons are always those of the system.
   for (const platform of ['win32', 'darwin', 'linux'] as const) {
     const { titleBarStyle, titleBarOverlay, frame } = frameOptions(platform, true);

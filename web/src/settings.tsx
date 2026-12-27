@@ -382,6 +382,8 @@ function General() {
     <>
       <section><h2 id="appearance">{t('Appearance')}</h2><div className="themes" role="radiogroup" aria-labelledby="appearance">{([['system', t('Same as the system')], ['light', t('Light')], ['dark', t('Dark')]] as const).map(([k, l]) => (
         <label key={k}><input type="radio" name="theme" checked={s.theme === k} onChange={() => void save({ theme: k })} /><span className="preview" aria-hidden>{(k === 'system' ? ['light', 'dark'] : [k]).map((scheme) => <span key={scheme} className={scheme}><i /><i /><i /></span>)}</span>{l}</label>))}</div></section>
+      <section><h2 id="accent">{t('Accent color')}</h2><div className="accents" role="radiogroup" aria-labelledby="accent">{([['plum', t('Plum')], ['blue', t('Blue')], ['teal', t('Teal')], ['green', t('Green')], ['graphite', t('Graphite')]] as const).map(([k, l]) => (
+        <label key={k}><input type="radio" name="accent" checked={s.accent === k} onChange={() => void save({ accent: k })} /><i data-accent={k} aria-hidden />{l}</label>))}</div></section>
       <section><h2 id="reading">{t('Reading pane')}</h2><div className="themes plans" role="radiogroup" aria-labelledby="reading">{([['right', t('Right')], ['bottom', t('Bottom')], ['off', t('Off')]] as const).map(([k, l]) => (
         <label key={k}><input type="radio" name="readingPane" checked={s.readingPane === k} onChange={() => void save({ readingPane: k })} /><span className={`preview plan ${k}`} aria-hidden><span>{[0, 1, 2].map((i) => <i key={i} />)}</span><span /></span>{l}</label>))}</div></section>
       <section><h2 id="rows">{t('Message list')}</h2><div className="themes plans" role="radiogroup" aria-labelledby="rows">{([[false, t('With preview')], [true, t('Compact')]] as const).map(([k, l]) => (

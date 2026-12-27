@@ -338,6 +338,8 @@ export interface AiConnection {
 /** A tool of a connector the user has linked in claude.ai. */
 export interface ConnectorTool { name: string; connector: string; tool: string }
 
+export const ACCENTS = ['plum', 'blue', 'teal', 'green', 'graphite'] as const;
+export type Accent = (typeof ACCENTS)[number];
 export interface Settings {
   aiEnabled: boolean;
   aiAuto: boolean;                 // draft on arrival; otherwise only on click
@@ -364,6 +366,7 @@ export interface Settings {
   syncDays: number;
   loadRemoteImages: boolean;
   theme: 'system' | 'light' | 'dark';
+  accent: Accent;
   readingPane: 'right' | 'bottom' | 'off'; // where a message opens; off: in place of the list
   compactList: boolean;            // one or two lines per message
   language: 'system' | Language;
