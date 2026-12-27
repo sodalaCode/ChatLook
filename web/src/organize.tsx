@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
+import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, MessageCircleQuestion, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
 import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderCount, SenderList } from '../../shared/types.ts';
@@ -6,7 +6,7 @@ import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase6
 import { useApp } from './app.tsx';
 import { languageOf } from './lang.ts';
 import type { Action } from './mail.tsx';
-import { note } from './notes.tsx';
+import { askAbout, note } from './notes.tsx';
 import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState } from './ui.tsx';
 
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
@@ -100,6 +100,7 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     <hr />
     {ai && item(<Sparkles size={15} />, t('Summarize'), () => note(ui, `/messages/${m.id}/summary`))}
     {ai && item(<Languages size={15} />, t('Translate'), () => note(ui, `/messages/${m.id}/translate`))}
+    {ai && item(<MessageCircleQuestion size={15} />, t('Ask about this conversation'), () => askAbout(m.id))}
     <MenuRest>
     {'speechSynthesis' in window && item(reading ? <VolumeX size={15} /> : <Volume2 size={15} />, reading ? t('Stop reading aloud') : t('Read aloud'), () => (reading ? speechSynthesis.cancel() : speak(m)))}
     {item(<Forward size={15} />, t('Forward as attachment'), attached)}
@@ -225,6 +226,31 @@ export function FolderItems({ folder, close, onEdit }: { folder: Folder; close: 
 }
 
 /** Keeps a search as if it were a folder. */
+/** The search with a form; it writes the words of the search field, so that both can be used together. */
+export function SearchForm({ onSearch, onClose }: { onSearch: (q: string) => void; onClose: () => void }) {
+  const { boot } = useApp();
+  const [f, setF] = useState({ from: '', to: '', subject: '', text: '', folder: '', category: '', after: '', before: '', larger: '', files: false, unread: false, flagged: false });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p })), say = (k: string, v: string) => { const x = v.replace(/"/g, '').trim(); return x ? [`${k}:${/\s/.test(x) ? `"${x}"` : x}`] : []; };
+  // Each word on its own, so that their order does not matter.
+  const words = (k: string, v: string) => v.replace(/"/g, ' ').split(/\s+/).flatMap((w) => say(k, w));
+  const q = [...words('from', f.from), ...words('to', f.to), ...words('subject', f.subject), ...f.text.trim() ? [f.text.trim()] : [], ...say('in', f.folder), ...say('category', f.category), ...say('after', f.after), ...say('before', f.before), ...say('larger', f.larger), ...f.files ? ['has:attachment'] : [], ...f.unread ? ['is:unread'] : [], ...f.flagged ? ['is:flagged'] : []].join(' ');
+  const names = [...new Set(boot.folders.map((x) => x.name))].sort((a, b) => a.localeCompare(b));
+  const input = (k: 'from' | 'to' | 'subject' | 'text', label: string, focus = false) => <Field label={label}><input autoFocus={focus} dir="auto" value={f[k]} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
+  return <Dialog title={t('Search with a form')} onClose={onClose} footer={<Button kind="main" type="submit" form="search-form" disabled={!q}>{t('Search')}</Button>}>
+    <form id="search-form" onSubmit={(e) => { e.preventDefault(); if (q) { onSearch(q); onClose(); } }}>
+      {input('from', t('From'), true)}{input('to', t('To'))}{input('subject', t('Subject'))}{input('text', t('Words'))}
+      <div className="grid-2">
+        <Field label={t('Folder')}><select value={f.folder} onChange={(e) => set({ folder: e.target.value })}><option value="">{t('All folders')}</option>{names.map((n) => <option key={n}>{n}</option>)}</select></Field>
+        <Field label={t('Category')}><select value={f.category} onChange={(e) => set({ category: e.target.value })}><option value="">{t('All categories')}</option>{boot.categories.map((c) => <option key={c.id}>{c.name}</option>)}</select></Field>
+        <Field label={t('From date')}><input type="date" value={f.after} onChange={(e) => set({ after: e.target.value })} /></Field>
+        <Field label={t('Before')}><input type="date" value={f.before} onChange={(e) => set({ before: e.target.value })} /></Field>
+      </div>
+      <Field label={t('Size of the attachments')}><select value={f.larger} onChange={(e) => set({ larger: e.target.value })}><option value="">{t('Any')}</option>{['1M', '5M', '10M', '25M'].map((x) => <option key={x} value={x}>{t('Larger than {size}', { size: `${parseInt(x, 10)} MB` })}</option>)}</select></Field>
+      <Check label={t('With attachment')} checked={f.files} onChange={(files) => set({ files })} /><Check label={t('Unread')} checked={f.unread} onChange={(unread) => set({ unread })} /><Check label={t('Flagged')} checked={f.flagged} onChange={(flagged) => set({ flagged })} />
+    </form>
+  </Dialog>;
+}
+
 export function SearchDialog({ value, onClose, onGone }: { value: { id: number | null; name: string; query: string }; onClose: () => void; onGone?: () => void }) {
   const ui = useUi();
   const [name, setName] = useState(value.name);

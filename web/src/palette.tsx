@@ -1,10 +1,10 @@
-import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, ListFilter, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
 import { api, emptyMail, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { useWish } from './organize.tsx';
+import { SearchForm, useWish } from './organize.tsx';
 import { Avatar, useUi } from './ui.tsx';
 
 interface Item { id: string; group: string; icon: ReactNode; title: string; note?: string; side?: string; run: () => void }
@@ -19,7 +19,7 @@ export function Find({ onMail }: { onMail: boolean }) {
   const wish = useWish();
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(0), [form, setForm] = useState(false);
   const [asked, setAsked] = useState('');
   const q = query.trim();
   useEffect(() => { const timer = setTimeout(() => setAsked(q), 160); return () => clearTimeout(timer); }, [q]);
@@ -47,6 +47,7 @@ export function Find({ onMail }: { onMail: boolean }) {
       ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)))] : []),
       make('event', <CalendarPlus size={17} />, t('New event'), () => go('calendar', 'new')),
       make('contact', <UserPlus size={17} />, t('New contact'), () => go('contacts', 'new')),
+      make('form', <ListFilter size={17} />, t('Search with a form'), () => setForm(true)),
       make('sync', <RefreshCw size={17} />, t('Send and receive'), () => void ui.attempt(api('POST', '/sync')).then(() => refresh('boot', 'list'))),
       make('mail', <Mail size={17} />, t('Mail'), () => go('mail')),
       make('today', <Sunrise size={17} />, t('Today'), () => go('today')),
@@ -65,7 +66,7 @@ export function Find({ onMail }: { onMail: boolean }) {
     ];
   }, [boot, compose, go, ui]);
 
-  const items: Item[] = !q ? commands.slice(0, 4) : [
+  const items: Item[] = !q ? commands.slice(0, 5) : [
     { id: 'search', group: '', icon: <Search size={17} />, title: t('“{text}”', { text: q }), side: t('Mail'), run: () => { if (!onMail) go('mail'); } },
     ...commands.filter((c) => fits(c.title, q)).slice(0, 4),
     ...(look ? people ?? [] : []).slice(0, 3).map((a): Item => ({ id: `p${a.address}`, group: t('Contacts'), icon: <Avatar {...a} />, title: nameOf(a), note: a.name ? a.address : '', side: t('Write email'), run: () => { const from = boot.accounts[0]; if (from) compose({ ...emptyMail(from.id, from.signature), to: [a] }); } })),
@@ -81,7 +82,7 @@ export function Find({ onMail }: { onMail: boolean }) {
     if (item.id !== 'search') setQuery('');
     input.current?.blur(); setOpen(false); item.run();
   };
-  return (
+  return <>
     <div className={`find${open ? ' open' : ''}`} role="search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
       <Search size={16} />
       <input ref={input} type="search" role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={open && items[at] ? `found-${at}` : undefined} autoComplete="off"
@@ -100,5 +101,6 @@ export function Find({ onMail }: { onMail: boolean }) {
           <button type="button" id={`found-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => { if (i !== at) setActive(i); }} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
             <i>{item.icon}</i><span><b dir="auto">{item.title}</b>{item.note && <small dir="auto">{item.note}</small>}</span>{item.side && <em>{item.side}</em>}</button></div>))}</div>}
     </div>
-  );
+    {form && <SearchForm onSearch={(text) => { setQuery(text); if (!onMail) go('mail'); }} onClose={() => setForm(false)} />}
+  </>;
 }

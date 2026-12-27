@@ -26,6 +26,10 @@ export interface Account {
   email: string;
   name: string;
   signature: string; // HTML
+  /** Further signatures to choose from. */
+  signatures: { name: string; html: string }[];
+  /** Name of the one for answers; '' for none, null for the same as in new mail. */
+  replySignature: string | null;
   imapHost: string; imapPort: number; imapSecure: boolean;
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
   ewsUrl: string;
@@ -347,6 +351,7 @@ export interface Settings {
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
   aiAttachments: boolean;          // hand over the text of attachments
+  aiBriefAt: string;               // HH:MM at which the overview of the day is written by itself; '': only on request
   aiSuggestions: boolean;          // look for appointments, tasks and contacts in new mail
   aiFollowUps: boolean;            // read sent mail for open questions and promises
   aiDailyLimit: number;
@@ -360,6 +365,7 @@ export interface Settings {
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
+  conversations: boolean;          // one line per conversation instead of one per message
   focusedInbox: boolean;           // split the inbox into what matters and the rest
   showBirthdays: boolean;
   secondZone: string;              // second time zone in the calendar; '': none

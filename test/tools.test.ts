@@ -4,6 +4,7 @@ import { matches } from '../server/mail/automation.ts';
 import { isQuiet } from '../server/mail/quiet.ts';
 import { meetingLink } from '../shared/meeting.ts';
 import type { AiNote, FileEntry, MessageFull, MessageSummary, Rule } from '../shared/types.ts';
+import { replySignature, splitSignature } from '../shared/signature.ts';
 import { demo } from './support/demo.ts';
 
 const nothing = () => ({ json: {} });
@@ -193,5 +194,33 @@ test('short answers and rewriting respect what is kept from the AI', async () =>
     const n = t.ai.requests.length;
     await assert.rejects(t.api('POST', `/messages/${m.id}/replies`)); await assert.rejects(rewrite()); await assert.rejects(rewrite({ relatedMessageId: null })); await assert.rejects(rewrite({ to: [], relatedMessageId: null, encrypt: true }));
     assert.equal(t.ai.requests.length, n);
+  } finally { await t.stop(); }
+});
+
+test('several signatures, one of them for answers; the text without them', async () => {
+  const t = await demo((r: any) => ({ json: { subjects: [/Greeting from/.test(JSON.stringify(r)) ? 'signature seen' : 'ok'] } }));
+  try {
+    const a = (await t.boot()).accounts[0]!;
+    assert.deepEqual([a.signatures, a.replySignature], [[], null]);
+    await t.api('PATCH', `/accounts/${a.id}`, { name: a.name, signature: '<p>Long</p>', aliases: [], signatures: [{ name: 'Short', html: '<p>Greeting from Alex</p>' }], replySignature: 'Short' });
+    const b = (await t.boot()).accounts[0]!;
+    assert.equal(replySignature(b), '<p>Greeting from Alex</p>'); assert.equal(replySignature({ ...b, replySignature: '' }), ''); assert.equal(replySignature({ ...b, replySignature: null }), '<p>Long</p>');
+    assert.deepEqual(splitSignature('<p dir="auto">Hi</p><p dir="auto">Greeting from Alex</p><p></p>', b), { text: '<p>Hi</p>', signature: '<p>Greeting from Alex</p>' }); assert.equal(splitSignature('<p>Hi</p>', b).signature, '');
+    const payload = { accountId: a.id, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '<p>Here is the quote you asked for.</p><p>Greeting from Alex</p>', relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false };
+    assert.deepEqual((await t.api('POST', '/subjects', payload)).subjects, ['ok']);
+  } finally { await t.stop(); }
+});
+
+test('conversations can be shown message by message; a question stays within one conversation', async () => {
+  const t = await demo((r: any) => ({ json: { answer: `Yes [M${[...JSON.stringify(r).matchAll(/\[M(\d+)\]/g)].at(-1)![1]}] and [M999999].` } }));
+  try {
+    const list = () => t.api<MessageSummary[]>('GET', '/messages?view=inbox'), before = await list(), m = await t.find(/Question about quote/);
+    const answer = await t.api('POST', `/messages/${m.id}/question`, { question: 'Is it urgent?' });
+    assert.equal(answer.refs.length, 1); assert.ok(!answer.text.includes('999999'));
+    await t.api('PATCH', '/settings', { conversations: false });
+    const after = await list();
+    assert.ok(after.length >= before.length && after.every((x) => x.threadCount === 1)); assert.equal((await t.api('GET', `/messages/${m.id}/thread`)).length, 1);
+    await t.api('PATCH', '/settings', { aiExcluded: [m.from.address] });
+    const n = t.ai.requests.length; await assert.rejects(t.api('POST', `/messages/${m.id}/question`, { question: 'And now?' })); assert.equal(t.ai.requests.length, n);
   } finally { await t.stop(); }
 });

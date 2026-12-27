@@ -1,5 +1,6 @@
 import { t } from '../../shared/i18n.ts';
 import type { AiConnection, AiInfo, AiProvider, AiSource } from '../../shared/types.ts';
+import { replySignature } from '../../shared/signature.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { isAutomated } from '../mail/automation.ts';
@@ -174,7 +175,7 @@ export class AiPipeline {
 
   #persona(accountId: number): Persona {
     const a = this.#mail.account(accountId), s = this.#settings.get();
-    return { name: a.name, email: a.email, aboutMe: s.aiAboutMe, style: s.aiStyle, learned: s.aiLearnedStyle, signature: htmlToText(a.signature) };
+    return { name: a.name, email: a.email, aboutMe: s.aiAboutMe, style: s.aiStyle, learned: s.aiLearnedStyle, signature: htmlToText(replySignature(a)) };
   }
   #attachmentNames(id: number) { return this.#db.all('SELECT filename FROM attachments WHERE message_id = ? AND inline = 0', id).map((r) => r.filename as string); }
 

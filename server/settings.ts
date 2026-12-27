@@ -5,11 +5,11 @@ import type { SecretBox } from './secrets.ts';
 const DEFAULTS: Omit<Settings, 'hasGoogleClientSecret' | 'hasGithubToken' | 'mcpServers'> = {
   aiEnabled: false, aiAuto: true, aiProvider: 'chatgpt',
   chatgptModel: '', claudeModel: 'opus', claudeTriageModel: 'haiku', claudeTools: [],
-  aiAboutMe: '', aiStyle: '', aiLearnedStyle: '', aiCheckSending: false, aiExcluded: [], aiCalendarContext: true, aiAttachments: true, aiSuggestions: true, aiFollowUps: true, aiDailyLimit: 100,
+  aiAboutMe: '', aiStyle: '', aiLearnedStyle: '', aiCheckSending: false, aiExcluded: [], aiCalendarContext: true, aiAttachments: true, aiSuggestions: true, aiBriefAt: '', aiFollowUps: true, aiDailyLimit: 100,
   smimeSign: false, undoSeconds: 10, syncDays: 90, loadRemoteImages: false, theme: 'system', readingPane: 'right', compactList: false, language: 'system',
   microsoftClientId: process.env.CHATLOOK_MS_CLIENT_ID ?? '', microsoftTenant: 'common',
   googleClientId: process.env.CHATLOOK_GOOGLE_CLIENT_ID ?? '',
-  focusedInbox: true, showBirthdays: true, secondZone: '', notifyMail: 'all', quietFrom: '', quietUntil: '',
+  conversations: true, focusedInbox: true, showBirthdays: true, secondZone: '', notifyMail: 'all', quietFrom: '', quietUntil: '',
   updateCheck: true,
 };
 

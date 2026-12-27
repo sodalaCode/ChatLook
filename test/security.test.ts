@@ -9,6 +9,7 @@ import { extractText } from '../server/ai/knowledge.ts';
 import { buildIcs, parseIcs } from '../server/calendar/ics.ts';
 import { usableRule } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
+import { EventBus } from '../server/events.ts';
 import { Db } from '../server/db.ts';
 import { belongs, fromSrv } from '../server/discovery.ts';
 import { Certificates } from '../server/mail/certificates.ts';
@@ -29,7 +30,7 @@ const zone = (rule: string) => ['BEGIN:VTIMEZONE', 'TZID:Nowhere', 'BEGIN:STANDA
 const file = (event: string[], before: string[] = []) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'METHOD:REQUEST', ...before, 'BEGIN:VEVENT', 'UID:x1', 'SUMMARY:Meeting', ...event, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
 const service = () => {
   const db = new Db(':memory:');
-  return { db, calendar: new CalendarService(db, null as never, null as never, { emit() {} } as never) };
+  return { db, calendar: new CalendarService(db, null as never, null as never, new EventBus()) };
 };
 const IMPOSSIBLE = ['FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30', 'FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30', 'FREQ=DAILY;INTERVAL=7;BYDAY=MO', 'FREQ=DAILY;INTERVAL=99999999999', 'FREQ=MONTHLY;INTERVAL=4800;BYDAY=5MO', 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30'];
 
