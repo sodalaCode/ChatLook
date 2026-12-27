@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, MessageCircleQuestion, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
+import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, MessageCircleQuestion, Send, ShieldQuestion, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
 import { splitMbox } from '../../shared/mbox.ts';
@@ -103,6 +103,7 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     {ai && item(<Languages size={15} />, t('Translate'), () => note(ui, `/messages/${m.id}/translate`))}
     {ai && item(<MessageCircleQuestion size={15} />, t('Ask about this conversation'), () => askAbout(m.id))}
     <MenuRest>
+    {ai && incoming && item(<ShieldQuestion size={15} />, t('Check for fraud'), () => askAbout(m.id, true))}
     {'speechSynthesis' in window && item(reading ? <VolumeX size={15} /> : <Volume2 size={15} />, reading ? t('Stop reading aloud') : t('Read aloud'), () => (reading ? speechSynthesis.cancel() : speak(m)))}
     {item(<Forward size={15} />, t('Forward as attachment'), attached)}
     {m.folderRole === 'sent' && item(<Send size={15} />, t('Send again …'), again)}
@@ -215,9 +216,24 @@ function Headers({ id, onClose }: { id: number; onClose: () => void }) {
 }
 
 /** What can be done with a whole folder. */
+// Asked once about each sender, not after every move.
+const offered = new Set<string>();
+/** Moved the same sender into the same folder again and again: offers to do that by rule from now on. */
+export async function offerRule(ui: UiState, rows: MessageSummary[], folderId: number, folders: Folder[]) {
+  const from = rows[0]!.from, key = `${from.address.toLowerCase()} ${folderId}`, folder = folders.find((f) => f.id === folderId);
+  if (!folder || folder.role || offered.has(key) || rows.some((r) => r.from.address.toLowerCase() !== from.address.toLowerCase())) return;
+  const r = await api<{ often: boolean }>('GET', `/habit?${new URLSearchParams({ address: from.address, folderId: String(folderId) })}`).catch(() => null);
+  if (!r?.often) return;
+  offered.add(key);
+  ui.toast(t('You often move messages from {name} to “{folder}”.', { name: nameOf(from), folder: folder.name }), { ms: 12_000, action: { label: t('Always do that'), run: () => void ui.attempt(api('POST', '/habit', { address: from.address, name: from.name, folderId }), t('Rule created. You can change it in the settings.')).then(() => refresh('rules')) } });
+}
+
 const MAIL_BYTES = 40 * 1024 * 1024;
+let importing = false;
 /** Sends the messages of the chosen files to the server one by one. What cannot be read is counted and left out. */
 async function bring(ui: UiState, folder: Folder, files: File[]) {
+  if (importing) return ui.toast(t('An import is already running.'), { error: true });
+  importing = true;
   let done = 0, failed = 0, last = Date.now(), why = '';
   ui.toast(t('Importing messages …'), { ms: 4000 });
   const put = async (raw: Blob | null) => {
@@ -233,6 +249,7 @@ async function bring(ui: UiState, folder: Folder, files: File[]) {
       else for await (const raw of splitMbox(read(f), MAIL_BYTES)) await put(raw && new Blob([raw]));
     }
   } catch { failed++; }
+  importing = false;
   await api('POST', `/folders/${folder.id}/imported`).catch(() => {});
   ui.toast(failed ? `${t('{n} messages imported, {failed} could not be read or stored.', { n: done, failed })} ${why}` : t('{n} messages imported', { n: done }), failed ? { error: true } : {});
 }
@@ -246,7 +263,7 @@ export function FolderItems({ folder, close, onEdit }: { folder: Folder; close: 
     <button type="button" onClick={() => { close(); void ui.attempt(api('PUT', `/folders/${folder.id}/favorite`, { on: !folder.favorite })).then(() => refresh('boot')); }}>{folder.favorite ? t('Remove from favorites') : t('Add to favorites')}</button>
     {!folder.role && <button type="button" onClick={() => { close(); onEdit(); }}>{t('Edit folder')}</button>}
     {!boot.demo && <a href={`/api/folders/${folder.id}/export.mbox`} download onClick={close}>{t('Export folder')}</a>}
-    {boot.accounts.find((a) => a.id === folder.accountId)?.capabilities.importMail && <label className="as-item">{t('Import messages …')}<input type="file" accept=".eml,.mbox,message/rfc822,application/mbox" multiple hidden onChange={(e) => { const files = [...e.target.files ?? []]; close(); void bring(ui, folder, files); }} /></label>}
+    {boot.accounts.find((a) => a.id === folder.accountId)?.capabilities.importMail && folder.role !== 'sent' && folder.role !== 'drafts' && <label className="as-item">{t('Import messages …')}<input type="file" accept=".eml,.mbox,message/rfc822,application/mbox" multiple hidden onChange={(e) => { const files = [...e.target.files ?? []]; close(); void bring(ui, folder, files); }} /></label>}
     {(folder.role === 'trash' || folder.role === 'junk') && <button type="button" disabled={!folder.total} onClick={() => { if (confirm(folder.role === 'trash' ? t('Delete all {n} messages in “{folder}” for good?', { n: folder.total, folder: folder.name }) : t('Move all {n} messages in “{folder}” to the trash?', { n: folder.total, folder: folder.name }))) void post('empty', t('“{folder}” has been emptied', { folder: folder.name })); else close(); }}>{t('Empty folder')}</button>}
   </>;
 }

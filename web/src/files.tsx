@@ -4,7 +4,7 @@ import { t } from '../../shared/i18n.ts';
 import type { FileEntry } from '../../shared/types.ts';
 import { nameOf, size, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { Bones, Button, Empty, Failed, IconButton, Kind } from './ui.tsx';
+import { Bones, Button, Dialog, Empty, Failed, IconButton, Kind, useUi } from './ui.tsx';
 
 const PAGE = 100;
 /** Attachments of the whole mailbox. */
@@ -25,4 +25,25 @@ export function Files() {
       {(data?.length ?? 0) >= limit && limit < 500 && <Button onClick={() => setLimit(limit + PAGE)}>{t('Load more')}</Button>}
     </>
   );
+}
+
+/** Takes files that came with messages along to a new one. */
+export function PickFiles({ onPick, onClose }: { onPick: (files: File[]) => void; onClose: () => void }) {
+  const ui = useUi();
+  const [text, setText] = useState(''), [q, setQ] = useState(''), [chosen, setChosen] = useState<Map<number, FileEntry>>(new Map()), [busy, setBusy] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setQ(text.trim()), 220); return () => clearTimeout(timer); }, [text]);
+  const { data, error } = useGet<FileEntry[]>('list', `/files?${new URLSearchParams({ q, limit: '50' })}`);
+  const toggle = (f: FileEntry) => setChosen((x) => { const n = new Map(x); if (!n.delete(f.id)) n.set(f.id, f); return n; });
+  const take = async () => {
+    setBusy(true);
+    const list = await ui.attempt(Promise.all([...chosen.values()].map(async (f) => { const r = await fetch(`/api/attachments/${f.id}`); if (!r.ok) throw new Error(t('The file could not be read.')); return new File([await r.blob()], f.filename, { type: f.contentType }); })));
+    setBusy(false);
+    if (list) { onClose(); onPick(list); }
+  };
+  return <Dialog title={t('Files from messages')} wide onClose={onClose} footer={<Button kind="main" disabled={!chosen.size || busy} onClick={() => void take()}>{t('Attach')}</Button>}>
+    <input type="search" value={text} placeholder={t('File name, sender or subject')} aria-label={t('Search files')} onChange={(e) => setText(e.target.value)} />
+    {error && <p className="notice">{error.message}</p>}
+    <ul className="items pick-files">{(data ?? []).map((f) => <li key={f.id}><label className="check"><input type="checkbox" checked={chosen.has(f.id)} onChange={() => toggle(f)} /><span><bdi>{f.filename}</bdi><small dir="auto">{nameOf(f.from)} · {f.subject || t('(No subject)')} · {size(f.size)}</small></span></label></li>)}</ul>
+    {data && !data.length && <p className="soft">{t('No files found')}</p>}
+  </Dialog>;
 }

@@ -224,3 +224,65 @@ test('conversations can be shown message by message; a question stays within one
     const n = t.ai.requests.length; await assert.rejects(t.api('POST', `/messages/${m.id}/question`, { question: 'And now?' })); assert.equal(t.ai.requests.length, n);
   } finally { await t.stop(); }
 });
+
+test('the fraud check gets the facts, and nothing that is kept from the AI', async () => {
+  const t = await demo(() => ({ json: { answer: 'Be careful.\n– odd address' } }));
+  try {
+    const junk = (await t.boot()).folders.find((f) => f.role === 'junk')!, m = (await t.api<MessageSummary[]>('GET', `/messages?folderId=${junk.id}`))[0]!;
+    assert.match((await t.api('POST', `/messages/${m.id}/check`)).text, /^Be careful/);
+    const sent = JSON.stringify(t.ai.requests.at(-1)); assert.match(sent, /Known to the owner: no/); assert.match(sent, /Warnings by the program/);
+    t.sql('UPDATE messages SET no_ai = 1 WHERE id = ?', m.id);
+    const n = t.ai.requests.length; await assert.rejects(t.api('POST', `/messages/${m.id}/check`)); assert.equal(t.ai.requests.length, n);
+  } finally { await t.stop(); }
+});
+
+test('a rule is offered only once messages keep going to the same folder', async () => {
+  const t = await demo(nothing);
+  try {
+    const own = (await t.boot()).folders.find((f) => f.name === 'Projects')!, m = await t.find(/Question about quote/), q = `/habit?address=${encodeURIComponent(m.from.address)}&folderId=${own.id}`;
+    const often = async () => (await t.api('GET', q)).often;
+    assert.equal(await often(), false);
+    t.sql('UPDATE messages SET folder_id = ? WHERE from_addr = ?', own.id, m.from.address);
+    t.sql(`UPDATE messages SET from_addr = ? WHERE id IN (SELECT id FROM messages WHERE folder_id <> ? LIMIT 3)`, m.from.address, own.id);
+    assert.equal(await often(), false);
+    t.sql('UPDATE messages SET folder_id = ? WHERE from_addr = ?', own.id, m.from.address);
+    assert.equal(await often(), true);
+    await t.api('POST', '/habit', { address: m.from.address, name: m.from.name, folderId: own.id });
+    const rule = (await t.api('GET', '/rules')).at(-1);
+    assert.deepEqual([rule.conditions, rule.actions], [[{ field: 'from', value: m.from.address }], [{ type: 'move', value: own.path }]]); assert.equal(await often(), false);
+  } finally { await t.stop(); }
+});
+
+test('an answer in the outbox is known to its message, so that it is not sent twice', async () => {
+  const t = await demo(nothing);
+  try {
+    const m = await t.find(/Question about quote/), read = async () => (await t.api<MessageFull[]>('GET', `/messages/${m.id}/thread`)).find((x) => x.id === m.id)!;
+    assert.equal((await read()).answering, null);
+    const payload = { accountId: m.accountId, mode: 'reply', to: [m.from], cc: [], bcc: [], subject: 'Re', html: '<p>x</p>', attachments: [], relatedMessageId: m.id, includeQuote: false, forwardAttachmentIds: [], importance: 'normal', requestReadReceipt: false }, sendAt = Date.now() + 3_600_000;
+    await t.api('POST', '/send', { payload: { ...payload, mode: 'forward' }, sendAt, draftId: null });
+    assert.equal((await read()).answering, null);
+    const { id } = await t.api('POST', '/send', { payload, sendAt, draftId: null });
+    assert.deepEqual((await read()).answering, { id, sendAt });
+    await t.api('POST', `/outbox/${id}/cancel`);
+    assert.equal((await read()).answering, null);
+  } finally { await t.stop(); }
+});
+
+test('what the AI wrote belongs to the conversation, and never to another message with the same number', async () => {
+  let during = () => {};
+  const t = await demo(() => { during(); return { json: { answer: 'New text.' } }; });
+  try {
+    const m = await t.find(/Question about quote/), notes = () => t.api<AiNote[]>('GET', `/messages/${m.id}/notes`);
+    // An older summary, kept under another message of the conversation, gives way.
+    const row = t.sql('SELECT * FROM messages WHERE id = ?', m.id)[0]!, other = t.sql('SELECT MAX(id) AS n FROM messages')[0]!.n as number;
+    t.sql('UPDATE messages SET thread_id = ?, account_id = ? WHERE id = ?', row.thread_id, row.account_id, other);
+    t.sql(`INSERT OR REPLACE INTO ai_notes (about, kind, text, created_at) VALUES (?, 'conversation', 'Old text.', 1)`, `m${other}`);
+    await t.api('POST', `/messages/${m.id}/summary`);
+    assert.deepEqual((await notes()).filter((n) => n.kind === 'conversation').map((n) => [n.text, n.outdated]), [['New text.', false]]);
+    // While the AI is at work, the number goes to another message.
+    during = () => t.sql(`UPDATE messages SET message_id = '<other@x>', date = date - 1 WHERE id = ?`, m.id);
+    await assert.rejects(t.api('POST', `/messages/${m.id}/translate`), /no longer exists/);
+    assert.ok(!(await notes()).some((n) => n.kind === 'translation'));
+    await assert.rejects(t.api('POST', '/rewrite', { payload: { accountId: m.accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '', attachments: [], relatedMessageId: null }, text: 'x'.repeat(12_001), how: 'shorter', language: '' }));
+  } finally { await t.stop(); }
+});

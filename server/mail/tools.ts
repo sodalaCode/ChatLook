@@ -89,17 +89,29 @@ export class MailTools {
       WHERE f.role = 'inbox' AND m.flagged = 0 AND m.snoozed_until IS NULL GROUP BY m.account_id, LOWER(m.from_addr) HAVING n > 2 ORDER BY bulk DESC, n DESC LIMIT 40`)
       .map((r) => ({ from: { name: r.from_name, address: r.from_addr }, count: r.n, unread: r.unread, latest: r.date, messageId: r.id }));
   }
+  #rule(address: string, name: string, action: { type: string; value: string }) {
+    const at = this.#db.get('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM rules')!.n as number;
+    this.#db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, 1, ?, ?, ?, 0)', at, t('Clean up {name}', { name: name || address }), 'all', JSON.stringify([{ field: 'from', value: address }]), JSON.stringify([action]));
+  }
+  /** Three messages of a sender in a folder of the user's own, none left in the inbox and no rule about it yet. */
+  habit(address: string, folderId: number): boolean {
+    const f = this.#mail.store.folderRow(folderId);
+    if (!f || f.role || !address) return false;
+    const n = this.#db.get(`SELECT SUM(m.folder_id = ?1) AS there, SUM(f.role = 'inbox') AS waiting FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ?2 AND m.from_addr = ?3 COLLATE NOCASE`, folderId, f.account_id, address)!;
+    return n.there > 2 && !n.waiting && !this.#db.all('SELECT conditions FROM rules').some((r) => String(r.conditions).toLowerCase().includes(address.toLowerCase()));
+  }
+  always(address: string, name: string, folderId: number) {
+    const f = this.#mail.store.folderRow(folderId);
+    if (!f) throw new Error(t('The folder no longer exists on the server.'));
+    this.#rule(address, name, { type: 'move', value: f.path });
+  }
   async sweep(o: Sweep): Promise<{ moved: number; undo: number | null }> {
     const m = this.#row(o.messageId), all = this.#fromSender(m);
     const folder = typeof o.to === 'number' ? this.#mail.store.folderRow(o.to) : null;
     if (typeof o.to === 'number' && !folder) throw new Error(t('The folder no longer exists on the server.'));
     const rows = o.what === 'latest' ? all.slice(1) : o.what === 'old' ? all.filter((r) => r.date < Date.now() - OLD) : all;
     const moved = await this.#actAll(rows.map((r) => r.id), typeof o.to === 'number' ? { type: 'move', folderId: o.to } : { type: o.to });
-    if (o.always && o.what === 'all') {
-      const at = this.#db.get('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM rules')!.n as number;
-      const action = folder ? { type: 'move', value: folder.path } : { type: o.to, value: '' };
-      this.#db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, 1, ?, ?, ?, 0)', at, t('Clean up {name}', { name: m.from_name || m.from_addr }), 'all', JSON.stringify([{ field: 'from', value: m.from_addr }]), JSON.stringify([action]));
-    }
+    if (o.always && o.what === 'all') this.#rule(m.from_addr, m.from_name, folder ? { type: 'move', value: folder.path } : { type: String(o.to), value: '' });
     return { moved: rows.length, undo: this.#mail.remember(moved) };
   }
 

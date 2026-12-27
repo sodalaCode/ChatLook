@@ -8,7 +8,7 @@ import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxI
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Digest } from './notes.tsx';
-import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
+import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, offerRule, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
 import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Marked, Menu, Slide, useUi } from './ui.tsx';
@@ -81,16 +81,22 @@ export function MailPage() {
       if (open && gone.has(open)) setOpen(rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
       setMarked(new Set());
     }
-    await change(ui, idsOf(targets), action, done);
+    const ok = await change(ui, idsOf(targets), action, done);
+    if (ok && action.type === 'move') void offerRule(ui, targets, action.folderId, boot.folders);
   };
   const steps = useSteps(act);
   const current = rows.find((r) => r.id === open);
   const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : current ? [current] : [];
 
+  const reading = useRef<ReturnType<typeof setTimeout>>(undefined);
   const openRow = (r: MessageSummary) => {
     setMarked(new Set()); setOpen(r.id);
-    if (r.threadUnread) void act([r], { type: 'read' });
+    clearTimeout(reading.current);
+    if (!r.threadUnread || boot.settings.markRead === 'never') return;
+    // Whoever only looks in and moves on has not read it.
+    if (boot.settings.markRead === 'delay') reading.current = setTimeout(() => void act([r], { type: 'read' }), 4000); else void act([r], { type: 'read' });
   };
+  useEffect(() => () => clearTimeout(reading.current), [open]);
   // Without a reading pane the message covers the list; on the way back the focus returns to its row.
   const back = () => { setOpen(null); requestAnimationFrame(() => document.getElementById(`m${open}`)?.focus()); };
   const reply = async (mode: 'reply' | 'replyAll' | 'forward') => {
