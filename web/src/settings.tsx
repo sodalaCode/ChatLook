@@ -1,11 +1,11 @@
 import { EditorContent, useEditor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
 import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, NotepadText, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } from './accounts.tsx';
 import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts';
+import { EXTENSIONS } from './editor.tsx';
 import { useApp } from './app.tsx';
 import { CertificateList } from './smime.tsx';
 import { QuickSteps, Senders } from './steps.tsx';
@@ -87,7 +87,7 @@ function Profile({ account, onClose }: { account: Account; onClose: () => void }
   const ui = useUi();
   const [name, setName] = useState(account.name);
   const [aliases, setAliases] = useState(account.aliases.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join('\n'));
-  const editor = useEditor({ extensions: [StarterKit], content: account.signature, editorProps: { attributes: { class: 'prose boxed', 'aria-label': t('Signature') } } });
+  const editor = useEditor({ extensions: EXTENSIONS, content: account.signature, editorProps: { attributes: { class: 'prose boxed', 'aria-label': t('Signature') } } });
   return (
     <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: editor?.isEmpty ? '' : editor?.getHTML() ?? '', aliases: parseAddresses(aliases.replace(/\n/g, ',')) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
       <Field label={t('Name')}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>

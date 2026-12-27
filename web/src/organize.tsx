@@ -1,5 +1,5 @@
-import { AlarmClock, Archive, BellOff, Brush, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
 import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderCount, SenderList } from '../../shared/types.ts';
 import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet, when } from './api.ts';
@@ -10,7 +10,7 @@ import { note } from './notes.tsx';
 import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState } from './ui.tsx';
 
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
-export type Asked = 'due' | 'snooze' | 'sender' | 'headers' | null;
+export type Asked = 'meeting' | 'due' | 'snooze' | 'sender' | 'headers' | null;
 const seen = () => refresh('list', 'boot', 'thread', 'today');
 /** Says what happened and offers to take it back. */
 export function undoable(ui: UiState, text: string, undo: number | null) {
@@ -95,6 +95,7 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     {item(<AlarmClock size={15} />, t('Flag with a date …'), () => ask('due'))}
     {incoming && item(<UserCog size={15} />, t('Sender and clean up …'), () => ask('sender'))}
     {incoming && item(<BellOff size={15} />, m.ignored ? t('Stop ignoring conversation') : t('Ignore conversation'), ignore)}
+    {incoming && item(<CalendarPlus size={15} />, t('Reply with a meeting'), () => ask('meeting'))}
     {many && item(<Brush size={15} />, t('Clean up conversation'), clean)}
     <hr />
     {ai && item(<Sparkles size={15} />, t('Summarize'), () => note(ui, `/messages/${m.id}/summary`))}
@@ -123,8 +124,19 @@ function speak(m: MessageFull) {
 export function OrganizeDialogs({ what, rows, full, act, onClose, onGone }: { what: Asked; rows: MessageSummary[]; full: MessageFull | undefined; act: Act; onClose: () => void; onGone: () => void }) {
   if (what === 'due' || what === 'snooze') return <PickDay kind={what} rows={rows} act={act} onClose={onClose} />;
   if (what === 'sender' && full) return <Sender m={full} onClose={onClose} onGone={onGone} />;
+  if (what === 'meeting' && full) return <Suspense><Meeting m={full} onClose={onClose} /></Suspense>;
   if (what === 'headers' && full) return <Headers id={full.id} onClose={onClose} />;
   return null;
+}
+
+const NewEvent = lazy(() => import('./calendar.tsx').then((x) => ({ default: x.NewEvent })));
+/** An invitation to everyone in the message; it goes out only once the form is saved. */
+function Meeting({ m, onClose }: { m: MessageFull; onClose: () => void }) {
+  const { boot } = useApp();
+  const own = new Set(boot.accounts.flatMap((a) => [a.email, ...a.aliases.map((x) => x.address)]).map((a) => a.toLowerCase())), seenAt = new Set<string>();
+  const people = [m.from, ...m.to, ...m.cc].filter((a) => { const k = a.address.toLowerCase(); return k && !own.has(k) && !seenAt.has(k) && !!seenAt.add(k); });
+  const start = new Date(); start.setDate(start.getDate() + 1); start.setHours(10, 0, 0, 0);
+  return <NewEvent title={m.subject.replace(/^((re|aw|fw|fwd|wg)\s*:\s*)+/i, '')} location="" start={isoLocal(start)} end={isoLocal(new Date(start.getTime() + 3_600_000))} allDay={false} more={{ attendees: people.slice(0, 100).map((a) => ({ name: a.name, address: a.address })) }} onClose={onClose} onSaved={onClose} />;
 }
 
 function PickDay({ kind, rows, act, onClose }: { kind: 'due' | 'snooze'; rows: MessageSummary[]; act: Act; onClose: () => void }) {
