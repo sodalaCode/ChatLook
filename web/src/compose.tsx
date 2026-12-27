@@ -82,7 +82,10 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   useEffect(() => {
     const last = () => { if (touched.current && !closed.current) fetch('/api/drafts', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: draftId.current, payload: latest.current }) }).catch(() => {}); };
     // The desktop app asks before it stops the server, and waits for the answer.
-    const quit = (e: Event) => { if (touched.current && !closed.current) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current)); };
+    const quit = (e: Event) => {
+      if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } // not handed over yet, so it stays a draft
+      if (touched.current && !closed.current) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current));
+    };
     addEventListener('pagehide', last); addEventListener('quit', quit);
     return () => { removeEventListener('pagehide', last); removeEventListener('quit', quit); };
   }, [save]);
