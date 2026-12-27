@@ -392,9 +392,9 @@ export class MailService {
     return this.#lastMove;
   }
   async undo(move: number): Promise<void> {
-    const { list, also } = this.#moves.get(move) ?? { list: [] };
-    this.#moves.delete(move);
+    const entry = this.#moves.get(move) ?? { list: [] }, { list, also } = entry;
     also?.();
+    entry.also = undefined; // if the server fails halfway, the rest can be tried again
     // Some servers do not say what a moved mail is called in its new folder. It then has a new entry here, which may still be on its way.
     for (const id of new Set(list.filter((x) => !this.store.row(x.id)).map((x) => x.accountId))) await this.sync(id, 'all');
     const back = new Map<string, { row: Row; was: Moved }[]>();
@@ -402,6 +402,7 @@ export class MailService {
     for (const was of list) {
       const row = this.store.row(was.id) ?? (was.messageId ? this.#db.get('SELECT * FROM messages WHERE folder_id = ? AND message_id = ? ORDER BY id DESC', was.to, was.messageId) : undefined);
       if (!row) { missing = true; continue; }
+      if (row.folder_id === was.from) continue;
       const key = `${row.folder_id} ${was.from}`;
       back.set(key, [...(back.get(key) ?? []), { row, was }]);
     }
@@ -411,6 +412,7 @@ export class MailService {
       await this.#move(at, items.map((x) => x.row), home);
       for (const { row, was } of items) if (was.snoozed) this.#db.run('UPDATE messages SET snoozed_until = ? WHERE id = ?', was.snoozed, row.id);
     }
+    this.#moves.delete(move);
     this.#bus.emit({ type: 'mail' });
     if (missing) throw new Error(t('The message no longer exists.'));
   }
@@ -522,7 +524,8 @@ export class MailService {
     if (!m || (!m.from.address && !m.subject && !m.messageId)) throw new Error(t('This file is not an email.'));
     // The first synchronization of a folder leaves out old mail; what is imported must not count as that.
     if (!f.synced_at) await this.sync(f.account_id);
-    await p.importMail(f.remote_id, raw, m.date);
+    // Mails in a file often have the line ends of the system; servers want those of the network.
+    await p.importMail(f.remote_id, Buffer.from(raw.toString('latin1').replace(/\r?\n/g, '\r\n'), 'latin1'), m.date);
   }
   /** A message that is attached to another one, taken apart like any other. */
   async attachedMail(id: number): Promise<{ mail: ParsedContent; source: Buffer }> {

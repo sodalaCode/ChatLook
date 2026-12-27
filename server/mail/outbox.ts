@@ -102,13 +102,14 @@ export class Outbox {
     const payload = JSON.parse(r.payload) as ComposePayload;
     const extra = JSON.parse(r.extra) as SendExtra;
     const fail = (status: string, error: string, sendAt = r.send_at as number) => {
-      this.#db.run('UPDATE outbox SET status = ?, error = ?, attempts = attempts + 1, send_at = ? WHERE id = ?', status, error, sendAt, r.id);
+      if (!this.#db.run('UPDATE outbox SET status = ?, error = ?, attempts = attempts + 1, send_at = ? WHERE id = ?', status, error, sendAt, r.id).changes) return; // taken back
       if (status !== 'queued') this.#bus.emit({ type: 'notify', kind: 'error', title: status === 'failed' ? t('Message not sent') : t('Unclear whether sent'), body: `${payload.subject || t('(No subject)')}: ${error}` });
     };
     let mail: OutgoingMail;
     try { mail = await this.compose(payload, extra); mail.smime = this.protection(payload, mail.from.address); }
     catch (e) { return fail('failed', (e as Error).message); }
-    this.#db.run(`UPDATE outbox SET status = 'sending' WHERE id = ?`, r.id);
+    // Getting the files can take a while, and until here the user may have taken the message back.
+    if (!this.#db.run(`UPDATE outbox SET status = 'sending' WHERE id = ? AND status = 'queued'`, r.id).changes) return;
     this.#bus.emit({ type: 'outbox' });
     try { await this.#mail.provider(payload.accountId).send(mail); }
     catch (e) {
@@ -127,7 +128,7 @@ export class Outbox {
     if (source) {
       this.#db.run('UPDATE messages SET answered = 1 WHERE id = ?', source.id);
       this.#db.run(`UPDATE ai SET status = 'discarded' WHERE message_id = ? AND status IN ('ready', 'queued', 'triaging', 'drafting')`, source.id);
-      await this.#mail.provider(p.accountId).setFlags(this.#mail.store.folderRow(source.folder_id)!.remote_id, [source.remote_id], { answered: true }).catch(() => {});
+      await this.#mail.provider(source.account_id).setFlags(this.#mail.store.folderRow(source.folder_id)!.remote_id, [source.remote_id], { answered: true }).catch(() => {});
     }
     this.onDelivered(p, mail);
     if (this.#mail.account(p.accountId).kind === 'demo') this.#storeDemoCopy(p, mail);
@@ -148,6 +149,7 @@ export class Outbox {
   async compose(p: ComposePayload, extra: SendExtra = {}): Promise<OutgoingMail> {
     const account = this.#mail.account(p.accountId);
     const source = p.relatedMessageId ? this.#mail.store.row(p.relatedMessageId) : undefined;
+    if (p.relatedMessageId && !source && p.includeQuote) throw new Error(t('The message you are quoting no longer exists.'));
     const attachments: OutgoingMail['attachments'] = p.attachments.map((a) => ({
       filename: a.filename, contentType: a.contentType, content: Buffer.from(a.contentBase64, 'base64'),
     }));
