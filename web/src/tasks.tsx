@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, CheckSquare, Flag, Plus, Repeat, Sparkles, Trash2, X } from 'lucide-react';
+import { AlignLeft, Bell, CalendarDays, CheckSquare, Clock, Flag, ListChecks, Plus, Repeat, Sparkles, Trash2, X } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { MessageSummary, Task, TaskInput, TaskRepeat, TaskStep, Understood } from '../../shared/types.ts';
@@ -85,17 +85,17 @@ export function TaskDialog({ value, onClose, onSaved }: { value: Edited; onClose
   };
   return (
     <Dialog title={value.id ? t('Task') : t('New task')} onClose={onClose} footer={<Button kind="main" disabled={!edit.title.trim()} onClick={() => void save()}>{t('Save')}</Button>}>
-      <Field label={t('Title')}><input autoFocus value={edit.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-      <div className="two"><Field label={t('Due on')}><input type="date" value={edit.due ?? ''} onChange={(e) => set({ due: e.target.value || null })} /></Field>
+      <input className="headline" autoFocus={!value.title} value={edit.title} placeholder={t('Title')} aria-label={t('Title')} dir="auto" onChange={(e) => set({ title: e.target.value })} />
+      <div className="with-icon"><Clock size={18} /><div className="two"><Field label={t('Due on')}><input type="date" value={edit.due ?? ''} onChange={(e) => set({ due: e.target.value || null })} /></Field>
         <Field label={t('Priority')}><select value={edit.priority} onChange={(e) => set({ priority: e.target.value as Task['priority'] })}><option value="high">{t('High')}</option><option value="normal">{t('Normal')}</option><option value="low">{t('Low')}</option></select></Field>
         <Field label={t('Repeat')}><select value={edit.repeat ?? ''} onChange={(e) => set({ repeat: (e.target.value || null) as TaskRepeat | null })}><option value="">{t('Never')}</option>{(Object.keys(REPEAT) as TaskRepeat[]).map((r) => <option key={r} value={r}>{t(REPEAT[r])}</option>)}</select></Field>
-        <Field label={t('Reminder')}><input type="datetime-local" value={edit.remindAt ? isoLocal(new Date(edit.remindAt)) : ''} onChange={(e) => set({ remindAt: e.target.value ? new Date(e.target.value).getTime() : null })} /></Field></div>
-      <div className="field"><span>{t('Steps')}</span>
+        <Field label={t('Reminder')}><input type="datetime-local" value={edit.remindAt ? isoLocal(new Date(edit.remindAt)) : ''} onChange={(e) => set({ remindAt: e.target.value ? new Date(e.target.value).getTime() : null })} /></Field></div></div>
+      <div className="with-icon"><ListChecks size={18} aria-label={t('Steps')} /><div>
         <ul className="tasks group steps">{steps.map((s, i) => <li key={i} className={s.done ? 'done' : ''}><input type="checkbox" className="round" checked={s.done} aria-label={t('{title} done', { title: s.text })} onChange={(e) => change(i, { done: e.target.checked })} />
           <input value={s.text} dir="auto" aria-label={t('Step {n}', { n: i + 1 })} onChange={(e) => change(i, { text: e.target.value })} /><IconButton label={t('Remove {name}', { name: s.text })} onClick={() => set({ steps: steps.filter((_, n) => n !== i) })}><X size={14} /></IconButton></li>)}
           <li><Plus size={16} /><input value={step} placeholder={t('Add a step')} aria-label={t('Add a step')} onChange={(e) => setStep(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} onBlur={add} /></li></ul>
-        {boot.settings.aiEnabled && edit.title.trim() && <button type="button" className="text-btn from-title" disabled={busy} onClick={() => void split()}><Sparkles size={14} />{busy ? t('Writing …') : t('Break down into steps with the AI')}</button>}</div>
-      <Field label={t('Notes')}><textarea rows={4} value={edit.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
+        {boot.settings.aiEnabled && edit.title.trim() && <button type="button" className="text-btn from-title" disabled={busy} onClick={() => void split()}><Sparkles size={14} />{busy ? t('Writing …') : t('Break down into steps with the AI')}</button>}</div></div>
+      <div className="with-icon"><AlignLeft size={18} /><textarea rows={3} value={edit.notes} placeholder={t('Notes')} aria-label={t('Notes')} dir="auto" onChange={(e) => set({ notes: e.target.value })} /></div>
       {!!boot.accounts.find((a) => a.id === edit.accountId) && <p className="soft">{t('Steps, repetition and reminder are only on this computer.')}</p>}
     </Dialog>
   );
