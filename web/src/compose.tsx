@@ -1,6 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react';
 import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { replySignature, splitSignature } from '../../shared/signature.ts';
@@ -12,6 +12,7 @@ import { MessageView, REMIND } from './reader.tsx';
 import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
 import { Avatar, Button, Check, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
 
+const PickFiles = lazy(() => import('./files.tsx').then((m) => ({ default: m.PickFiles })));
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
 /** Replies start next to the original where there is room, new messages in the corner; the last choice counts. */
 const sizeKey = (p: ComposePayload) => (p.mode === 'new' ? 'compose-new' : 'compose-reply');
@@ -74,6 +75,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
 
   /** Pictures into the text, everything else next to it. */
   const place = useRef<(list: File[], at?: number) => void>(() => {});
+  const [picking, setPicking] = useState(false);
   const attach = async (list: Iterable<File>) => {
     const added = await ui.attempt(Promise.all([...list].map(async (f) => ({ filename: f.name, contentType: f.type || 'application/octet-stream', contentBase64: await readBase64(f) }))));
     if (!added) return;
@@ -149,7 +151,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         <div className="send"><Button kind="main" disabled={busy} title={t('Ctrl+Enter')} onClick={() => void submit()}>{t('Send')}</Button>
           <Menu label={t('Send later')} icon={<ChevronDown size={16} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu></div>
         <IconButton label={t('Formatting')} on={format} onClick={() => { localStorage.setItem('compose-format', format ? 'off' : 'on'); setFormat(!format); }}><ALargeSmall size={19} /></IconButton>
-        <IconButton label={t('Attach file')} onClick={() => files.current?.click()}><Paperclip size={17} /></IconButton>
+        <Menu label={t('Attach file')} icon={<Paperclip size={17} />}>{(done) => <><button type="button" onClick={() => { files.current?.click(); done(); }}>{t('From this computer …')}</button><button type="button" onClick={() => { done(); setPicking(true); }}>{t('From messages …')}</button></>}</Menu>
+        {picking && <Suspense><PickFiles onPick={(list) => void attach(list)} onClose={() => setPicking(false)} /></Suspense>}
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
         <Menu label={t('Insert template')} icon={<NotepadText size={17} />}>{(done) => <>

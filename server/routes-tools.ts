@@ -48,6 +48,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.get('/api/messages/:id/notes', (req) => s.reading.notes(params.parse(req.params).id));
   app.post('/api/messages/:id/summary', (req) => s.reading.conversation(params.parse(req.params).id));
   app.post('/api/messages/:id/question', (req) => s.reading.question(params.parse(req.params).id, z.object({ question: line.pipe(z.string().trim().min(1)) }).parse(req.body).question));
+  app.post('/api/messages/:id/check', (req) => s.reading.check(params.parse(req.params).id));
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
@@ -114,6 +115,9 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
     if (!a) throw new Error(t('The attachment no longer exists.'));
     return reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(a.filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`).type('application/octet-stream').send(await attachmentFromMime(source, p.index));
   });
+  /** Whether messages of a sender keep being put into the same folder by hand. */
+  app.get('/api/habit', (req) => { const b = z.object({ address: line, folderId: id }).parse(req.query); return { often: tools.habit(b.address, b.folderId) }; });
+  app.post('/api/habit', (req) => { const b = z.object({ address: name, name: line, folderId: id }).parse(req.body); tools.always(b.address, b.name, b.folderId); return ok; });
   app.get('/api/top-senders', () => tools.topSenders());
 
   /** The message exactly as it travelled, to keep as a file or to look into. */

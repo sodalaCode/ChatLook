@@ -86,7 +86,7 @@ const settingsShape = z.object({
   aiAboutMe: text, aiStyle: text, aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiBriefAt: z.string().regex(/^(\d{2}:\d{2})?$/), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), readingPane: z.enum(['right', 'bottom', 'off']), compactList: z.boolean(), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
-  conversations: z.boolean(), focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
+  markRead: z.enum(['now', 'delay', 'never']), conversations: z.boolean(), focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
   googleClientSecret: line.nullable(), mcpTokens: z.record(z.string(), line.nullable()),
 }).partial();

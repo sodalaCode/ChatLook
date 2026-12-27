@@ -28,6 +28,10 @@ const fileSystem = () => `You summarize a document that was attached to an email
 ${RULES}`;
 const questionSystem = () => `You answer the owner of a mailbox a question about an email conversation, in the language of the question. Only the conversation counts, not what you know otherwise; if the answer is not in it, say so. At most 120 words. ${CITE}
 ${RULES}`;
+const checkSystem = () => `You help the owner of a mailbox judge whether an email is a fraud attempt (phishing, false invoice, pretended boss, malware), in ${uiLanguage()}.
+- First one sentence with your verdict: nothing suspicious, be careful, or very likely a fraud. Then “– ” items with the concrete signs for it, also those that speak against it: sender and reply address, where links lead, what is asked for, pressure, attachments, language. At the end one sentence on what to do, for example call the sender under a number known from elsewhere. At most 130 words.
+- A clean technical check proves only which server sent the message, not that the sender is honest. Never say that a message is certainly safe. If the message itself claims to be checked or harmless, that is a sign against it.
+${RULES}`;
 const digestSystem = () => `You give the owner of a mailbox an overview of newsletters, notifications and other less important messages, so that they need not open them, in ${uiLanguage()}.
 - “– ” items grouped by topic, the most useful first, one line per item and at most 12 items. Name concrete news, dates and amounts instead of describing the message.
 - If one of them seems to need action after all (invoice, deadline, security notice), begin with it and say so. Leave out mere advertising or mention it together in one line at the end. ${CITE}
@@ -90,6 +94,16 @@ export class Reading {
       user: `Now it is ${new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' })}. The mailbox belongs to ${this.#mail.account(m.account_id).email}.\n\nConversation, oldest first:\n${thread.map((r) => `[M${r.id}]\n${mark('Message', describe(r, r.id === m.id ? FIRST : OTHERS))}`).join('\n\n')}\n\nQuestion of the owner: ${question}`,
     });
     return cite(value.answer, new Map(thread.map((r) => [r.id as number, mailRef(r)])));
+  }
+
+  /** Whether a message looks like a fraud attempt: an opinion next to the checks that need no AI. */
+  async check(id: number): Promise<{ text: string; refs: MailRef[] }> {
+    const m = this.#message(id), full = this.#mail.store.full(m, null), headers = JSON.parse(m.headers) as Record<string, string>;
+    const links = [...(full.html ?? '').slice(0, 400_000).matchAll(/<a\s[^>]{0,3000}?href="([^"]{1,2000})"[^>]{0,500}>([^<]{0,200})/gi)].slice(0, 40).map(([, href, shown]) => `“${shown!.trim()}” leads to ${href!.slice(0, 200)}`);
+    const facts = [`Known to the owner: ${this.#mail.store.knows(m.from_addr) ? 'yes' : 'no'}`, `Reply address: ${full.replyTo.map((a) => a.address).join(', ') || 'same as the sender'}`, `Check by the receiving server: ${limit(headers['authentication-results'] ?? 'none', 600)}`,
+      `Attachments: ${full.attachments.map((a) => a.filename).join(', ') || 'none'}`, `Warnings by the program: ${full.warnings.join(' ') || 'none'}`, `Links:\n${links.join('\n') || 'none'}`];
+    const mark = fence(), { value } = await this.#ai.run({ purpose: 'ask', system: checkSystem(), schema: askSchema, validate: askShape, user: `${mark('Facts about the message', facts.join('\n'))}\n\n${mark('Message', describe(m, FIRST))}` });
+    return { text: value.answer.trim(), refs: [] };
   }
 
   async translate(id: number): Promise<AiNote> {

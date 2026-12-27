@@ -605,7 +605,7 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .plan.off > span:last-child { display: none; } .preview.plan i { height: 4px; grid-row: auto; border-radius: 2px; background: var(--fill); } .preview.plan i:first-child { background: color-mix(in oklab, var(--plum) 45%, transparent); } .preview.plan.rows i { height: 16px; border-radius: 4px; } .preview.plan.dense i { height: 5px; } .plan > span + span { clip-path: none; }
 .preview.plan > span:first-child { grid-template: none; } @media (min-width: 761px) { .pane-bottom .dock:not(.slim) { max-height: calc(100% - 60px); } .pane-bottom .dock-scroll { min-height: 0; } }
 @media (min-width: 900px) { .mail:is(.pane-bottom, .pane-off) .parts { align-self: center; margin-top: -43px; } }
-.face { flex: none; padding: 0; border-radius: 50%; } .person { max-width: 100%; padding: 0; text-align: start; } .person:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.face { flex: none; padding: 0; border-radius: 50%; } .from-name { max-width: 100%; padding: 0; text-align: start; } .from-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .card-view.plain { padding: 0; max-width: none; } .mail-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 14px; } .mail-facts dt { color: var(--soft); } .mail-facts dd { overflow-wrap: anywhere; } .html-body.sheet { padding: 10px; }
 .files li > button { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* what the AI prepared after a question: one line each, opens a form */
@@ -621,3 +621,4 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .dialog .headline:focus-visible { border-color: transparent transparent var(--plum) !important; }
 .translation .line-form { margin: -4px -8px -4px 0; } .translation .line-form > svg { flex: none; color: var(--plum); } .translation .line-form input { padding-inline: 4px; background: none; outline: none; } .translation:has(.line-form input:focus) { box-shadow: 0 0 0 1.5px var(--plum); }
 .signatures { display: grid; gap: 8px; }
+.pick-files li > .check { flex: 1; min-width: 0; } .pick-files small { overflow-wrap: anywhere; } .translation header > .icon-btn { margin-inline-start: auto; color: var(--soft); }

@@ -369,6 +369,7 @@ export interface Settings {
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
+  markRead: 'now' | 'delay' | 'never'; // when an opened message counts as read
   conversations: boolean;          // one line per conversation instead of one per message
   focusedInbox: boolean;           // split the inbox into what matters and the rest
   showBirthdays: boolean;

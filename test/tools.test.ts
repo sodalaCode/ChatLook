@@ -224,3 +224,31 @@ test('conversations can be shown message by message; a question stays within one
     const n = t.ai.requests.length; await assert.rejects(t.api('POST', `/messages/${m.id}/question`, { question: 'And now?' })); assert.equal(t.ai.requests.length, n);
   } finally { await t.stop(); }
 });
+
+test('the fraud check gets the facts, and nothing that is kept from the AI', async () => {
+  const t = await demo(() => ({ json: { answer: 'Be careful.\n– odd address' } }));
+  try {
+    const junk = (await t.boot()).folders.find((f) => f.role === 'junk')!, m = (await t.api<MessageSummary[]>('GET', `/messages?folderId=${junk.id}`))[0]!;
+    assert.match((await t.api('POST', `/messages/${m.id}/check`)).text, /^Be careful/);
+    const sent = JSON.stringify(t.ai.requests.at(-1)); assert.match(sent, /Known to the owner: no/); assert.match(sent, /Warnings by the program/);
+    t.sql('UPDATE messages SET no_ai = 1 WHERE id = ?', m.id);
+    const n = t.ai.requests.length; await assert.rejects(t.api('POST', `/messages/${m.id}/check`)); assert.equal(t.ai.requests.length, n);
+  } finally { await t.stop(); }
+});
+
+test('a rule is offered only once messages keep going to the same folder', async () => {
+  const t = await demo(nothing);
+  try {
+    const own = (await t.boot()).folders.find((f) => f.name === 'Projects')!, m = await t.find(/Question about quote/), q = `/habit?address=${encodeURIComponent(m.from.address)}&folderId=${own.id}`;
+    const often = async () => (await t.api('GET', q)).often;
+    assert.equal(await often(), false);
+    t.sql('UPDATE messages SET folder_id = ? WHERE from_addr = ?', own.id, m.from.address);
+    t.sql(`UPDATE messages SET from_addr = ? WHERE id IN (SELECT id FROM messages WHERE folder_id <> ? LIMIT 3)`, m.from.address, own.id);
+    assert.equal(await often(), false);
+    t.sql('UPDATE messages SET folder_id = ? WHERE from_addr = ?', own.id, m.from.address);
+    assert.equal(await often(), true);
+    await t.api('POST', '/habit', { address: m.from.address, name: m.from.name, folderId: own.id });
+    const rule = (await t.api('GET', '/rules')).at(-1);
+    assert.deepEqual([rule.conditions, rule.actions], [[{ field: 'from', value: m.from.address }], [{ type: 'move', value: own.path }]]); assert.equal(await often(), false);
+  } finally { await t.stop(); }
+});

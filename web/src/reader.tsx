@@ -6,7 +6,7 @@ import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FIL
 import { useApp } from './app.tsx';
 import { darken, replaceBlocked } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
-import { FileNotes, FileSummary, Notes } from './notes.tsx';
+import { askAbout, FileNotes, FileSummary, Notes } from './notes.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx';
@@ -26,7 +26,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const scroll = useRef<HTMLDivElement>(null);
   const m = thread?.find((x) => x.id === id);
   // Opened from a notification: the list has not marked it as read.
-  const unseen = m && !m.seen && !summary;
+  const unseen = m && !m.seen && !summary && boot.settings.markRead === 'now';
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
   // Whoever goes on to another message does not want to hear this one any longer.
@@ -73,6 +73,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
 }
 
 export function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
+  const { boot } = useApp();
   const [details, setDetails] = useState(false), [person, setPerson] = useState(false), [mail, setMail] = useState<AttachmentInfo | null>(null);
   const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
@@ -89,7 +90,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
       <header>
         <button type="button" className="face" tabIndex={-1} aria-hidden onClick={() => setPerson(true)}><Avatar {...m.from} /></button>
         <div className="message-who">
-          <div><button type="button" className="person" title={t('Show person')} onClick={() => setPerson(true)}><b>{nameOf(m.from)}</b></button>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
+          <div><button type="button" className="from-name" title={t('Show person')} onClick={() => setPerson(true)}><b>{nameOf(m.from)}</b></button>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{m.unsubscribe && !m.warnings.length && <Unsubscribe m={m} />}
           {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
@@ -98,7 +99,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
       </header>
       {person && <Suspense><PersonDialog person={m.from} onClose={() => setPerson(false)} /></Suspense>}
       {mail && <Suspense><AttachedDialog file={mail} onClose={() => setMail(null)} /></Suspense>}
-      {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul></div></div>}
+      {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul>{boot.settings.aiEnabled && m.smime !== 'sealed' && <button type="button" className="text-btn" onClick={() => askAbout(m.id, true)}>{t('Ask the AI for its opinion')}</button>}</div></div>}
       {m.invite && <Invite m={m} />}
       {!m.smime && fileList}
       <FileNotes files={files} />
