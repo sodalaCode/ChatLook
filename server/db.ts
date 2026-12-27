@@ -144,6 +144,8 @@ const MIGRATIONS = [
   ALTER TABLE ai ADD COLUMN warning TEXT;
   CREATE TABLE briefs (day TEXT PRIMARY KEY, text TEXT NOT NULL, refs TEXT NOT NULL, created_at INTEGER NOT NULL);
   `,
+  // The addresses a certificate was trusted for, separated by spaces; empty means all it contains
+  `ALTER TABLE certificates ADD COLUMN addresses TEXT NOT NULL DEFAULT '';`,
 ];
 
 export type Row = Record<string, any>;

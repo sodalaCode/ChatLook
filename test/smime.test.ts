@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { buildMime, parseMime } from '../server/mail/mime.ts';
-import { certificateInfo, openMail, protectMail, readCertificates, readPkcs12 } from '../server/mail/smime.ts';
+import { certificateInfo, openMail, protectMail, readCertificates, readPkcs12, type Known } from '../server/mail/smime.ts';
 import type { OutgoingMail } from '../server/providers/types.ts';
 import { certificate } from './support/certs.ts';
 
@@ -53,12 +53,12 @@ test('S/MIME: only suitable certificates vouch for a sender', async () => {
 
 test('S/MIME: trusting a person is not trusting an authority, and authorities keep to their limits', async () => {
   const mime = await buildMime(mail), sent = (by: ReturnType<typeof certificate>) => protectMail(mime, { sign: readPkcs12(certificate('anna@company.test', by).p12('x'), 'x') });
-  const state = (raw: Buffer, own: X509Certificate[], people: X509Certificate[] = []) => openMail(raw, 'anna@company.test', [], own, people)!.signature!.state;
+  const state = (raw: Buffer, own: X509Certificate[], people: Known[] = []) => openMail(raw, 'anna@company.test', [], own, people)!.signature!.state;
   // Tools like "openssl req -x509" make a personal certificate that may issue others.
   const eve = certificate('Eve', undefined, { ca: true, address: 'eve@company.test' });
-  assert.equal(state(sent(eve), roots, [x(eve)]), 'unknown');
+  assert.equal(state(sent(eve), roots, [{ cert: x(eve), addresses: [] }]), 'unknown');
   const own = protectMail(mime, { sign: readPkcs12(eve.p12('x'), 'x') });
-  assert.equal(openMail(own, 'eve@company.test', [], roots, [x(eve)])!.signature!.state, 'valid');
+  assert.equal(openMail(own, 'eve@company.test', [], roots, [{ cert: x(eve), addresses: [] }])!.signature!.state, 'valid');
 
   const between = (more: object, by = ca) => certificate('Department', by, { ca: true, ...more });
   assert.equal(state(sent(between({})), roots), 'valid');
