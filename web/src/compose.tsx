@@ -3,7 +3,7 @@ import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Maximize2, Minimiz
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
-import { replySignature, signatureIn } from '../../shared/signature.ts';
+import { replySignature, splitSignature } from '../../shared/signature.ts';
 import { AdviceMenu } from './advice.tsx';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
@@ -105,7 +105,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const askAi = async () => {
     if (!editor || !ai.prompt.trim()) return;
     setAi({ ...ai, busy: true, note: '' });
-    const signature = signatureIn(editor.getHTML(), account) || (p.mode === 'new' ? account.signature : replySignature(account));
+    const signature = splitSignature(editor.getHTML(), account).signature || (p.mode === 'new' ? account.signature : replySignature(account));
     const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc].map((a) => a.address) }));
     if (r) { editor.commands.setContent(textToHtml(r.reply) + signature, { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: r.openQuestions.length ? t('Still open: {questions}', { questions: r.openQuestions.join(' ') }) : t('Inserted. Ctrl+Z brings back the previous text.') }); }
     else setAi((x) => ({ ...x, busy: false }));
@@ -124,8 +124,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
           const [id, from] = e.target.value.split(' '), next = Number(id);
           if (next === p.accountId) return change({ from: from || null });
-          const html = editor?.getHTML() ?? p.html, other = boot.accounts.find((a) => a.id === next)!, before = signatureIn(html, account), after = p.mode === 'new' ? other.signature : replySignature(other);
-          if (before && editor) editor.commands.setContent(html.slice(0, -before.length) + after);
+          const html = editor?.getHTML() ?? p.html, other = boot.accounts.find((a) => a.id === next)!, before = splitSignature(html, account), after = p.mode === 'new' ? other.signature : replySignature(other);
+          if (before.signature && editor) editor.commands.setContent(before.text + after);
           change({ accountId: next, from: from || null });
         }}>{boot.accounts.flatMap((a) => [{ name: a.name, address: a.email, from: '' }, ...a.aliases.map((x) => ({ name: x.name || a.name, address: x.address, from: x.address }))].map((x) => <option key={`${a.id} ${x.from}`} value={`${a.id} ${x.from}`}>{x.name ? `${x.name} <${x.address}>` : x.address}</option>))}</select></label>}
         <div className="line"><span id="to">{t('To')}</span><People label={t('To')} value={p.to} onChange={(to) => change({ to })} autoFocus={!p.to.length} />{!copies && <button type="button" className="text-btn" onClick={() => setCopies(true)}>{t('Cc/Bcc')}</button>}</div>
@@ -154,17 +154,16 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
         <Menu label={t('Insert template')} icon={<NotepadText size={17} />}>{(done) => <>
           {templates.map((x) => <button key={x.id} type="button" onClick={() => { done(); editor?.chain().focus().insertContent(fillIn(x.html, p.to)).run(); }}><bdi>{x.name}</bdi></button>)}
-          <button type="button" className="soft" disabled={!editor || editor.isEmpty} onClick={() => { done(); const html = editor!.getHTML(); const signature = signatureIn(html, account); setKeep(signature ? html.slice(0, -signature.length) : html); }}>{t('Save this text as a template')}</button>
+          <button type="button" className="soft" disabled={!editor || editor.isEmpty} onClick={() => { done(); const html = editor!.getHTML(); setKeep(splitSignature(html, account).text); }}>{t('Save this text as a template')}</button>
           {templates.length > 0 && <button type="button" className="soft" onClick={() => { done(); void close(); go('settings', 'templates'); }}>{t('Manage templates')}</button>}</>}</Menu>
         {boot.settings.aiEnabled && <IconButton label={t('Check before sending')} onClick={() => void check({ ...p, html: editor?.getHTML() ?? p.html }, false)}><SpellCheck size={17} /></IconButton>}
         {boot.settings.aiEnabled && <AdviceMenu editor={editor} read={() => ({ ...p, html: editor?.getHTML() ?? p.html })} onSubject={(subject) => change({ subject })} />}
         {(ready?.own || p.encrypt) && <><IconButton label={t('Sign')} on={sign} onClick={() => change({ sign: !sign })}><ShieldCheck size={17} /></IconButton>
           <IconButton label={p.encrypt ? t('Encrypted. The subject stays readable.') : t('Encrypt')} on={!!p.encrypt} onClick={() => change({ encrypt: !p.encrypt })}>{p.encrypt ? <Lock size={17} /> : <LockOpen size={17} />}</IconButton></>}
         <Menu label={t('Options')} icon={<MoreHorizontal size={17} />}>{() => <div className="menu-form">
-          {account.signatures.length > 0 && <Field label={t('Signature')}><select value={signatureIn(p.html, account)} onChange={(e) => {
+          {account.signatures.length > 0 && <Field label={t('Signature')}><select value={splitSignature(p.html, account).signature} onChange={(e) => {
             if (!editor) return;
-            const html = editor.getHTML(), before = signatureIn(html, account);
-            editor.commands.setContent((before ? html.slice(0, -before.length) : html) + e.target.value, { emitUpdate: true });
+            editor.commands.setContent(splitSignature(editor.getHTML(), account).text + e.target.value, { emitUpdate: true });
           }}><option value="">{t('None')}</option>{account.signature && <option value={account.signature}>{t('Standard')}</option>}{account.signatures.filter((x) => x.html).map((x) => <option key={x.name} value={x.html}>{x.name}</option>)}</select></Field>}
           <Check label={t('High importance')} checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
           <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />

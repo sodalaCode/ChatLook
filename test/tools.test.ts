@@ -4,7 +4,7 @@ import { matches } from '../server/mail/automation.ts';
 import { isQuiet } from '../server/mail/quiet.ts';
 import { meetingLink } from '../shared/meeting.ts';
 import type { AiNote, FileEntry, MessageFull, MessageSummary, Rule } from '../shared/types.ts';
-import { replySignature, signatureIn } from '../shared/signature.ts';
+import { replySignature, splitSignature } from '../shared/signature.ts';
 import { demo } from './support/demo.ts';
 
 const nothing = () => ({ json: {} });
@@ -205,7 +205,7 @@ test('several signatures, one of them for answers; the text without them', async
     await t.api('PATCH', `/accounts/${a.id}`, { name: a.name, signature: '<p>Long</p>', aliases: [], signatures: [{ name: 'Short', html: '<p>Greeting from Alex</p>' }], replySignature: 'Short' });
     const b = (await t.boot()).accounts[0]!;
     assert.equal(replySignature(b), '<p>Greeting from Alex</p>'); assert.equal(replySignature({ ...b, replySignature: '' }), ''); assert.equal(replySignature({ ...b, replySignature: null }), '<p>Long</p>');
-    assert.equal(signatureIn('<p>Hi</p><p>Greeting from Alex</p>', b), '<p>Greeting from Alex</p>'); assert.equal(signatureIn('<p>Hi</p>', b), '');
+    assert.deepEqual(splitSignature('<p dir="auto">Hi</p><p dir="auto">Greeting from Alex</p><p></p>', b), { text: '<p>Hi</p>', signature: '<p>Greeting from Alex</p>' }); assert.equal(splitSignature('<p>Hi</p>', b).signature, '');
     const payload = { accountId: a.id, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '<p>Here is the quote you asked for.</p><p>Greeting from Alex</p>', relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false };
     assert.deepEqual((await t.api('POST', '/subjects', payload)).subjects, ['ok']);
   } finally { await t.stop(); }
