@@ -166,7 +166,7 @@ export function MailPage() {
 /** Several messages at once: a pile instead of the one that happened to be open. */
 function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void>; onClear: () => void }) {
   return (
-    <div className="chosen">
+    <div className="several">
       <div className="pile" aria-hidden>{rows.slice(0, 4).reverse().map((r) => <div key={r.id}><Avatar {...r.from} /><span><b>{nameOf(r.from)}</b><small dir="auto">{r.subject || t('(No subject)')}</small></span></div>)}</div>
       <h1>{t('{n} selected', { n: rows.length })}</h1>
       <div className="buttons"><RowActions rows={rows} act={act} /></div>
