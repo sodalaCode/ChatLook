@@ -3,7 +3,7 @@ import test from 'node:test';
 import ICAL from 'ical.js';
 import { ahead, startTime } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
-import { Db } from '../server/db.ts';
+import { ANSWERS, Db } from '../server/db.ts';
 import { calm, EventBus } from '../server/events.ts';
 import { MailService } from '../server/mail/service.ts';
 import { MailStore } from '../server/mail/store.ts';
@@ -166,4 +166,17 @@ test('Calendar and contacts wait as well after a refused password', (t) => {
   service.setDavError(1, null);
   assert.equal(service.davPaused(1), false);
   void service.stop();
+});
+
+test('Whether an answer is on its way is known without reading what is to be sent', () => {
+  const { db, store, folder } = box(), id = store.upsert(1, folder, mail('1'))!, answering = () => store.full(store.row(id)!, null).answering;
+  const add = (mode: string, relatedMessageId: number, sendAt: number, status = 'queued') => db.run('INSERT INTO outbox (account_id, payload, send_at, status) VALUES (1, ?, ?, ?)', JSON.stringify({ mode, relatedMessageId }), sendAt, status).id;
+  add('forward', id, 1); add('new', id, 1); add('reply', id + 1, 1); add('reply', id, 1, 'error');
+  assert.equal(answering(), null);
+  const later = add('replyAll', id, 9_000), first = add('reply', id, 5_000);
+  assert.deepEqual({ ...answering() }, { id: first, sendAt: 5_000 });
+  db.run('DELETE FROM outbox WHERE id = ?', first);
+  assert.deepEqual({ ...answering() }, { id: later, sendAt: 9_000 });
+  const plan = db.all(`EXPLAIN QUERY PLAN SELECT id, send_at FROM outbox WHERE ${ANSWERS} = ? AND account_id = ? AND status IN ('queued', 'sending') ORDER BY send_at LIMIT 1`, id, 1).map((r) => r.detail).join();
+  assert.match(plan, /COVERING INDEX outbox_answers/);
 });

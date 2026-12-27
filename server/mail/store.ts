@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { ComposePayload,
+import type {
   Address, AiInfo, Category, FileEntry, Folder, InviteInfo, MessageFull, MessageSummary, SenderList, Suggestion,
 } from '../../shared/types.ts';
-import { marks, type Db, type Row } from '../db.ts';
+import { ANSWERS, marks, type Db, type Row } from '../db.ts';
 import type { FlagUpdate, RemoteFolder, RemoteMessage, SearchTerms } from '../providers/types.ts';
 import { isAutomated } from './automation.ts';
 import { cleanHtml, hasRemoteImages } from './html.ts';
@@ -261,7 +261,7 @@ export class MailStore {
         .map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, inline: !!a.inline })),
       invite, ai: this.ai(r.id), suggestions: this.#db.all(`SELECT * FROM suggestions WHERE message_id = ? AND state = 'open' ORDER BY id`, r.id).map(suggestion),
       warnings: warnings(r, folder.role, this, this.#db), unsubscribe: folder.role === 'junk' ? null : unsubscribeWay(r), smime: this.smime(r),
-      answering: this.#db.all(`SELECT id, payload, send_at FROM outbox WHERE account_id = ? AND status IN ('queued', 'sending') LIMIT 100`, r.account_id).map((o) => ({ id: o.id, sendAt: o.send_at, p: JSON.parse(o.payload) as ComposePayload })).filter((o) => o.p.relatedMessageId === r.id && o.p.mode !== 'new' && o.p.mode !== 'forward').map(({ id, sendAt }) => ({ id, sendAt }))[0] ?? null,
+      answering: (this.#db.get(`SELECT id, send_at AS sendAt FROM outbox WHERE ${ANSWERS} = ? AND account_id = ? AND status IN ('queued', 'sending') ORDER BY send_at LIMIT 1`, r.id, r.account_id) as { id: number; sendAt: number } | undefined) ?? null,
       ignored: !!this.#db.get('SELECT 1 FROM ignored_threads WHERE account_id = ? AND thread_id = ?', r.account_id, r.thread_id), senderLists: this.lists(r.from_addr),
     };
   }
