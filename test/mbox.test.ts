@@ -23,3 +23,11 @@ test('mbox: other files give nothing, too large messages are left out', async ()
   const r = await read(big, 100, 1000);
   assert.deepEqual(r.slice(0, 2), [null, null]); assert.match(r[2]!, /small/);
 });
+
+test('A line that comes in many parts stays whole, one without an end is left out', async () => {
+  const text = `From a\n\n${'x'.repeat(5_000)}\n\nFrom b\n\nshort\n`;
+  async function* parts() { for (let i = 0; i < text.length; i += 100) yield Buffer.from(text.slice(i, i + 100)); }
+  const read = async (limit: number) => { const out: (number | null)[] = []; for await (const m of splitMbox(parts(), limit)) out.push(m && m.length); return out; };
+  assert.deepEqual(await read(10_000), [5_002, 6]);
+  assert.deepEqual(await read(2_000), [null, 6]);
+});
