@@ -20,7 +20,7 @@ export function Gather({ rows, onDone }: { rows: MessageSummary[]; onDone: () =>
   const [text, setText] = useState<{ text: string; refs: MailRef[]; left: number } | null>(null), [table, setTable] = useState<MailTable | null>(null), [plan, setPlan] = useState<{ items: Placed[]; left: number } | null>(null), [skip, setSkip] = useState<Set<number>>(new Set());
   if (!boot.settings.aiEnabled) return null;
   const ids = rows.slice(0, 500).map((r) => r.id);
-  const run = async <T,>(path: string, body: object, then: (r: T) => void) => { setBusy(true); setText(null); setTable(null); setPlan(null); setSkip(new Set()); const r = await ui.attempt(api<T>('POST', path, { ids, ...body })); setBusy(false); if (r) then(r); };
+  const run = async <T,>(path: string, body: object, then: (r: T) => void) => { setBusy(true); setText(null); setTable(null); setPlan(null); setSkip(new Set()); if (!path.endsWith('table')) setAsking(false); const r = await ui.attempt(api<T>('POST', path, { ids, ...body })); setBusy(false); if (r) then(r); };
   const save = () => {
     const a = document.createElement('a'), url = URL.createObjectURL(new Blob([csv([[t('Sender'), t('Subject'), ...table!.columns], ...table!.rows.map((r) => [r.ref.from, r.ref.subject, ...r.cells])])], { type: 'text/csv' }));
     a.href = url; a.download = `${t('Table from messages')}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
@@ -47,14 +47,14 @@ export function Gather({ rows, onDone }: { rows: MessageSummary[]; onDone: () =>
     <section className="gather">
       <div className="buttons"><Button icon={<Sparkles size={15} />} disabled={busy} onClick={() => void run('/selection/summary', {}, setText)}>{t('Summarize these messages')}</Button><Button icon={<Table2 size={15} />} disabled={busy} onClick={() => setAsking(!asking)}>{t('Collect in a table …')}</Button><Button icon={<FolderInput size={15} />} disabled={busy} onClick={() => void run('/selection/sort', { wish: '' }, setPlan)}>{t('Suggest where they belong')}</Button></div>
       {asking && <form className="line-form" onSubmit={(e) => { e.preventDefault(); if (columns.trim()) void run('/selection/table', { columns: columns.trim() }, setTable); }}><input autoFocus value={columns} maxLength={500} dir="auto" placeholder={t('e.g. invoice number, amount, due date')} aria-label={t('What should be in the table?')} onChange={(e) => setColumns(e.target.value)} /><Button type="submit" disabled={busy || !columns.trim()}>{t('Collect')}</Button></form>}
-      {busy && <p className="soft" role="status">{t('Reading the messages …')}</p>}
+      {busy && <p className="working" role="status"><Sparkles size={15} aria-hidden />{t('Reading the messages …')}</p>}
       {text && <Answer text={text.text} refs={text.refs} onOpen={want} />}
       {table && (table.rows.length ? <><div className="table-scroll"><table><thead><tr><th>{t('Message')}</th>{table.columns.map((c, i) => <th key={i} dir="auto">{c}</th>)}</tr></thead>
         <tbody>{table.rows.map((r, i) => <tr key={i}><td><button type="button" className="text-btn" title={r.ref.subject} onClick={() => want(r.ref.id)}><bdi>{r.ref.from}</bdi></button></td>{r.cells.map((c, j) => <td key={j} dir="auto">{c}</td>)}</tr>)}</tbody></table></div>
         <div className="buttons"><Button onClick={save}>{t('Save as a table')}</Button></div></> : <p className="soft">{t('None of these messages contains that.')}</p>)}
       {plan && (plan.items.length ? <><ul className="items placed">{plan.items.map((i) => <li key={i.ref.id}><label className="check"><input type="checkbox" checked={!skip.has(i.ref.id)} onChange={() => setSkip((x) => { const n = new Set(x); if (!n.delete(i.ref.id)) n.add(i.ref.id); return n; })} />
         <span><b dir="auto">{i.ref.from}: {i.ref.subject || t('(No subject)')}</b><span className="goal">{folderOf(i) && <span className="chip"><FolderInput size={13} aria-hidden /><bdi>{folderOf(i)}</bdi></span>}{categoryOf(i) && <span className="chip"><i className="dot" style={{ background: categoryOf(i)!.color }} /><bdi>{categoryOf(i)!.name}</bdi></span>}</span><small dir="auto">{i.why}</small></span></label></li>)}</ul>
-        <div className="buttons"><Button kind="main" disabled={busy || plan.items.every((i) => skip.has(i.ref.id))} onClick={() => void apply()}>{t('File the ticked ones')}</Button></div></> : <p className="soft">{t('Nothing here fits one of your folders or categories better.')}</p>)}
+        <div className="buttons file"><Button kind="main" disabled={busy || plan.items.every((i) => skip.has(i.ref.id))} onClick={() => void apply()}>{t('File the ticked ones')}</Button></div></> : <p className="soft">{t('Nothing here fits one of your folders or categories better.')}</p>)}
       {(text || table || plan) && <small className="soft">{plan ? t('Suggested by the AI. Nothing is moved until you say so.') : t('Collected by the AI. Please check important figures in the message itself.')}{rows.length > 30 && ` ${t('Only the {n} newest messages were read.', { n: 30 })}`}{left > 0 && ` ${t('Left out, because they are encrypted or excluded from the AI: {n}', { n: left })}`}</small>}
     </section>
   );
