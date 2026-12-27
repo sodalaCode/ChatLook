@@ -27,15 +27,31 @@ const AFFECTED: Record<ServerEvent['type'], string[]> = {
 export function listen(onNotify: (n: Extract<ServerEvent, { type: 'notify' }>) => void): () => void {
   let pending = new Set<string>(), timer: number | undefined, opened = false;
   const flush = () => { timer = undefined; refresh(...pending); pending = new Set(); };
-  const source = new EventSource('/api/events');
-  source.onopen = () => { if (opened) void queries.invalidateQueries(); opened = true; }; // events may have been missed while disconnected
-  source.onmessage = (m) => {
-    const e = JSON.parse(m.data as string) as ServerEvent;
+  const others = new BroadcastChannel('events'), gone = new AbortController();
+  /** null: events may have been missed while disconnected. */
+  const take = (e: ServerEvent | null) => {
+    if (!e) return void queries.invalidateQueries();
     if (e.type === 'notify') return onNotify(e);
     AFFECTED[e.type].forEach((k) => pending.add(k));
     timer ??= window.setTimeout(flush, 120);
   };
-  return () => { source.close(); clearTimeout(timer); };
+  others.onmessage = (m: MessageEvent<ServerEvent | null>) => take(m.data);
+  const open = () => {
+    const source = new EventSource('/api/events'), tell = (e: ServerEvent | null) => { take(e); others.postMessage(e); };
+    source.onopen = () => { if (opened) tell(null); opened = true; };
+    source.onmessage = (m) => tell(JSON.parse(m.data as string) as ServerEvent);
+    gone.signal.addEventListener('abort', () => source.close());
+  };
+  // Browsers allow six connections to a server for all windows together, and this one never ends. So only one window has it
+  // and passes on what it hears; when it closes, the next one takes over.
+  const held = (lock: Lock | null): Promise<void> => {
+    if (gone.signal.aborted) return Promise.resolve();
+    if (lock) { open(); return new Promise((done) => gone.signal.addEventListener('abort', () => done())); }
+    opened = true;
+    return navigator.locks.request('events', { signal: gone.signal }, held);
+  };
+  if (navigator.locks) navigator.locks.request('events', { ifAvailable: true }, held).catch(() => {}); else open(); // without: another computer's address, not encrypted
+  return () => { gone.abort(); others.close(); clearTimeout(timer); };
 }
 
 // ---- formatting ----
