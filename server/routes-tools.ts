@@ -57,6 +57,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/selection/table', (req) => { const b = z.object({ ids: chosen, columns: z.string().trim().min(1).max(500) }).parse(req.body); return s.reading.table(b.ids, b.columns); });
   app.post('/api/selection/sort', (req) => { const b = z.object({ ids: chosen, wish: z.string().trim().max(500) }).parse(req.body); return s.reading.sort(b.ids, b.wish); });
   /** Where messages of this sender usually end up; the first ones in the menu for moving. */
+  app.post('/api/together', (req) => { const b = z.object({ accountId: z.number().int().positive(), to: z.array(line).min(1).max(20) }).parse(req.body); return tools.together(b.accountId, b.to); });
   app.get('/api/messages/:id/folders', (req) => tools.usual(params.parse(req.params).id));
   app.get('/api/digest', () => ({ note: s.reading.digestNote() }));
   app.post('/api/digest', () => s.reading.digest());

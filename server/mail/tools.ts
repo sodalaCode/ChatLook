@@ -114,6 +114,19 @@ export class MailTools {
     const m = this.#row(messageId);
     return this.#db.all(`SELECT m.folder_id AS id, COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.from_addr = ? COLLATE NOCASE AND f.role IS NULL AND f.id <> ? GROUP BY m.folder_id ORDER BY n DESC LIMIT 3`, m.account_id, m.from_addr, m.folder_id).map((r) => r.id as number);
   }
+  /** Who has nearly always been a recipient, too, when the user wrote to these people. */
+  together(accountId: number, to: string[]): Address[] {
+    const asked = to.map((a) => a.toLowerCase()), sent = this.#mail.store.folderByRole(accountId, 'sent'), seen = new Map<string, { a: Address; n: number }>();
+    let all = 0;
+    if (!sent) return [];
+    for (const r of this.#db.all('SELECT to_json, cc_json FROM messages WHERE folder_id = ? ORDER BY date DESC LIMIT 400', sent.id)) {
+      const people = new Map(([...JSON.parse(r.to_json), ...JSON.parse(r.cc_json)] as Address[]).map((a) => [a.address.toLowerCase(), a]));
+      if (people.size > 20 || !asked.every((a) => people.has(a))) continue;
+      all++;
+      for (const [key, a] of people) if (!asked.includes(key) && !this.#mail.isOwn(accountId, key)) { const x = seen.get(key) ?? { a, n: 0 }; x.n++; seen.set(key, x); }
+    }
+    return [...seen.values()].filter((x) => x.n >= 3 && x.n / all >= 0.6).sort((x, y) => y.n - x.n).slice(0, 3).map((x) => x.a);
+  }
   always(address: string, name: string, folderId: number) {
     const f = this.#mail.store.folderRow(folderId);
     if (!f) throw new Error(t('The folder no longer exists on the server.'));
