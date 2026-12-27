@@ -72,7 +72,7 @@ export function App() {
   const go = useCallback((page: Page, detail = '') => { if (apart()) { tell({ go: [page, detail] }); (window.opener as Window | null)?.focus(); return; } location.hash = `/${page}${detail ? `/${encodeURIComponent(detail)}` : ''}`; }, []);
   const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null, unsaved = false) => {
     const start = () => setCompose({ key: Date.now(), payload, draftId, unsaved });
-    if (!draftId) return start();
+    if (!draftId || !navigator.locks) return start();
     // Open in a window of its own already: two of them would overwrite each other.
     void navigator.locks.query().then(({ held }) => { if (held?.some((x) => x.name === `draft-${draftId}`)) openDraft(draftId); else start(); }, start);
   }, []);
