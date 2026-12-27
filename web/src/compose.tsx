@@ -1,13 +1,13 @@
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, ChevronDown, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, MoreHorizontal, Paperclip, Quote, Sparkles, Strikethrough, Trash2, Underline, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { MessageView } from './reader.tsx';
-import { Avatar, Button, Check, Dialog, Field, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Check, Dialog, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
 
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
 /** Replies start next to the original where there is room, new messages in the corner; the last choice counts. */
@@ -140,13 +140,6 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   </>);
 }
 
-/** File type as a small label, colored by kind. */
-function Kind({ name }: { name: string }) {
-  const type = /\.([a-z0-9]{1,4})$/i.exec(name)?.[1]?.toLowerCase() ?? '';
-  const color = /^pdf$/.test(type) ? 'var(--bad)' : /^(xlsx?|csv|ods)$/.test(type) ? 'var(--cal-5)' : /^(docx?|odt|txt|md)$/.test(type) ? 'var(--cal-4)' : /^(png|jpe?g|gif|webp|svg|heic)$/.test(type) ? 'var(--cal-2)' : 'var(--soft)';
-  return <i className="kind" style={{ '--c': color } as CSSProperties} aria-hidden>{type || <Paperclip size={14} />}</i>;
-}
-
 function Later({ onPick }: { onPick: (at: number) => void }) {
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(8, 0, 0, 0);
   const [value, setValue] = useState(isoLocal(tomorrow));
@@ -189,7 +182,7 @@ function LinkDialog({ onClose, onPick }: { onClose: () => void; onPick: (href: s
 }
 
 /** Address field with suggestions from contacts and mail history. */
-export function People({ label, value, onChange, autoFocus }: { label: string; value: Address[]; onChange: (v: Address[]) => void; autoFocus?: boolean }) {
+export function People({ label, value, onChange, autoFocus, placeholder }: { label: string; placeholder?: string; value: Address[]; onChange: (v: Address[]) => void; autoFocus?: boolean }) {
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const found = useGet<Address[]>('suggest', text.trim().length > 1 ? `/suggest?q=${encodeURIComponent(text.trim())}` : null).data ?? [];
@@ -198,7 +191,7 @@ export function People({ label, value, onChange, autoFocus }: { label: string; v
   return (
     <div className="people">
       {value.map((a, i) => <span key={`${a.address}${i}`} className={`person${validAddress(a.address) ? '' : ' bad'}`} title={a.address}><Avatar {...a} />{nameOf(a)}<button type="button" aria-label={t('Remove {name}', { name: nameOf(a) })} onClick={() => onChange(value.filter((_, j) => j !== i))}><X size={12} /></button></span>)}
-      <input aria-label={label} value={text} autoFocus={autoFocus} autoComplete="off" onChange={(e) => { setText(e.target.value); setActive(0); }}
+      <input aria-label={label} placeholder={value.length ? undefined : placeholder} value={text} autoFocus={autoFocus} autoComplete="off" onChange={(e) => { setText(e.target.value); setActive(0); }}
         onBlur={() => { if (text.trim()) add(parseAddresses(text)); }}
         onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/[,;\n]/.test(t)) { e.preventDefault(); add(parseAddresses(t.replace(/\n/g, ','))); } }}
         onKeyDown={(e) => {

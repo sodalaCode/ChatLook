@@ -65,6 +65,7 @@ export function Overview({ onOpen, onDrafts }: { onOpen: (id: number) => void; o
   );
 }
 
-function Block({ icon, title, onOpen, className = '', children }: { icon: ReactNode; title: string; onOpen: () => void; className?: string; children: ReactNode }) {
+/** Short list under a heading that leads to the full one. */
+export function Block({ icon, title, onOpen, className = '', children }: { icon: ReactNode; title: string; onOpen: () => void; className?: string; children: ReactNode }) {
   return <section className={`block ${className}`}><h2><button type="button" onClick={onOpen}>{icon}{title}<ChevronRight size={15} /></button></h2><ul>{children}</ul></section>;
 }

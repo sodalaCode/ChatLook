@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Download, Plus, Upload, Users } from 'lucide-react';
+import { AlignLeft, Bell, ChevronLeft, ChevronRight, Clock, Download, MapPin, Plus, Upload, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { Address, AttendeeStatus, CalendarOccurrence, EventInput, EventScope } from '../../shared/types.ts';
@@ -192,24 +192,25 @@ function EventDialog({ editing, calendars, onClose }: { editing: Editing; calend
       {from?.recurring && <div className="segments"><button type="button" aria-pressed={scope === 'occurrence'} onClick={() => setScope('occurrence')}>{t('Only this event')}</button><button type="button" aria-pressed={scope === 'series'} onClick={() => setScope('series')}>{t('Whole series')}</button></div>}
       {foreign && <p className="notice">{t('This event belongs to {name}. Only they can change it.', { name: from.organizer?.name || from.organizer?.address || t('the organizer') })}</p>}
       <fieldset disabled={foreign}>
-        <Field label={t('Title')}><input value={e.title} autoFocus={!from} onChange={(x) => set({ title: x.target.value })} /></Field>
+        <input className="headline" value={e.title} autoFocus={!from} placeholder={t('Title')} aria-label={t('Title')} dir="auto" onChange={(x) => set({ title: x.target.value })} />
+        <div className="with-icon"><Clock size={18} /><div>
         <Check label={t('All day')} checked={e.allDay} onChange={(allDay) => set(allDay ? { allDay, start: e.start.slice(0, 10), end: isoDay(addDays(new Date(`${e.end.slice(0, 10)}T00:00:00`), 1)), reminderMinutes: null } : { allDay, start: `${e.start}T09:00`, end: `${lastDay}T10:00`, reminderMinutes: 15 })} />
         <div className="two">
           <Field label={t('Start')}><input type={e.allDay ? 'date' : 'datetime-local'} value={e.start} required onChange={(x) => { if (x.target.value) shift(x.target.value); }} /></Field>
           <Field label={t('End')}><input type={e.allDay ? 'date' : 'datetime-local'} value={e.allDay ? lastDay : e.end} required onChange={(x) => { if (x.target.value) set({ end: e.allDay ? isoDay(addDays(new Date(`${x.target.value}T00:00:00`), 1)) : x.target.value }); }} /></Field>
-        </div>
-        <Field label={t('Location')}><input value={e.location} onChange={(x) => set({ location: x.target.value })} /></Field>
-        <div className="field"><span>{t('Attendees')}</span><People label={t('Attendees')} value={e.attendees} onChange={(attendees: Address[]) => set({ attendees })} /></div>
+        </div></div></div>
+        <div className="with-icon"><MapPin size={18} /><input value={e.location} placeholder={t('Location')} aria-label={t('Location')} dir="auto" onChange={(x) => set({ location: x.target.value })} /></div>
+        <div className="with-icon field"><Users size={18} /><People label={t('Attendees')} placeholder={t('Attendees')} value={e.attendees} onChange={(attendees: Address[]) => set({ attendees })} /></div>
         {from && from.attendees.length > 0 && <p className="answers"><Users size={14} />{from.attendees.map((a) => `${a.name || a.address}: ${ANSWER[a.status]}`).join(', ')}</p>}
         {!from && !e.accountId && e.attendees.length > 0 && boot.accounts.length > 1 && <Field label={t('Send invitation from')}><select value={sendFrom ?? ''} onChange={(x) => setSendFrom(Number(x.target.value))}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
-        <div className="two">
+        <div className="with-icon"><Bell size={18} /><div className="two">
           {!single && <Field label={t('Repeat')}><select value={base} onChange={(x) => set({ rrule: x.target.value || null })}>{choices.map(([v, l]) => <option key={l} value={v}>{l}</option>)}{base && !choices.some(([v]) => v === base) && <option value={base}>{t('Custom rule')}</option>}</select></Field>}
           {!single && base && <Field label={t('Ends on')}><input type="date" value={until} onChange={(x) => setUntil(x.target.value)} /></Field>}
           <Field label={t('Reminder')}><select value={e.reminderMinutes ?? ''} onChange={(x) => set({ reminderMinutes: x.target.value === '' ? null : Number(x.target.value) })}><option value="">{t('None')}</option>{([[0, t('At the start')], [5, t('5 minutes before')], [15, t('15 minutes before')], [30, t('30 minutes before')], [60, t('1 hour before')], [1440, t('1 day before')], [10080, t('1 week before')]] as const).map(([v, l]) => <option key={v} value={v}>{l}</option>)}{e.reminderMinutes !== null && ![0, 5, 15, 30, 60, 1440, 10080].includes(e.reminderMinutes) && <option value={e.reminderMinutes}>{t('{n} minutes before', { n: e.reminderMinutes })}</option>}</select></Field>
           <Field label={t('Show as')}><select value={e.showAs} onChange={(x) => set({ showAs: x.target.value as EventInput['showAs'] })}><option value="busy">{t('Busy')}</option><option value="tentative">{t('Tentative')}</option><option value="free">{t('Free')}</option><option value="oof">{t('Away')}</option></select></Field>
           {!from && calendars.length > 1 && <Field label={t('Calendar')}><select value={e.accountId ?? ''} onChange={(x) => set({ accountId: x.target.value ? Number(x.target.value) : null })}>{calendars.map((c) => <option key={String(c.id)} value={c.id ?? ''}>{c.name}</option>)}</select></Field>}
-        </div>
-        <Field label={t('Notes')}><textarea rows={4} value={e.description} onChange={(x) => set({ description: x.target.value })} /></Field>
+        </div></div>
+        <div className="with-icon"><AlignLeft size={18} /><textarea rows={3} value={e.description} placeholder={t('Notes')} aria-label={t('Notes')} dir="auto" onChange={(x) => set({ description: x.target.value })} /></div>
       </fieldset>
     </Dialog>
   );
