@@ -21,8 +21,8 @@ type Part = 'focused' | 'other';
 type Sort = 'newest' | 'oldest' | 'important' | 'from' | 'subject';
 type Filter = '' | 'unread' | 'flagged' | 'attachments' | 'ai';
 const PAGE = 60, MOST = 2000;
-/** From the trash a message goes for good, so the question comes first. Null if it is to stay. */
-const certain = async (ui: UiState, rows: MessageSummary[], action: Action, folders: Folder[]): Promise<Action | null> => action.type !== 'delete' || !rows.some((r) => folders.find((f) => f.id === r.folderId)?.role === 'trash') ? action
+/** From the trash, or without one, a message goes for good, so the question comes first. Null if it is to stay. */
+const certain = async (ui: UiState, rows: MessageSummary[], action: Action, folders: Folder[]): Promise<Action | null> => action.type !== 'delete' || !rows.some((r) => folders.find((f) => f.id === r.folderId)?.role === 'trash' || !folders.some((f) => f.accountId === r.accountId && f.role === 'trash')) ? action
   : await ui.ask(t('Delete for good? This cannot be undone.'), t('Delete')) ? { ...action, forever: true } : null;
 const LEAVES: Action['type'][] = ['archive', 'junk', 'delete', 'move', 'snooze'];
 
