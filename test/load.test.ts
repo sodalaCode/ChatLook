@@ -216,3 +216,61 @@ test('The number of a deleted message is never used again, and files keep theirs
   db.run('DELETE FROM messages WHERE id = ?', last);
   assert.ok(store.upsert(1, folder, mail('3'))! > last);
 });
+
+/** A server with two folders that does not say what a moved mail is called in its new place. */
+function silentServer(names: string[]) {
+  const boxes = new Map(['INBOX', 'Trash'].map((f) => [f, new Map<string, RemoteMessage>()])), state = { uid: 100, down: false };
+  for (const n of names) boxes.get('INBOX')!.set(n, mail(n));
+  const provider = {
+    ...createDemoProvider(),
+    listFolders: async () => ['INBOX', 'Trash'].map((f) => ({ remoteId: f, parentRemoteId: null, name: f, path: f, role: f === 'INBOX' ? 'inbox' : 'trash', total: 0, unread: 0 })),
+    async *sync(f: string, ctx: { known: () => Set<string> }) {
+      const known = ctx.known(), here = boxes.get(f)!;
+      yield { upserts: [...here.values()].filter((m) => !known.has(m.remoteId) && m.subject !== 'old'), deletes: [...known].filter((k) => !here.has(k)) };
+    },
+    async move(from: string, ids: string[], to: string) {
+      if (state.down) throw new Error('down');
+      for (const id of ids) { const m = boxes.get(from)!.get(id)!, uid = String(++state.uid); boxes.get(from)!.delete(id); boxes.get(to)!.set(uid, { ...m, remoteId: uid, subject: id === '3' ? 'old' : m.subject }); }
+      return new Map(ids.map((id) => [id, null]));
+    },
+  };
+  return { boxes, state, provider };
+}
+
+test('What hangs on a mail survives a move whose new number the server does not tell', async () => {
+  const db = new Db(':memory:'), store = new MailStore(db), one = silentServer(['1', '2', '3']), two = silentServer(['4']);
+  for (const who of ['one', 'two']) db.run(`INSERT INTO accounts (kind, auth, email, config, secret) VALUES ('imap', 'password', ?, '{}', NULL)`, who);
+  const service = new MailService(db, { open: () => ({}), seal: () => '' } as never, new SettingsStore(db, {} as never), new EventBus(), store, (a) => (a.email === 'one' ? one : two).provider as never);
+  service.start(); await service.sync(1); await service.sync(2);
+  const id = (subject: string) => db.get('SELECT id FROM messages WHERE message_id = ?', `<${subject}@x>`)?.id as number | undefined, at = (n: number) => store.folderRow(store.row(n)!.folder_id)!.name;
+  const [a, b, c, d] = ['1', '2', '3', '4'].map((x) => id(x)!) as [number, number, number, number];
+  db.run('UPDATE messages SET no_ai = 1, pinned = 1 WHERE id = ?', a); store.setCategoryNames(a, ['Customers']);
+  const moved = await service.act([a, b, c], { type: 'delete' }), undo = service.remember(moved)!;
+  assert.equal(at(a), 'Trash');
+  await service.sync(1);
+  assert.match(store.row(a)!.remote_id, /^\d+$/); assert.equal(store.row(a)!.no_ai, 1); assert.equal(store.row(a)!.pinned, 1); assert.deepEqual(store.categoryNames(a), ['Customers']);
+  assert.equal(id('3'), undefined, 'too old for this computer');
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM messages WHERE account_id = 1')!.n, 2);
+  await assert.rejects(service.undo(undo), /no longer exists/); // the old one; the others are back
+  await service.sync(1);
+  assert.equal(at(a), 'INBOX'); assert.equal(at(b), 'INBOX'); assert.equal(store.row(a)!.no_ai, 1);
+
+  // Something is wanted before the new number is known.
+  await service.act([a], { type: 'delete' }); await service.act([a], { type: 'delete' });
+  assert.equal(at(a), 'Trash', 'not for good without the explicit wish');
+
+  // One account is down: the other one's mail has gone and can be taken back.
+  two.state.down = true;
+  const trouble: string[] = [], part = await service.act([d, b], { type: 'delete' }, trouble);
+  assert.deepEqual([part.map((x) => x.id), trouble, at(b), at(d)], [[b], ['down'], 'Trash', 'INBOX']);
+  await assert.rejects(service.act([d], { type: 'delete' }), /down/);
+  await service.stop();
+});
+
+test('Deleted mail is not among the hits of a search or in a category', () => {
+  const { db, store, folder } = box(), trash = db.run(`INSERT INTO folders (account_id, remote_id, name, path, role) VALUES (1, 'T', 'Trash', 'T', 'trash')`).id;
+  const here = store.upsert(1, folder, mail('1'))!, gone = store.upsert(1, trash, mail('2'))!, found = (q: object) => store.list(q).map((m) => m.id);
+  for (const id of [here, gone]) store.setCategoryNames(id, ['Customers']);
+  assert.deepEqual(found({ categoryId: store.categoryId('Customers') }), [here]);
+  assert.deepEqual(found({ q: 'text' }), [here]); assert.deepEqual(found({ q: 'text in:trash' }), [gone]); assert.deepEqual(found({ folderId: trash }), [gone]);
+});

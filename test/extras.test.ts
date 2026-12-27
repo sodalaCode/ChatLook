@@ -38,7 +38,10 @@ test('undo: moved mail returns to where it was, permanent deletion stays', async
 
     assert.equal((await act([a!], { type: 'read' })).undo, null);
     assert.equal((await act([b!], { type: 'move', folderId: named('Projects') })).undo, null, 'it is there already');
-    assert.equal((await act([a!], { type: 'delete' })).undo, null, 'deleted for good');
+    // From the trash only with an explicit wish.
+    await act([a!], { type: 'delete' }); assert.equal(await place(a!), 'Trash');
+    assert.equal((await act([a!], { type: 'delete', forever: true })).undo, null, 'deleted for good');
+    await assert.rejects(place(a!));
   } finally { await t.stop(); }
 });
 

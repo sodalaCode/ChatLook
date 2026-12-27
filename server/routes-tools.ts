@@ -33,13 +33,13 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
 
   app.get('/api/senders', () => tools.senders());
   app.put('/api/senders', (req) => { const b = z.object({ address: line, list: lists, on: z.boolean() }).parse(req.body); return { lists: tools.setSender(b.address, b.list, b.on) }; });
-  app.post('/api/messages/:id/block', async (req) => ({ undo: await tools.block(params.parse(req.params).id) }));
-  app.post('/api/messages/:id/ignore', async (req) => ({ undo: await tools.ignore(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on) }));
+  app.post('/api/messages/:id/block', (req) => tools.block(params.parse(req.params).id));
+  app.post('/api/messages/:id/ignore', (req) => tools.ignore(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on));
   app.post('/api/messages/:id/cleanup', (req) => tools.cleanUp(params.parse(req.params).id));
   app.get('/api/messages/:id/sweep', (req) => tools.sweepInfo(params.parse(req.params).id));
   app.post('/api/messages/:id/sweep', (req) => tools.sweep({ messageId: params.parse(req.params).id, ...z.object({ what: z.enum(['all', 'latest', 'old']), to: z.union([z.enum(['delete', 'archive']), id]), always: z.boolean() }).parse(req.body) }));
   app.post('/api/folders/:id/read', async (req) => { await tools.readFolder(params.parse(req.params).id); return ok; });
-  app.post('/api/folders/:id/empty', async (req) => ({ undo: await tools.emptyFolder(params.parse(req.params).id) }));
+  app.post('/api/folders/:id/empty', (req) => tools.emptyFolder(params.parse(req.params).id));
   app.put('/api/folders/:id/favorite', (req) => { tools.favorite(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on); return ok; });
   app.get('/api/files', (req) => mail.store.files(z.object({ q: line.optional(), type: line.optional(), limit: z.coerce.number().int().min(1).max(1000).optional() }).parse(req.query)));
   app.get('/api/due-flags', () => mail.store.dueFlags('9999-12-31'));
