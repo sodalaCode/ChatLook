@@ -629,3 +629,4 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .accents i { width: 20px; height: 20px; border-radius: 50%; background: light-dark(#6d2c66, #dc9fd0); }
 .accents i[data-accent='blue'] { background: light-dark(#1f5095, #8db8f7); } .accents i[data-accent='teal'] { background: light-dark(#035a62, #78c5cd); } .accents i[data-accent='green'] { background: light-dark(#145e32, #8ec69c); } .accents i[data-accent='graphite'] { background: light-dark(#474950, #b3b6bc); }
 .signatures { display: grid; gap: 8px; }
+@media (max-width: 600px) { .facts { grid-template-columns: minmax(0, 1fr) !important; } .facts > div + div { border-top: 1px solid var(--line) !important; } }
