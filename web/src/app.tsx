@@ -120,12 +120,14 @@ export function App() {
   }, [ui]);
   const send = useCallback<AppState['send']>(async (payload, { sendAt = null, draftId = null } = {}) => {
     if (!await check(payload, true)) return false;
-    const r = await ui.attempt(api<{ id: number }>('POST', '/send', { payload, sendAt, draftId }));
+    const r = await ui.attempt(api<{ id: number; ids: number[] }>('POST', '/send', { payload, sendAt, draftId }));
     if (!r) return false;
     const seconds = bootRef.current?.settings.undoSeconds ?? 0;
     const undo = async () => {
-      const { payload: back } = await api<{ payload: ComposePayload | null }>('POST', `/outbox/${r.id}/cancel`);
-      if (back) openCompose(back); else ui.toast(t('The message is already on its way.'), { error: true });
+      const back: ComposePayload[] = [];
+      for (const id of [...r.ids].reverse()) { const { payload: p } = await api<{ payload: ComposePayload | null }>('POST', `/outbox/${id}/cancel`); if (p) back.push(p); }
+      // Of messages to each person separately, only those that have not left yet come back.
+      if (back.length) openCompose(r.ids.length > 1 ? { ...payload, to: back.reverse().flatMap((p) => p.to) } : back[0]!); else ui.toast(t('The message is already on its way.'), { error: true });
     };
     ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
     refresh('outbox', 'boot', 'drafts', 'thread');

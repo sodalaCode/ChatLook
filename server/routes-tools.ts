@@ -52,6 +52,11 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
+  const chosen = z.array(id).min(1).max(500);
+  app.post('/api/selection/summary', (req) => s.reading.selection(z.object({ ids: chosen }).parse(req.body).ids));
+  app.post('/api/selection/table', (req) => { const b = z.object({ ids: chosen, columns: z.string().trim().min(1).max(500) }).parse(req.body); return s.reading.table(b.ids, b.columns); });
+  /** Where messages of this sender usually end up; the first ones in the menu for moving. */
+  app.get('/api/messages/:id/folders', (req) => tools.usual(params.parse(req.params).id));
   app.get('/api/digest', () => ({ note: s.reading.digestNote() }));
   app.post('/api/digest', () => s.reading.digest());
   app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));

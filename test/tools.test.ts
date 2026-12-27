@@ -286,3 +286,32 @@ test('what the AI wrote belongs to the conversation, and never to another messag
     await assert.rejects(t.api('POST', '/rewrite', { payload: { accountId: m.accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '', attachments: [], relatedMessageId: null }, text: 'x'.repeat(12_001), how: 'shorter', language: '' }));
   } finally { await t.stop(); }
 });
+
+test('several messages at once: overview and table, without what is kept from the AI', async () => {
+  const t = await demo((r: any) => ({ json: /collect details/.test(JSON.stringify(r)) ? { columns: ['Number', 'Amount'], rows: [{ message: 'M999999', cells: ['x', 'y'] }, { message: `[M${/\[M(\d+)\]/.exec(JSON.stringify(r))![1]}]`, cells: ['10-3381'] }, { message: 'M1', cells: ['', ''] }] } : { answer: 'All about tables.' } }));
+  try {
+    const invoice = await t.find(/Invoice 10-3381/), quote = await t.find(/Question about quote/);
+    await t.api('PATCH', '/settings', { aiExcluded: [quote.from.address] });
+    const r = await t.api('POST', '/selection/table', { ids: [invoice.id, quote.id], columns: 'number, amount' });
+    assert.deepEqual([r.columns, r.left, r.rows.map((x: any) => [x.ref.id, x.cells])], [['Number', 'Amount'], 1, [[invoice.id, ['10-3381', '']]]]);
+    assert.doesNotMatch(seen(t), /Question about quote/);
+    assert.equal((await t.api('POST', '/selection/summary', { ids: [invoice.id] })).text, 'All about tables.');
+    await assert.rejects(t.api('POST', '/selection/summary', { ids: [quote.id] }), /may not read/);
+  } finally { await t.stop(); }
+});
+
+test('to each person separately: own messages, own names, all or none', async () => {
+  const t = await demo(nothing);
+  try {
+    const a = (await t.boot()).accounts[0]!, sendAt = Date.now() + 3_600_000, to = [{ name: 'Eva <b>', address: 'eva@x.test' }, { name: 'Udo $&', address: 'udo@x.test' }, { name: 'Eva', address: 'EVA@x.test' }];
+    const payload = { accountId: a.id, mode: 'new', to, cc: [], bcc: [], subject: 'For {name}', html: '<p>Dear {name}</p>', attachments: [], relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], importance: 'normal', requestReadReceipt: false, separately: true };
+    const count = async () => (await t.api('GET', '/outbox')).length, send = (p: object) => t.api('POST', '/send', { payload: { ...payload, ...p }, sendAt, draftId: null });
+    await assert.rejects(send({ to: [...to, { name: '', address: 'no@x.test' }] }), /no@x\.test/); await assert.rejects(send({ cc: [to[0]] })); assert.equal(await count(), 0);
+    const { ids } = await send({});
+    assert.equal(ids.length, 2);
+    const back = (await Promise.all(ids.map((id: number) => t.api('POST', `/outbox/${id}/cancel`)))).map((x: any) => x.payload);
+    assert.deepEqual(back.map((p: any) => [p.to.length, p.subject, p.html]), [[1, 'For Eva', '<p>Dear Eva</p>'], [1, 'For Udo $&', '<p>Dear Udo $&amp;</p>']]);
+    // Without the placeholder nobody needs a name.
+    assert.equal((await send({ subject: 'x', html: '<p>x</p>', to: [...to, { name: '', address: 'no@x.test' }] })).ids.length, 3);
+  } finally { await t.stop(); }
+});

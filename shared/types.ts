@@ -79,6 +79,8 @@ export interface KnowledgeDoc { id: number; name: string; bytes: number; chunks:
 
 export interface AiSource { kind: 'local' | 'mcp'; title: string; snippet: string; score: number | null }
 
+/** What the AI collected from several messages. */
+export interface MailTable { columns: string[]; rows: { ref: MailRef; cells: string[] }[]; left: number }
 export interface AiInfo {
   status: AiStatus;
   priority: 'high' | 'normal' | 'low' | null;
@@ -192,6 +194,8 @@ export interface ComposePayload {
   html: string;                 // user-written body incl. signature, without the quote
   relatedMessageId: number | null;
   includeQuote: boolean;
+  /** Everyone gets a message of their own; “{name}” in it is their name. */
+  separately?: boolean;
   /** Attachment ids of the related message to carry over when forwarding. */
   forwardAttachmentIds: number[];
   attachments: OutgoingAttachment[];

@@ -100,6 +100,11 @@ export class MailTools {
     const n = this.#db.get(`SELECT SUM(m.folder_id = ?1) AS there, SUM(f.role = 'inbox') AS waiting FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ?2 AND m.from_addr = ?3 COLLATE NOCASE`, folderId, f.account_id, address)!;
     return n.there > 2 && !n.waiting && !this.#db.all('SELECT conditions FROM rules').some((r) => String(r.conditions).toLowerCase().includes(address.toLowerCase()));
   }
+  /** The folders of the user's own that hold most mail of this sender. */
+  usual(messageId: number): number[] {
+    const m = this.#row(messageId);
+    return this.#db.all(`SELECT m.folder_id AS id, COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.from_addr = ? COLLATE NOCASE AND f.role IS NULL AND f.id <> ? GROUP BY m.folder_id ORDER BY n DESC LIMIT 3`, m.account_id, m.from_addr, m.folder_id).map((r) => r.id as number);
+  }
   always(address: string, name: string, folderId: number) {
     const f = this.#mail.store.folderRow(folderId);
     if (!f) throw new Error(t('The folder no longer exists on the server.'));

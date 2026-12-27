@@ -7,6 +7,7 @@ import { isRtl, locale, t } from '../../shared/i18n.ts';
 import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { Gather } from './gather.tsx';
 import { Digest } from './notes.tsx';
 import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, offerRule, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
@@ -122,6 +123,7 @@ export function MailPage() {
       // Ctrl+Shift+1 to 9 run the quick steps, whatever the digit looks like with Shift.
       const quick = mod && e.shiftKey && /^Digit[1-9]$/.test(e.code) && boot.quickSteps[Number(e.code.slice(5)) - 1];
       if (quick) return run(() => steps(quick, selection));
+      if (mod && !e.shiftKey && key === 'a' && rows.length) return run(() => setMarked(new Set(rows.map((r) => r.id))));
       if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
       if (mod && key === 'r') return run(() => reply(e.shiftKey ? 'replyAll' : 'reply'));
       if (mod && e.shiftKey && key === 'f') return run(() => reply('forward'));
@@ -216,6 +218,7 @@ function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: Me
       <div className="pile" aria-hidden>{rows.slice(0, 4).reverse().map((r) => <div key={r.id}><Avatar {...r.from} /><span><b>{nameOf(r.from)}</b><small dir="auto">{r.subject || t('(No subject)')}</small></span></div>)}</div>
       <h1>{t('{n} selected', { n: rows.length })}</h1>
       <div className="buttons"><RowActions rows={rows} act={act} /></div>
+      <Gather key={rows.map((r) => r.id).join()} rows={rows} />
       <Button kind="quiet" onClick={onClear}>{t('Clear selection')}</Button>
     </div>
   );
@@ -340,6 +343,12 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail, editing, onEdi
   );
 }
 
+/** The folders where messages of this sender usually end up. */
+function Usual({ id, onPick }: { id: number; onPick: (f: Folder) => void }) {
+  const { boot } = useApp(), list = (useGet<number[]>('list', `/messages/${id}/folders`).data ?? []).flatMap((x) => boot.folders.find((f) => f.id === x) ?? []);
+  return list.length > 0 && <><span className="menu-title">{t('Usual for this sender')}</span>{list.map((f) => <button key={f.id} type="button" onClick={() => onPick(f)}><FolderIcon role={null} />{f.name}</button>)}<span className="menu-title">{t('All folders')}</span></>;
+}
+
 function RowActions({ rows, act, full, onGone = () => {} }: { full?: MessageFull; onGone?: () => void; rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void> }) {
   const { boot } = useApp();
   const [asked, setAsked] = useState<Asked>(null);
@@ -357,8 +366,8 @@ function RowActions({ rows, act, full, onGone = () => {} }: { full?: MessageFull
         <button type="button" onClick={() => { close(); setAsked('snooze'); }}>{t('Pick a date …')}</button>
         {rows.some((x) => x.snoozedUntil) && <button type="button" onClick={() => { close(); void act(rows, { type: 'unsnooze' }); }}>{t('Back to the inbox')}</button>}
       </>}</Menu>
-      {one && <Menu label={t('Move')} icon={<FolderInput size={17} />}>{(close) => folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
-        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}><FolderIcon role={folder.role} />{folder.name}</button>)}</Menu>}
+      {one && <Menu label={t('Move')} icon={<FolderInput size={17} />}>{(close) => <><Usual id={r.id} onPick={(folder) => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }} />{folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
+        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}><FolderIcon role={folder.role} />{folder.name}</button>)}</>}</Menu>}
       <Menu label={t('More actions')} icon={<MoreHorizontal size={17} />}>{(close) => <>
         <StepItems rows={rows} act={act} close={close} />
         <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />{unread ? t('Mark as read') : t('Mark as unread')}</button>
