@@ -487,3 +487,19 @@ mark { border-radius: 4px; padding: 0 2px; margin: 0 -2px; background: var(--mar
 .pile { display: grid; width: min(340px, 100%); padding-bottom: 34px; } .pile > div { --up: calc(var(--n) * 11px); grid-area: 1 / 1; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--raised); box-shadow: var(--edge), 0 8px 24px light-dark(#2b173014, #0005); translate: 0 var(--up); scale: calc(1 - var(--n) * .05); animation: rise .28s var(--out); }
 .pile > :nth-last-child(1) { --n: 0; } .pile > :nth-last-child(2) { --n: 1; } .pile > :nth-last-child(3) { --n: 2; } .pile > :nth-last-child(4) { --n: 3; } .pile > :not(:last-child) > * { visibility: hidden; } .pile span:not(.avatar) { display: grid; min-width: 0; } .pile :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pile small { color: var(--soft); }
 @media (max-width: 480px) { .tasks li > button:nth-child(2) { flex-wrap: wrap; gap: 3px 10px; } .tasks li > button:nth-child(2) > span { flex: 1 1 100%; } .tasks time { margin-inline-start: 0; } }
+
+/* Windows contrast themes remove backgrounds and shadows, which otherwise carry the areas, states and switches. */
+@media (forced-colors: active) {
+  :where(.list-pane, .read-pane, .page, .ready, .bones i, .pile > div, .compose, .dialog, .menu-list, .found, .dock, .toast, .group, .card, .invite, .notice, .btn, .segments, .segments button, .chip, .event, .month-event, .files li, .brief, .warnings, .problems, .suggestions > *, .icon-btn.on, .empty-card, .composer, .folders.open) { outline: 1px solid; outline-offset: -1px; }
+  :is(.row.on, .row.marked, .folder, .rail a, .found button, .segments button, .settings > nav a, .chats li > button, .times button):is(.on, .marked, [aria-current], [aria-selected='true'], [aria-pressed='true']), .rail a[aria-current] i, .mini [aria-current] span, .grid-head .today b, .today .day-number, .themes label:has(:checked) .preview { outline: 3px solid Highlight; outline-offset: -3px; }
+  .rail a[aria-current] { outline: 0 !important; } .rail a[aria-current] i { border-radius: 16px; } .mini .busy::after { background: CanvasText; }
+  .btn.main { outline-width: 2px; }
+  :disabled { color: GrayText !important; }
+  .swatch, .dot, .preview, .preview *, .avatar, .leaf, .sure::before, .event::before, .month-event::before, .ahead li button::before, .now, .now::before, .row.unread::before, .scene, .scene * { forced-color-adjust: none; }
+  .settings :is(.check, .items li) > input[type='checkbox'] { appearance: auto; width: 20px; height: 20px; background: none; }
+  input.round:checked { background: Highlight; forced-color-adjust: none; }
+  .row mark, .hits mark { text-decoration: underline; } :focus-visible { outline: 3px solid Highlight !important; outline-offset: -2px !important; }
+}
+/* Paper is white, also when the program is dark; what the AI adds is not part of the message. */
+@page { margin: 16mm 18mm; }
+@media print { :root, :root[data-theme] { color-scheme: light; } .summary, .suggestions, .message header .icon-btn, .message .to svg, .message .text-btn, .message .notice { display: none !important; } .reader-scroll { padding: 0; } .message { break-inside: auto; } .files li, .invite { box-shadow: 0 0 0 1px #bbb; } }
