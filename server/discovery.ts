@@ -1,0 +1,68 @@
+import { resolveMx, resolveSrv } from 'node:dns/promises';
+import type { AccountDefaults } from '../shared/types.ts';
+
+type Found = Omit<AccountDefaults, 'email'>;
+const NONE = { imapHost: '', imapPort: 993, imapSecure: true, smtpHost: '', smtpPort: 465, smtpSecure: true };
+const imap = (imapHost: string, smtpHost: string, smtpPort = 465, hint = '', label = ''): Found =>
+  ({ ...NONE, kind: 'imap', auth: 'password', imapHost, smtpHost, smtpPort, smtpSecure: smtpPort === 465, hint, label });
+const MICROSOFT: Found = { ...NONE, kind: 'graph', auth: 'microsoft', hint: '', label: 'Microsoft 365 / Outlook.com' };
+const GOOGLE: Found = { ...imap('imap.gmail.com', 'smtp.gmail.com', 465, 'Ohne Google-Anmeldung wird ein App-Passwort benötigt (Google-Konto › Sicherheit).', 'Gmail'), auth: 'google' };
+const APP_PASSWORD = 'Dieser Anbieter verlangt ein eigenes App-Passwort für E-Mail-Programme.';
+
+const DOMAINS: [string, Found][] = [
+  ['gmail.com googlemail.com', GOOGLE],
+  ['outlook.com outlook.de hotmail.com hotmail.de live.com live.de msn.com', MICROSOFT],
+  ['gmx.de gmx.net gmx.at gmx.ch gmx.com', imap('imap.gmx.net', 'mail.gmx.net', 465, 'POP3/IMAP muss in den GMX-Einstellungen freigeschaltet sein.', 'GMX')],
+  ['web.de', imap('imap.web.de', 'smtp.web.de', 587, 'POP3/IMAP muss in den WEB.DE-Einstellungen freigeschaltet sein.', 'WEB.DE')],
+  ['t-online.de magenta.de', imap('secureimap.t-online.de', 'securesmtp.t-online.de', 465, 'T-Online verlangt ein eigenes „Passwort für E-Mail-Programme“.', 'Telekom')],
+  ['freenet.de', imap('mx.freenet.de', 'mx.freenet.de', 587, '', 'freenet')],
+  ['posteo.de posteo.net', imap('posteo.de', 'posteo.de', 465, '', 'Posteo')],
+  ['mailbox.org', imap('imap.mailbox.org', 'smtp.mailbox.org', 465, '', 'mailbox.org')],
+  ['icloud.com me.com mac.com', imap('imap.mail.me.com', 'smtp.mail.me.com', 587, APP_PASSWORD, 'iCloud')],
+  ['yahoo.com yahoo.de ymail.com', imap('imap.mail.yahoo.com', 'smtp.mail.yahoo.com', 465, APP_PASSWORD, 'Yahoo')],
+  ['aol.com aol.de', imap('imap.aol.com', 'smtp.aol.com', 465, APP_PASSWORD, 'AOL')],
+  ['fastmail.com fastmail.fm', imap('imap.fastmail.com', 'smtp.fastmail.com', 465, APP_PASSWORD, 'Fastmail')],
+];
+/** Own domains: the mail exchanger tells who runs the mailbox. */
+const EXCHANGERS: [RegExp, Found][] = [
+  [/\.(protection\.outlook\.com|mx\.microsoft)$/i, MICROSOFT],
+  [/\.(google|googlemail)\.com$/i, GOOGLE],
+  [/\.(kundenserver\.de|ionos\.(de|com))$/i, imap('imap.ionos.de', 'smtp.ionos.de', 465, '', 'IONOS')],
+  [/\.(rzone\.de|strato\.de)$/i, imap('imap.strato.de', 'smtp.strato.de', 465, '', 'STRATO')],
+  [/mailbox\.org$/i, imap('imap.mailbox.org', 'smtp.mailbox.org', 465, '', 'mailbox.org')],
+  [/posteo\.de$/i, imap('posteo.de', 'posteo.de', 465, '', 'Posteo')],
+];
+
+const limit = <T>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p.catch(() => null), new Promise<null>((r) => { setTimeout(r, ms, null).unref(); })]);
+
+/** Reads the autoconfig format used by Thunderbird; only encrypted servers are accepted. */
+export function parseAutoconfig(xml: string, email: string): Found | null {
+  const server = (tag: string, type: string) => {
+    for (const [, body = ''] of xml.matchAll(new RegExp(`<${tag}\\s+type="${type}"[^>]*>([\\s\\S]*?)</${tag}>`, 'gi'))) {
+      const get = (n: string) => new RegExp(`<${n}>\\s*([^<]*?)\\s*</${n}>`, 'i').exec(body)?.[1] ?? '';
+      const socket = get('socketType').toUpperCase(), host = get('hostname'), port = Number(get('port'));
+      if (/^[a-z0-9.-]+$/i.test(host) && port && (socket === 'SSL' || socket === 'STARTTLS')) return { host, port, secure: socket === 'SSL', user: get('username') };
+    }
+    return null;
+  };
+  const inc = server('incomingServer', 'imap'), out = server('outgoingServer', 'smtp');
+  if (!inc || !out) return null;
+  const username = inc.user === '%EMAILLOCALPART%' ? email.split('@')[0]! : '';
+  return { ...NONE, kind: 'imap', auth: 'password', imapHost: inc.host, imapPort: inc.port, imapSecure: inc.secure, smtpHost: out.host, smtpPort: out.port, smtpSecure: out.secure, username, hint: '', label: '' };
+}
+
+export async function discover(email: string): Promise<AccountDefaults> {
+  const domain = email.split('@')[1]?.trim().toLowerCase() ?? '';
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error('Bitte eine vollständige E-Mail-Adresse angeben.');
+  const preset = DOMAINS.find(([names]) => names.split(' ').includes(domain));
+  if (preset) return { email, ...preset[1] };
+  const mx = (await limit(resolveMx(domain), 5_000) ?? []).map((r) => r.exchange);
+  for (const [pattern, found] of EXCHANGERS) if (mx.some((h) => pattern.test(h))) return { email, ...found };
+  // Only the provider itself and the public directory (which gets just the domain) are asked.
+  const xml = await Promise.all([`https://autoconfig.${domain}/mail/config-v1.1.xml`, `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`, `https://autoconfig.thunderbird.net/v1.1/${domain}`]
+    .map((url) => limit(fetch(url, { signal: AbortSignal.timeout(6_000) }).then((r) => (r.ok ? r.text() : null)), 6_500)));
+  for (const x of xml) { const found = x && parseAutoconfig(x, email); if (found) return { email, ...found }; }
+  const [i, s] = await Promise.all([limit(resolveSrv(`_imaps._tcp.${domain}`), 4_000), limit(resolveSrv(`_submissions._tcp.${domain}`), 4_000)]);
+  if (i?.[0]?.name && s?.[0]?.name) return { email, ...NONE, kind: 'imap', auth: 'password', imapHost: i[0].name, imapPort: i[0].port, smtpHost: s[0].name, smtpPort: s[0].port, hint: '', label: '' };
+  return { email, ...imap(`imap.${domain}`, `smtp.${domain}`, 465, 'Die Server wurden geraten. Bitte die Angaben deines Anbieters prüfen – oder „Exchange“ wählen, wenn das Postfach auf einem Exchange-Server liegt.'), guessed: true };
+}

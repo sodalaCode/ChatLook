@@ -33,6 +33,12 @@ export interface Account {
   capabilities: Capabilities;
 }
 
+/** Suggested connection settings for an address. */
+export interface AccountDefaults {
+  email: string; kind: AccountKind; auth: AuthKind; label: string; hint: string; guessed?: boolean; username?: string;
+  imapHost: string; imapPort: number; imapSecure: boolean; smtpHost: string; smtpPort: number; smtpSecure: boolean;
+}
+
 export interface Folder {
   id: number; accountId: number; name: string; path: string; role: FolderRole;
   parentId: number | null; unread: number; total: number;
@@ -48,10 +54,14 @@ export type AiStatus =
   | 'queued' | 'triaging' | 'drafting'
   | 'ready'        // draft available
   | 'not-needed'   // triaged, no reply expected
-  | 'skipped'      // never sent to OpenAI (excluded sender, bulk mail, limit reached)
+  | 'skipped'      // never sent to the AI provider (excluded sender, bulk mail, limit reached)
   | 'discarded' | 'error';
 
-export interface AiSource { kind: 'file' | 'mcp'; title: string; snippet: string; score: number | null }
+export interface McpToolInfo { name: string; description: string; readOnly: boolean }
+
+export interface KnowledgeDoc { id: number; name: string; bytes: number; chunks: number; addedAt: number }
+
+export interface AiSource { kind: 'local' | 'mcp'; title: string; snippet: string; score: number | null }
 
 export interface AiInfo {
   status: AiStatus;
@@ -173,20 +183,39 @@ export interface Rule {
 
 export interface McpServer {
   id: string; label: string; url: string; enabled: boolean; hasToken: boolean;
-  /** Empty: every tool the server marks as read-only. */
+  /** Only these tools can be called. Empty: none. */
   allowedTools: string[];
 }
 
+/** Both are used through the user's own sign-in, never through API keys. */
+export type AiProvider = 'chatgpt' | 'claude';
+
+export interface AiConnection {
+  provider: AiProvider;
+  /** missing: Claude Code is not installed on this computer. */
+  state: 'connected' | 'disconnected' | 'connecting' | 'missing';
+  account: string | null;
+  plan: string | null;
+  error: string | null;
+  models: { id: string; name: string }[];
+}
+
+/** A tool of a connector the user has linked in claude.ai. */
+export interface ConnectorTool { name: string; connector: string; tool: string }
+
 export interface Settings {
   aiEnabled: boolean;
-  hasApiKey: boolean;
   aiAuto: boolean;                 // draft on arrival; otherwise only on click
-  triageModel: string; draftModel: string;
-  vectorStoreIds: string[];
+  aiProvider: AiProvider;
+  chatgptModel: string;            // '': first model the plan offers
+  claudeModel: string;
+  claudeTriageModel: string;
+  /** Full tool names of claude.ai connectors that may be called while drafting. */
+  claudeTools: string[];
   mcpServers: McpServer[];
   aiAboutMe: string;               // role, company …
   aiStyle: string;                 // tone and rules
-  aiExcluded: string[];            // addresses or @domains never sent to OpenAI
+  aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
   aiDailyLimit: number;
   undoSeconds: number;
@@ -202,9 +231,6 @@ export interface Bootstrap {
   counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number };
   demo: boolean; version: string;
 }
-
-export interface VectorStoreInfo { id: string; name: string; files: number; bytes: number; status: string }
-export interface VectorFileInfo { id: string; name: string; bytes: number; status: string; error: string | null }
 
 export type ServerEvent =
   | { type: 'mail' } | { type: 'accounts' } | { type: 'outbox' } | { type: 'calendar' }

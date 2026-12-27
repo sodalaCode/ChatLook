@@ -1,0 +1,145 @@
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+
+const MIGRATIONS = [
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE accounts (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, auth TEXT NOT NULL, email TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+    signature TEXT NOT NULL DEFAULT '', config TEXT NOT NULL DEFAULT '{}', secret TEXT, auto_reply TEXT
+  );
+  CREATE TABLE folders (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    remote_id TEXT NOT NULL, parent_remote_id TEXT, name TEXT NOT NULL, path TEXT NOT NULL, role TEXT,
+    sync_state TEXT, synced_at INTEGER, UNIQUE (account_id, remote_id)
+  );
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    folder_id INTEGER NOT NULL REFERENCES folders ON DELETE CASCADE, remote_id TEXT NOT NULL,
+    message_id TEXT NOT NULL, in_reply_to TEXT NOT NULL, refs TEXT NOT NULL, thread_id TEXT NOT NULL,
+    from_name TEXT NOT NULL, from_addr TEXT NOT NULL, to_json TEXT NOT NULL, cc_json TEXT NOT NULL,
+    bcc_json TEXT NOT NULL, reply_to_json TEXT NOT NULL, subject TEXT NOT NULL, date INTEGER NOT NULL,
+    snippet TEXT NOT NULL, text TEXT NOT NULL, html TEXT, seen INTEGER NOT NULL, flagged INTEGER NOT NULL,
+    answered INTEGER NOT NULL, importance TEXT NOT NULL, has_attachments INTEGER NOT NULL,
+    ics TEXT, headers TEXT NOT NULL, snoozed_until INTEGER, invite_status TEXT,
+    UNIQUE (folder_id, remote_id)
+  );
+  CREATE INDEX messages_thread ON messages (account_id, thread_id);
+  CREATE INDEX messages_folder ON messages (folder_id, date DESC);
+  CREATE INDEX messages_msgid ON messages (account_id, message_id);
+  CREATE INDEX messages_from ON messages (from_addr);
+  CREATE TABLE attachments (
+    id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    remote_id TEXT NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL, size INTEGER NOT NULL, inline INTEGER NOT NULL
+  );
+  CREATE INDEX attachments_message ON attachments (message_id);
+  CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, color TEXT NOT NULL);
+  CREATE TABLE message_categories (
+    message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    category_id INTEGER NOT NULL REFERENCES categories ON DELETE CASCADE, PRIMARY KEY (message_id, category_id)
+  ) WITHOUT ROWID;
+  CREATE VIRTUAL TABLE messages_fts USING fts5 (
+    subject, sender, recipients, body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2'
+  );
+  CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.id;
+  END;
+  CREATE TABLE ai (
+    message_id INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE, status TEXT NOT NULL,
+    priority TEXT, topic TEXT, summary TEXT, reason TEXT, draft TEXT, confidence TEXT,
+    open_questions TEXT NOT NULL DEFAULT '[]', sources TEXT NOT NULL DEFAULT '[]', model TEXT, error TEXT,
+    instruction TEXT, forced INTEGER NOT NULL DEFAULT 0, is_example INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0,
+    tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX ai_queue ON ai (status, next_at);
+  CREATE TABLE ai_usage (day TEXT PRIMARY KEY, drafts INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    payload TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '{}', send_at INTEGER NOT NULL, status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, error TEXT
+  );
+  CREATE TABLE drafts (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    payload TEXT NOT NULL, updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts ON DELETE CASCADE, remote_id TEXT, series_remote_id TEXT,
+    uid TEXT NOT NULL, title TEXT NOT NULL, location TEXT NOT NULL, description TEXT NOT NULL,
+    start_local TEXT NOT NULL, end_local TEXT NOT NULL, tz TEXT NOT NULL, all_day INTEGER NOT NULL,
+    start_utc INTEGER NOT NULL, end_utc INTEGER NOT NULL, rrule TEXT, exdates TEXT NOT NULL DEFAULT '[]',
+    reminder_minutes INTEGER, show_as TEXT NOT NULL, organizer TEXT, attendees TEXT NOT NULL DEFAULT '[]',
+    is_organizer INTEGER NOT NULL, my_status TEXT, sequence INTEGER NOT NULL DEFAULT 0, invite_account_id INTEGER
+  );
+  CREATE INDEX events_time ON events (start_utc, end_utc);
+  CREATE INDEX events_uid ON events (uid);
+  CREATE TABLE reminders_shown (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  CREATE TABLE contacts (
+    id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts ON DELETE CASCADE, remote_id TEXT,
+    name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL, company TEXT NOT NULL, job_title TEXT NOT NULL,
+    address TEXT NOT NULL, notes TEXT NOT NULL
+  );
+  CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts ON DELETE CASCADE, remote_id TEXT,
+    title TEXT NOT NULL, notes TEXT NOT NULL, due TEXT, priority TEXT NOT NULL, done INTEGER NOT NULL,
+    message_id INTEGER REFERENCES messages ON DELETE SET NULL, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE rules (
+    id INTEGER PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, match TEXT NOT NULL,
+    conditions TEXT NOT NULL, actions TEXT NOT NULL, stop INTEGER NOT NULL
+  );
+  CREATE TABLE auto_replied (
+    account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE, address TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, address)
+  );
+  CREATE TABLE docs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, bytes INTEGER NOT NULL, added_at INTEGER NOT NULL);
+  CREATE TABLE chunks (id INTEGER PRIMARY KEY, doc_id INTEGER NOT NULL REFERENCES docs ON DELETE CASCADE, seq INTEGER NOT NULL, text TEXT NOT NULL);
+  CREATE INDEX chunks_doc ON chunks (doc_id);
+  CREATE VIRTUAL TABLE chunks_fts USING fts5 (name, text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
+  CREATE TRIGGER chunks_fts_delete AFTER DELETE ON chunks BEGIN DELETE FROM chunks_fts WHERE rowid = old.id; END;
+  `,
+];
+
+export type Row = Record<string, any>;
+
+/** Thin convenience layer over node:sqlite. */
+export class Db {
+  readonly raw: DatabaseSync;
+  #cache = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  #depth = 0;
+
+  constructor(file: string) {
+    this.raw = new DatabaseSync(file);
+    this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA recursive_triggers = ON;');
+    const { user_version } = this.get('PRAGMA user_version')!;
+    if (user_version > MIGRATIONS.length) throw new Error('Die Datenbank stammt von einer neueren ChatLook-Version.');
+    for (let v = user_version; v < MIGRATIONS.length; v++) {
+      this.tx(() => { this.raw.exec(MIGRATIONS[v]!); this.raw.exec(`PRAGMA user_version = ${v + 1}`); });
+    }
+  }
+
+  #stmt(sql: string) {
+    let s = this.#cache.get(sql);
+    if (!s) this.#cache.set(sql, (s = this.raw.prepare(sql)));
+    return s;
+  }
+  all(sql: string, ...args: SQLInputValue[]): Row[] { return this.#stmt(sql).all(...args) as Row[]; }
+  get(sql: string, ...args: SQLInputValue[]): Row | undefined { return this.#stmt(sql).get(...args) as Row | undefined; }
+  run(sql: string, ...args: SQLInputValue[]): { changes: number; id: number } {
+    const r = this.#stmt(sql).run(...args);
+    return { changes: Number(r.changes), id: Number(r.lastInsertRowid) };
+  }
+
+  /** Synchronous transaction; nested calls join the outer one. */
+  tx<T>(fn: () => T): T {
+    if (this.#depth) return fn();
+    this.#depth++;
+    this.raw.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); this.raw.exec('COMMIT'); return r; }
+    catch (e) { this.raw.exec('ROLLBACK'); throw e; }
+    finally { this.#depth--; }
+  }
+  close() { this.#cache.clear(); this.raw.close(); }
+}
+
+/** "?,?,?" for IN clauses. */
+export const marks = (list: unknown[]) => list.map(() => '?').join(',') || 'NULL';
