@@ -1,9 +1,9 @@
-import { AlignLeft, Bell, CalendarDays, ChevronLeft, ChevronRight, Clock, Copy, Download, MapPin, Pencil, Plus, Sparkles, Tag, TriangleAlert, Upload, Users, Video } from 'lucide-react';
+import { AlignLeft, Bell, CalendarDays, ChevronLeft, ChevronRight, Clock, Copy, Download, Mail, MapPin, Pencil, Plus, Sparkles, Tag, TriangleAlert, Upload, Users, Video } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import { meetingLink } from '../../shared/meeting.ts';
 import type { Address, AiNote, AttendeeStatus, Availability, Bootstrap, Calendar, CalendarOccurrence, EventInput, EventScope, Understood } from '../../shared/types.ts';
-import { api, endOf, isoDay, isoLocal, refresh, startOf, time, useGet } from './api.ts';
+import { api, emptyMail, endOf, isoDay, isoLocal, isOwn, refresh, startOf, textToHtml, time, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { CalendarSide, addDays, midnight, monday, monthDays } from './calendar-side.tsx';
 import { People } from './compose.tsx';
@@ -264,7 +264,7 @@ export function NewEvent({ title, location, start, end, allDay, more, onSaved, o
 }
 
 function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; onClose: () => void; onSaved?: () => void; onCopy?: (event: EventInput) => void }) {
-  const { boot, go, want } = useApp();
+  const { boot, go, want, compose } = useApp();
   const ui = useUi();
   const { from } = editing;
   const [e, setE] = useState(editing.event);
@@ -306,6 +306,23 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
     if (r) setNote(r);
     setPreparing(false);
   };
+  // Everyone else in this event, for a message from the user's own address.
+  const sender = boot.accounts.find((a) => a.id === (from?.accountId ?? sendFrom)) ?? boot.accounts[0], others = from && sender ? [...from.attendees, ...(from.organizer && !from.isOrganizer ? [from.organizer] : [])].filter((a, i, all) => !boot.accounts.some((x) => isOwn(boot, x.id, a.address)) && all.findIndex((x) => x.address.toLowerCase() === a.address.toLowerCase()) === i).map(({ name, address }) => ({ name, address })) : [];
+  const over = !!from && endOf(from).getTime() < Date.now(), minutes = ai && over && !foreign && !!e.description.trim();
+  const [writing, setWriting] = useState(false);
+  const write = async () => {
+    const mail = emptyMail(sender!.id, sender!.signature);
+    let html = mail.html;
+    if (minutes) {
+      setWriting(true);
+      const r = await ui.attempt(api<{ reply: string }>('POST', '/ai/compose', { accountId: sender!.id, current: '', relatedMessageId: null, recipients: others.map((a) => a.address), prompt: `Write a short message to the people who were at the meeting “${e.title.slice(0, 200)}” on ${new Date(from!.start).toLocaleDateString('en-GB', { dateStyle: 'full' })}: what was agreed, who does what by when, what is still open. Use only what these notes of the meeting say:\n${e.description.slice(0, 3_000)}` }));
+      setWriting(false);
+      if (!r) return;
+      html = textToHtml(r.reply) + mail.html;
+    }
+    compose({ ...mail, to: others, subject: e.title, html });
+    onClose();
+  };
   const lastDay = e.allDay ? isoDay(addDays(new Date(`${e.end}T00:00:00`), -1)) : '';
 
   const save = async () => {
@@ -336,6 +353,7 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
       {foreign && !invited && <p className="notice">{t('This calendar can only be read.')}</p>}
       {invited && <p className="notice">{t('This event belongs to {name}. Only they can change it.', { name: from.organizer?.name || from.organizer?.address || t('the organizer') })}</p>}
       {join && <a className="btn join" href={join} target="_blank" rel="noreferrer"><Video size={16} />{t('Join the meeting')}</a>}
+      {others.length > 0 && <Button className="join" icon={minutes ? <Sparkles size={15} /> : <Mail size={15} />} disabled={writing} onClick={() => void write()}>{writing ? t('Writing …') : minutes ? t('Write up the results for everyone') : t('Write to everyone')}</Button>}
       <fieldset disabled={foreign}>
         <input className="headline" value={e.title} autoFocus={!from} placeholder={t('Title')} aria-label={t('Title')} dir="auto" onChange={(x) => set({ title: x.target.value })} />
         {(sentence || reading) && <button type="button" className="text-btn from-title" disabled={reading} onClick={() => void understand()}><Sparkles size={14} />{reading ? t('Reading …') : t('Take time and people from the title')}</button>}

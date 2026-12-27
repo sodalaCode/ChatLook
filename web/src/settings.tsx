@@ -128,6 +128,7 @@ function Ai() {
       </section>
       <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
+        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field></div>
       </section>
       <section><h2>{t('Knowledge sources')}</h2>

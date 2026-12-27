@@ -39,6 +39,7 @@ With Exchange and Microsoft 365, calendar, contacts, tasks, categories and autom
 - A draft that is written automatically sees only the mail exchanged with the same person, besides your knowledge and the busy times of your calendar. A message from a stranger can therefore not coax anything out of your mailbox.
 - The whole mailbox is searched only when you ask a question yourself on the **Ask** page. No tool that leads outside is available there.
 - What you start with a click sees what it needs: the preparation of an event the mail with its attendees (without attendees, mail on its topic), the overview of a person the mail with this person, the plan of the day your open tasks, important messages and free times. It uses no online sources either.
+- If you set a time for it, the overview of the day is written once every morning. This is off at first.
 - Excluded senders and domains stay out everywhere, also in search results. The same applies to encrypted mail.
 - Learning your style sends about 30 of your sent messages to the AI once. The result is a text that you can read and change under **Settings › AI**.
 
