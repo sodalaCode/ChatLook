@@ -62,8 +62,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   mail.onArrival = async (ids, first) => {
     calendar.processIncoming(ids);
     // Rules and automatic answers only concern mail that arrives while ChatLook is in use, not the initial import.
-    const noAi = first ? new Set<number>() : await automation.applyRules(ids);
+    // Answers go first: a rule may move the mail out of reach.
     if (!first) await automation.autoReply(ids);
+    const noAi = first ? new Set<number>() : await automation.applyRules(ids);
     ai.enqueueArrived(ids.filter((i) => !noAi.has(i)));
     if (first) return;
     const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox');
@@ -87,7 +88,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     if (!allowed.includes(req.headers.host ?? '')) return reply.code(403).send({ error: 'Unbekannte Adresse.' });
     const url = new URL(req.url, 'http://x');
     if (req.method === 'GET' && url.pathname === '/api/oauth/callback') return;
-    if (req.method !== 'GET' && ![`http://${req.headers.host}`, opts.devOrigin].includes(req.headers.origin)) return reply.code(403).send({ error: 'Fremde Herkunft.' });
+    if (req.method !== 'GET' && (!req.headers.origin || ![`http://${req.headers.host}`, opts.devOrigin].includes(req.headers.origin))) return reply.code(403).send({ error: 'Fremde Herkunft.' });
     if (req.method === 'GET' && same(url.searchParams.get('token') ?? '', token)) {
       url.searchParams.delete('token');
       // Never a protocol-relative target such as "//example.org".

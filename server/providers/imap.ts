@@ -40,8 +40,8 @@ export function createImapProvider(opts: ImapOptions): Provider {
   async function open(refresh = false): Promise<ImapFlow> {
     const config: ImapFlowOptions = {
       host: imap.host, port: imap.port, secure: imap.secure,
-      // Never fall back to an unencrypted login on a remote server.
-      doSTARTTLS: imap.secure || isLoopback(imap.host) ? undefined : true,
+      // Never fall back to an unencrypted login on a remote server. On this computer nothing crosses a network.
+      doSTARTTLS: imap.secure ? undefined : !isLoopback(imap.host),
       auth: opts.getToken
         ? { user: opts.username, accessToken: await opts.getToken(refresh) }
         : { user: opts.username, pass: opts.password ?? '' },
@@ -93,8 +93,11 @@ export function createImapProvider(opts: ImapOptions): Provider {
 
   async function* sync(path: string, ctx: SyncContext): AsyncGenerator<SyncBatch> {
     const c = await client();
+    const wasOpen = c.mailbox && c.mailbox.path === path;
     const lock = await c.getMailboxLock(path);
     try {
+      // A folder that stays selected keeps its old counters, so new mail would go unnoticed.
+      if (wasOpen) await c.mailboxOpen(path);
       const box = c.mailbox;
       if (!box) throw new Error('Ordner konnte nicht geöffnet werden.');
       let state: State | null = ctx.syncState ? JSON.parse(ctx.syncState) : null;
@@ -154,7 +157,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
 
   function transport(token?: string) {
     return nodemailer.createTransport({
-      host: smtp.host, port: smtp.port, secure: smtp.secure, requireTLS: !smtp.secure && !isLoopback(smtp.host),
+      host: smtp.host, port: smtp.port, secure: smtp.secure, requireTLS: !smtp.secure && !isLoopback(smtp.host), ignoreTLS: !smtp.secure && isLoopback(smtp.host),
       auth: opts.getToken ? { type: 'OAuth2', user: opts.username, accessToken: token } : { user: opts.username, pass: opts.password ?? '' },
       connectionTimeout: 30_000, greetingTimeout: 20_000, socketTimeout: 120_000,
       disableFileAccess: true, disableUrlAccess: true,
