@@ -190,7 +190,7 @@ export class MailStore {
   row(id: number): Row | undefined { return this.#db.get('SELECT * FROM messages WHERE id = ?', id); }
   ai(id: number): AiInfo | null { const r = this.#db.get('SELECT * FROM ai WHERE message_id = ?', id); return r ? aiFromRow(r) : null; }
 
-  #categoryIds(id: number): number[] {
+  categoryIds(id: number): number[] {
     return this.#db.all('SELECT category_id FROM message_categories WHERE message_id = ?', id).map((r) => r.category_id);
   }
   #base(r: Row) {
@@ -199,7 +199,7 @@ export class MailStore {
       from: { name: r.from_name, address: r.from_addr } as Address, to: JSON.parse(r.to_json) as Address[],
       subject: r.subject as string, date: r.date as number, snippet: r.snippet as string,
       seen: !!r.seen, flagged: !!r.flagged, answered: !!r.answered, hasAttachments: !!r.has_attachments,
-      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.#categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null, pinned: !!(r.thread_pinned ?? r.pinned), flagDue: r.flagged ? r.flag_due as string | null : null,
+      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null, pinned: !!(r.thread_pinned ?? r.pinned), flagDue: r.flagged ? r.flag_due as string | null : null,
     };
   }
 

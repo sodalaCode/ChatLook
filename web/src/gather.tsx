@@ -33,10 +33,10 @@ export function Gather({ rows, onDone }: { rows: MessageSummary[]; onDone: () =>
     const chosen = plan!.items.filter((i) => !skip.has(i.ref.id)), of = (i: Placed) => idsOf(rows.filter((r) => r.id === i.ref.id));
     for (const i of chosen) if (i.categoryId) add({ type: 'category', categoryId: i.categoryId }, of(i));
     for (const i of chosen) if (i.folderId) add({ type: 'move', folderId: i.folderId }, of(i)); else if (i.archive) add({ type: 'archive' }, of(i));
-    const marked = [...steps.values()].filter((x) => 'categoryId' in x.action);
+    const marked: { action: object; ids: number[] }[] = [];
     let ok = true;
-    for (const x of steps.values()) { const r = await ui.attempt(api<{ undo: number | null }>('POST', '/messages/actions', x)); if (!r) { ok = false; break; } if (r.undo) undo.push(r.undo); }
-    const seen = () => refresh('list', 'boot', 'thread', 'today'), back = async () => { for (const n of undo.reverse()) await api('POST', '/messages/undo', { undo: n }); for (const x of marked) await api('POST', '/messages/actions', { ids: x.ids, action: { ...x.action, type: 'uncategory' } }); };
+    for (const x of steps.values()) { const r = await ui.attempt(api<{ undo: number | null; fresh?: number[] }>('POST', '/messages/actions', x)); if (!r) { ok = false; break; } if (r.fresh) marked.push({ ...x, ids: r.fresh }); if (r.undo) undo.push(r.undo); }
+    const seen = () => refresh('list', 'boot', 'thread', 'today'), back = async () => { for (const n of undo.reverse()) await api('POST', '/messages/undo', { undo: n }); for (const x of marked) if (x.ids.length) await api('POST', '/messages/actions', { ids: x.ids, action: { ...x.action, type: 'uncategory' } }); };
     setBusy(false); seen();
     if (ok) onDone();
     if (ok || undo.length) ui.toast(t('{n} messages sorted', { n: chosen.length }), undo.length || marked.length ? { ms: 10_000, action: { label: t('Undo'), run: () => void ui.attempt(back()).then(seen) } } : {});

@@ -389,6 +389,10 @@ test('sorting with the AI only suggests, and only what exists; writing on starts
     assert.equal(r.items.length, 1); assert.equal(first.archive, false);
     assert.equal(first.folderId, boot.folders.find((f) => f.name === 'Projects')!.id); assert.equal(first.categoryId, boot.categories.find((c) => c.name === 'Invoices')!.id);
     assert.equal((await t.api<MessageFull>('GET', `/messages/${first.ref.id}`)).folderRole, 'inbox');
+    // Only those without the category before lose it when it is taken back.
+    const action = { type: 'category', categoryId: first.categoryId };
+    assert.deepEqual((await t.api('POST', '/messages/actions', { ids: [a.id], action })).fresh, [a.id]);
+    assert.deepEqual((await t.api('POST', '/messages/actions', { ids: [a.id, b.id], action })).fresh, [b.id]);
     const payload = { accountId: a.accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '<p>We deliver on Monday</p>', attachments: [], relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], importance: 'normal', requestReadReceipt: false };
     assert.equal((await t.api('POST', '/continue', { payload, before: 'We deliver' })).text, 'and more.');
     const n = t.ai.requests.length; await assert.rejects(t.api('POST', '/continue', { payload: { ...payload, encrypt: true }, before: 'x' })); assert.equal(t.ai.requests.length, n);

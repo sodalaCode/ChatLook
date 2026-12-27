@@ -185,7 +185,7 @@ test('Whether an answer is on its way is known without reading what is to be sen
 test('The outbox is shown without reading attachments', () => {
   const { db } = box(), plans: string[] = [], all = db.all.bind(db);
   db.all = ((sql: string, ...a: never[]) => { plans.push(...all(`EXPLAIN QUERY PLAN ${sql}`, ...a).map((r) => r.detail as string)); return all(sql, ...a); }) as typeof db.all;
-  const outbox = new Outbox(db, {} as never, new EventBus()), to = [{ name: 'Ä', address: 'a@example.org' }];
+  const outbox = new Outbox(db, {} as never, new EventBus(), {} as never), to = [{ name: 'Ä', address: 'a@example.org' }];
   for (const at of [2, 1]) db.run(`INSERT INTO outbox (account_id, payload, send_at, status) VALUES (1, ?, ?, 'queued')`, JSON.stringify({ subject: `“${at}”`, to, attachments: [] }), at);
   assert.deepEqual(outbox.items().map((x) => ({ ...x, id: 0 })), [1, 2].map((at) => ({ id: 0, sendAt: at, status: 'queued', error: null, subject: `“${at}”`, to })));
   assert.match(plans.join(), /COVERING INDEX outbox_items/);
