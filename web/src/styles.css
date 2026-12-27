@@ -681,3 +681,5 @@ a.btn { text-decoration: none; }
   .dock.slim > .icon-btn { order: 1; } .dock.slim > .btn { order: 2; }
 }
 .sheet-text .number { text-align: end; white-space: nowrap; }
+.avatar.nobody { background: var(--fill); color: var(--soft); } .dock.slim > span { unicode-bidi: plaintext; } [dir=rtl] .dock.slim > span { text-align: right; }
+[dir=rtl] :is(input, textarea)[dir=auto]:placeholder-shown { direction: rtl; }

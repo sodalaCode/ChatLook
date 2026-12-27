@@ -1,4 +1,4 @@
-import { AlignLeft, Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, Users } from 'lucide-react';
+import { AlignLeft, Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, UserRound, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Address, AiNote, CalendarOccurrence, Contact, ContactGroup, ContactInput, MessageSummary } from '../../shared/types.ts';
@@ -121,7 +121,7 @@ export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onCl
   const line = (k: 'email' | 'phone' | 'company' | 'jobTitle' | 'address', label: string, type = 'text') => <input type={type} value={edit[k]} placeholder={label} aria-label={label} dir="auto" onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />;
   return (
     <Dialog title={edit.id ? t('Edit contact') : t('New contact')} onClose={onClose} footer={<Button kind="main" onClick={() => void save()}>{t('Save')}</Button>}>
-        <div className="titled"><Avatar name={edit.name} address={edit.email} /><input className="headline" value={edit.name} autoFocus={!edit.name} placeholder={t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
+        <div className="titled">{edit.name || edit.email ? <Avatar name={edit.name} address={edit.email} /> : <span className="avatar nobody" aria-hidden><UserRound size={20} /></span>}<input className="headline" value={edit.name} autoFocus={!edit.name} placeholder={t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
         <div className="with-icon"><Mail size={18} />{line('email', t('Email'), 'email')}</div>
         <div className="with-icon"><Phone size={18} />{line('phone', t('Phone'), 'tel')}</div>
         <div className="with-icon"><Building2 size={18} /><div className="two">{line('company', t('Company'))}{line('jobTitle', t('Job title'))}</div></div>
