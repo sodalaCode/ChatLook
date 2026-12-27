@@ -352,8 +352,9 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
       {from?.recurring && <div className="segments"><button type="button" aria-pressed={scope === 'occurrence'} onClick={() => setScope('occurrence')}>{t('Only this event')}</button><button type="button" aria-pressed={scope === 'series'} onClick={() => setScope('series')}>{t('Whole series')}</button></div>}
       {foreign && !invited && <p className="notice">{t('This calendar can only be read.')}</p>}
       {invited && <p className="notice">{t('This event belongs to {name}. Only they can change it.', { name: from.organizer?.name || from.organizer?.address || t('the organizer') })}</p>}
-      {join && <a className="btn join" href={join} target="_blank" rel="noreferrer"><Video size={16} />{t('Join the meeting')}</a>}
-      {others.length > 0 && <Button className="join" icon={minutes ? <Sparkles size={15} /> : <Mail size={15} />} disabled={writing} onClick={() => void write()}>{writing ? t('Writing …') : minutes ? t('Write up the results for everyone') : t('Write to everyone')}</Button>}
+      {((join && !over) || others.length > 0) && <div className="buttons">
+        {join && !over && <a className="btn join" href={join} target="_blank" rel="noreferrer"><Video size={16} />{t('Join the meeting')}</a>}
+        {others.length > 0 && <Button icon={minutes ? <Sparkles size={15} /> : <Mail size={15} />} disabled={writing} onClick={() => void write()}>{writing ? t('Writing …') : minutes ? t('Write up the results for everyone') : t('Write to everyone')}</Button>}</div>}
       <fieldset disabled={foreign}>
         <input className="headline" value={e.title} autoFocus={!from} placeholder={t('Title')} aria-label={t('Title')} dir="auto" onChange={(x) => set({ title: x.target.value })} />
         {(sentence || reading) && <button type="button" className="text-btn from-title" disabled={reading} onClick={() => void understand()}><Sparkles size={14} />{reading ? t('Reading …') : t('Take time and people from the title')}</button>}
