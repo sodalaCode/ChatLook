@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import sanitizeHtml from 'sanitize-html';
 
 /** Second line of defence; the UI additionally renders mail in a scriptless sandbox with a strict CSP. */
@@ -19,6 +20,21 @@ export function cleanHtml(html: string): string {
     parseStyleAttributes: false,
     transformTags: { a: sanitizeHtml.simpleTransform('a', { target: '_blank', rel: 'noopener noreferrer' }) },
   });
+}
+
+/** Pictures in the text go along as parts of the mail, because most programs do not show data: addresses. */
+export function takePictures(html: string): { html: string; pictures: { filename: string; contentType: string; content: Buffer; cid: string }[] } {
+  const start = /<img\b[^<>]{0,4000}?\ssrc="data:(image\/(png|jpe?g|gif|webp|bmp));base64,/gi, pictures = new Map<string, { filename: string; contentType: string; content: Buffer; cid: string }>();
+  let out = '', at = 0;
+  for (let hit = start.exec(html); hit; hit = start.exec(html)) {
+    const end = html.indexOf('"', start.lastIndex);
+    if (end < 0) break;
+    const content = Buffer.from(html.slice(start.lastIndex, end), 'base64'), cid = `${createHash('sha256').update(content).digest('hex').slice(0, 32)}@localhost`;
+    if (!pictures.has(cid)) pictures.set(cid, { filename: `image${pictures.size + 1}.${hit[2]!.toLowerCase().replace('jpeg', 'jpg')}`, contentType: hit[1]!.toLowerCase(), content, cid });
+    out += `${html.slice(at, start.lastIndex - `data:${hit[1]};base64,`.length)}cid:${cid}`;
+    at = start.lastIndex = end;
+  }
+  return { html: out + html.slice(at), pictures: [...pictures.values()] };
 }
 
 /** Two simple questions instead of one pattern across the tag: that takes far too long for a crafted mail. */
