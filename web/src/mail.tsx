@@ -1,6 +1,6 @@
 import {
   AlertTriangle, Archive, Clock, FilePen, Flag, FolderClosed, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal,
-  PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X, AlarmClock, ArrowDownUp, BookmarkPlus, Check, Pencil, Sparkles,
+  PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X, AlarmClock, ArrowDownUp, BookmarkPlus, Check, Pencil, Pin, PinOff, Sparkles,
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react';
 import { isRtl, locale, t } from '../../shared/i18n.ts';
@@ -8,12 +8,12 @@ import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxI
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Digest } from './notes.tsx';
-import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, StepItems, useWish, type Asked } from './organize.tsx';
+import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
 import { Avatar, Bones, Button, Dialog, Empty, Failed, IconButton, Marked, Menu, useUi } from './ui.tsx';
 
-export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
+export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'pin' | 'unpin' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { q: string } | { local: 'drafts' | 'outbox' };
 type Part = 'focused' | 'other';
 type Sort = 'newest' | 'oldest' | 'from' | 'subject';
@@ -36,6 +36,7 @@ export function MailPage() {
   const [part, setPart] = useState<Part>('focused');
   const [sort, setSort] = useState<Sort>('newest');
   const [keep, setKeep] = useState<{ id: number | null; name: string; query: string } | null>(null);
+  const [counting, setCounting] = useState(false);
   const [editing, setEditing] = useState<Folder | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState<number | null>(null);
@@ -67,8 +68,8 @@ export function MailPage() {
   const words = useMemo(() => search.replace(/[\p{L}]+:("[^"]*"|\S*)/gu, ' '), [search]);
   const rows = useMemo(() => (isLocal ? [] : data ?? []), [data, isLocal]);
 
-  const today = new Date().toDateString();
-  const days = useMemo(() => rows.map((r) => (sort === 'newest' || sort === 'oldest' ? dayGroup(r.date) : '')), [rows, today, sort]);
+  const today = new Date().toDateString(), pins = !search && (('view' in place && place.view === 'inbox') || 'folderId' in place);
+  const days = useMemo(() => rows.map((r) => (r.pinned && pins ? t('Pinned') : sort === 'newest' || sort === 'oldest' ? dayGroup(r.date) : '')), [rows, today, sort, pins]);
 
   const choose = (p: Place) => { setPlace(p); setQuery(''); setSearch(''); setFilter(''); setLimit(PAGE); setMarked(new Set()); setOpen(null); setDrawer(false); listRef.current?.scrollTo(0, 0); };
   useEffect(() => { if (wanted) { setOpen(wanted); want(null); } }, [wanted, want]);
@@ -82,6 +83,7 @@ export function MailPage() {
     }
     await change(ui, idsOf(targets), action, done);
   };
+  const steps = useSteps(act);
   const current = rows.find((r) => r.id === open);
   const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : current ? [current] : [];
 
@@ -104,6 +106,9 @@ export function MailPage() {
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose') || document.querySelector('.compose-desk')) return;
       const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
       const run = (fn: () => unknown) => { e.preventDefault(); void fn(); };
+      // Ctrl+Shift+1 to 9 run the quick steps, whatever the digit looks like with Shift.
+      const quick = mod && e.shiftKey && /^Digit[1-9]$/.test(e.code) && boot.quickSteps[Number(e.code.slice(5)) - 1];
+      if (quick) return run(() => steps(quick, selection));
       if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
       if (mod && key === 'r') return run(() => reply(e.shiftKey ? 'replyAll' : 'reply'));
       if (mod && e.shiftKey && key === 'f') return run(() => reply('forward'));
@@ -159,7 +164,7 @@ export function MailPage() {
           </div>
         )}
         {divided && marked.size < 2 && <div className="parts"><div className="segments">{([['focused', t('Focused')], ['other', t('Other')]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={part === k} onClick={() => { setPart(k); setLimit(PAGE); setMarked(new Set()); listRef.current?.scrollTo(0, 0); }}>{l}{k === 'other' && boot.counts.other > 0 && <b>{boot.counts.other.toLocaleString(locale())}</b>}</button>)}</div></div>}
-        {divided && part === 'other' && rows.length > 0 && <Digest />}
+        {divided && part === 'other' && rows.length > 0 && <Digest onSenders={() => setCounting(true)} />}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error && !data ? <Failed error={error} refetch={refetch} />
             : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={<EmptyIcon size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <><ServerSearch key={search} q={search} />{boot.settings.aiEnabled && !/\w:/.test(search) && <Button disabled={wish.busy} icon={<Sparkles size={15} />} onClick={() => void wish.ask(search)}>{t('Let the AI search')}</Button>}</>}</Empty>
@@ -183,6 +188,7 @@ export function MailPage() {
         {marked.size > 1 ? <Chosen rows={selection} act={act} onClear={() => setMarked(new Set())} /> : open ? <Reader id={open} key={open} act={act} summary={current} onBack={() => setOpen(null)} actions={(m) => <RowActions full={m} onGone={() => setOpen(null)} rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
           : <Overview onOpen={setOpen} onDrafts={() => choose({ view: 'ai' })} />}
       </section>
+      {counting && <TopSenders onClose={() => setCounting(false)} />}
       {keep && <SearchDialog value={keep} onClose={() => setKeep(null)} onGone={() => choose({ view: 'inbox' })} />}
     </main>
   );
@@ -338,6 +344,7 @@ function RowActions({ rows, act, full, onGone = () => {} }: { full?: MessageFull
         <StepItems rows={rows} act={act} close={close} />
         <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />{unread ? t('Mark as read') : t('Mark as unread')}</button>
         <button type="button" onClick={() => { close(); void act(rows, { type: 'junk' }, t('Moved to junk')); }}><ShieldAlert size={15} />{t('Move to junk')}</button>
+        <button type="button" onClick={() => { close(); void act(rows, { type: rows.every((x) => x.pinned) ? 'unpin' : 'pin' }); }}>{rows.every((x) => x.pinned) ? <PinOff size={15} /> : <Pin size={15} />}{rows.every((x) => x.pinned) ? t('Unpin') : t('Pin to the top')}</button>
         {full ? <MoreItems m={full} many={r.threadCount > 1} close={close} ask={setAsked} onGone={onGone} /> : <button type="button" onClick={() => { close(); setAsked('due'); }}><AlarmClock size={15} />{t('Flag with a date …')}</button>}
         {boot.categories.length > 0 && <hr />}
         {boot.categories.map((c) => { const has = rows.every((x) => x.categoryIds.includes(c.id)); return <button key={c.id} type="button" onClick={() => { close(); void act(rows, { type: has ? 'uncategory' : 'category', categoryId: c.id }); }}><Tag size={15} style={{ color: c.color }} />{has ? t('Remove {name}', { name: c.name }) : c.name}</button>; })}
@@ -371,7 +378,7 @@ const Row = memo(function Row({ r, words, on, marked, folders, categories: all, 
       <Avatar name={sent ? r.to[0]?.name ?? '' : r.from.name} address={sent ? r.to[0]?.address ?? '' : r.from.address} />
       <div className="row-main">
       <div className="row-1"><span className="who"><Marked text={who} words={words} />{r.threadCount > 1 && <i>{r.threadCount}</i>}</span>
-        {r.importance === 'high' && <AlertTriangle size={13} className="high" aria-label={t('Important')} />}{r.hasAttachments && <Paperclip size={13} aria-label={t('With attachment')} />}{r.flagged && <Flag size={13} className="flagged" aria-label={t('Flagged')} />}
+        {r.importance === 'high' && <AlertTriangle size={13} className="high" aria-label={t('Important')} />}{r.pinned && <Pin size={13} aria-label={t('Pinned')} />}{r.hasAttachments && <Paperclip size={13} aria-label={t('With attachment')} />}{r.flagged && <Flag size={13} className="flagged" aria-label={t('Flagged')} />}
         <time>{r.snoozedUntil ? t('until {when}', { when: when(r.snoozedUntil) }) : when(r.date)}</time></div>
       <div className="row-2" dir="auto"><Marked text={r.subject || t('(No subject)')} words={words} /></div>
       <div className="row-3" dir="auto"><Marked text={r.ai?.summary || r.snippet} words={words} /></div>

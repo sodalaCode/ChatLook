@@ -72,10 +72,11 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
   const [details, setDetails] = useState(false);
   const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
+  const all = files.length > 1 && m.smime !== 'sealed';
   const fileList = files.length > 0 && <ul className="files">{files.map((a) => {
     const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
     return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}{m.smime !== 'sealed' && <FileSummary file={a} />}</li>;
-  })}</ul>;
+  })}{all && <li><a className="save" href={`/api/messages/${m.id}/attachments.zip`} download>{t('Save all')}</a></li>}</ul>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><Avatar {...m.from} /><b>{nameOf(m.from)}</b><span dir="auto">{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
   return (
@@ -189,6 +190,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const ui = useUi();
   const [text, setText] = useState(ai?.draft ?? '');
   const [wish, setWish] = useState('');
+  const [quick, setQuick] = useState<'busy' | { label: string; text: string }[] | null>(null);
   // An answer to a suspicious mail is not put forward.
   const wary = m.warnings.length > 0;
   // In a small or low window the message comes first; the draft is one tap away.
@@ -209,13 +211,14 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
     dirty.current = false;
     if (await ui.attempt(api('POST', `/messages/${m.id}/ai`, { instruction }))) { setWish(''); refresh('thread', 'list'); }
   };
+  const short = async () => { setQuick('busy'); const r = await ui.attempt(api<{ replies: { label: string; text: string }[] }>('POST', `/messages/${m.id}/replies`)); setQuick(r?.replies ?? null); };
   const busy = ai && ['queued', 'triaging', 'drafting'].includes(ai.status);
   const example = ai?.isExample;
   if (busy) return <aside className="dock slim"><span className="pulse" /><span>{ai.error ?? { queued: t('Waiting for the AI.'), triaging: t('The AI is reading the message.'), drafting: t('The draft is being written with your knowledge base.') }[ai.status as 'queued']}</span>{ai.error && <Button onClick={() => go('settings', 'ai')}>{t('AI settings')}</Button>}</aside>;
   if (!ai || ai.status !== 'ready' || !ai.draft) {
     const reason = !ai || ai.status === 'discarded' ? '' : ai.status === 'error' ? ai.error : ai.reason;
     if (!boot.settings.aiEnabled) return reason && ai?.status !== 'discarded' ? <aside className="dock slim"><span>{reason}</span></aside> : null;
-    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button><IconButton label={t('Look for appointments and tasks')} onClick={() => void ui.attempt(api('POST', `/messages/${m.id}/ai`, { instruction: null, sortOnly: true })).then(() => refresh('thread', 'list'))}><CalendarSearch size={16} /></IconButton></aside>;
+    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button><Button disabled={quick === 'busy'} onClick={() => void short()}>{quick === 'busy' ? t('Writing …') : t('Short answers')}</Button><IconButton label={t('Look for appointments and tasks')} onClick={() => void ui.attempt(api('POST', `/messages/${m.id}/ai`, { instruction: null, sortOnly: true })).then(() => refresh('thread', 'list'))}><CalendarSearch size={16} /></IconButton>{Array.isArray(quick) && <div className="short">{quick.map((r) => <Button key={r.label} title={r.text} onClick={() => compose(answer(m, 'reply', boot, r.text))}><bdi>{r.label}</bdi></Button>)}</div>}</aside>;
   }
   const gaps = text.match(GAP) ?? [];
   const payload = () => answer(m, toAll ? 'replyAll' : 'reply', boot, text);

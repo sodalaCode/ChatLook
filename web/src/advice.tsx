@@ -1,9 +1,9 @@
 import type { Editor } from '@tiptap/react';
 import { MessageSquareQuote } from 'lucide-react';
 import { useState } from 'react';
-import { t } from '../../shared/i18n.ts';
+import { LANGUAGES, msg, t } from '../../shared/i18n.ts';
 import type { Advice, ComposePayload } from '../../shared/types.ts';
-import { api } from './api.ts';
+import { api, textToHtml } from './api.ts';
 import { Button, Dialog, Menu, useUi } from './ui.tsx';
 
 /** Replaces a passage of the text; false if it is no longer there. */
@@ -21,12 +21,32 @@ function replace(editor: Editor, quote: string, better: string): boolean {
 }
 
 /** How a message comes across, and a good subject for it: the AI proposes, the author decides line by line. */
+const WAYS = [['correct', msg('Correct mistakes')], ['shorter', msg('Shorter')], ['clearer', msg('Clearer')], ['friendlier', msg('Friendlier')], ['formal', msg('More formal')]] as const;
+
 export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null; read: () => ComposePayload; onSubject: (subject: string) => void }) {
   const ui = useUi();
   const [busy, setBusy] = useState(false);
   const [advice, setAdvice] = useState<Advice | null>(null);
+  const [fresh, setFresh] = useState<{ from: number; to: number; old: string; text: string } | null>(null);
   const [subjects, setSubjects] = useState<string[] | null>(null);
   const ask = async <T,>(path: string, then: (r: T) => void) => { setBusy(true); ui.toast(t('Reading the message once more …'), { ms: 2500 }); const r = await ui.attempt(api<T>('POST', path, read())); setBusy(false); if (r) then(r); };
+  /** Rewrites what is selected; the old text stays until the author accepts the new one. */
+  const rewrite = async (how: string | null, target = '') => {
+    if (!editor) return;
+    const { from, to } = editor.state.selection, old = editor.state.doc.textBetween(from, to, '\n\n', '\n').trim();
+    setBusy(true); ui.toast(t('The AI is rewriting the text …'), { ms: 2500 });
+    const r = await ui.attempt(api<{ text: string }>('POST', '/rewrite', { payload: read(), text: old, how, language: target }));
+    setBusy(false);
+    if (r) setFresh({ from, to, old, text: r.text });
+  };
+  const accept = () => {
+    const f = fresh!, still = f.to <= editor!.state.doc.content.size && editor!.state.doc.textBetween(f.from, f.to, '\n\n', '\n').trim() === f.old;
+    setFresh(null);
+    if (!still) return ui.toast(t('This passage has changed in the meantime.'), { error: true });
+    // One paragraph stays within its line; several bring their own.
+    editor!.chain().focus().insertContentAt({ from: f.from, to: f.to }, /\n/.test(f.text) ? textToHtml(f.text) : { type: 'text', text: f.text }).run();
+  };
+  const some = editor ? !editor.state.selection.empty : false;
   const take = (h: Advice['hints'][number]) => {
     if (editor && replace(editor, h.quote, h.better)) setAdvice((a) => a && { ...a, hints: a.hints.filter((x) => x !== h) });
     else ui.toast(t('This passage has changed in the meantime.'), { error: true });
@@ -34,7 +54,11 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
   return <>
     <Menu label={t('Advice from the AI')} icon={<MessageSquareQuote size={17} className={busy ? 'thinking' : ''} />}>{(close) => <>
       <button type="button" disabled={busy} onClick={() => { close(); void ask<Advice>('/advice', setAdvice); }}>{t('How does this come across?')}</button>
-      <button type="button" disabled={busy} onClick={() => { close(); void ask<{ subjects: string[] }>('/subjects', (r) => setSubjects(r.subjects)); }}>{t('Suggest a subject')}</button></>}</Menu>
+      <button type="button" disabled={busy} onClick={() => { close(); void ask<{ subjects: string[] }>('/subjects', (r) => setSubjects(r.subjects)); }}>{t('Suggest a subject')}</button><hr />
+      <span className="menu-title">{some ? t('Rewrite the selected text') : t('Select text to rewrite it')}</span>
+      {WAYS.map(([k, l]) => <button key={k} type="button" disabled={busy || !editor || editor.state.selection.empty} onClick={() => { close(); void rewrite(k); }}>{t(l)}</button>)}
+      <label className="menu-form field"><span>{t('Translate into')}</span><select disabled={busy || !editor || editor.state.selection.empty} value="" onChange={(e) => { close(); void rewrite(null, e.target.value); }}><option value="">{t('Choose language')}</option>{Object.entries(LANGUAGES).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label></>}</Menu>
+    {fresh && <Dialog title={t('New wording')} wide onClose={() => setFresh(null)} footer={<><Button onClick={() => setFresh(null)}>{t('Keep the old text')}</Button><Button kind="main" onClick={accept}>{t('Replace')}</Button></>}><div className="hints"><del dir="auto" className="text-body">{fresh.old}</del><ins dir="auto" className="text-body">{fresh.text}</ins></div></Dialog>}
     {advice && <Dialog title={t('How does this come across?')} wide onClose={() => setAdvice(null)}><p dir="auto">{advice.verdict}</p>
       {advice.hints.length > 0 && <ul className="hints">{advice.hints.map((h) => <li key={h.quote}><del dir="auto">{h.quote}</del>{h.better && <ins dir="auto">{h.better}</ins>}<small dir="auto">{h.why}</small><Button onClick={() => take(h)}>{h.better ? t('Replace') : t('Remove')}</Button></li>)}</ul>}</Dialog>}
     {subjects && <Dialog title={t('Suggest a subject')} onClose={() => setSubjects(null)}><div className="choices">{subjects.map((s) => <Button key={s} onClick={() => { onSubject(s); setSubjects(null); }}><bdi>{s}</bdi></Button>)}</div></Dialog>}

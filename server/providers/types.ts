@@ -70,6 +70,8 @@ export interface SyncContext {
 export interface SearchTerms {
   words: { field: 'from' | 'to' | 'subject' | 'body' | null; text: string; exact: boolean }[];
   attachments?: boolean; seen?: boolean; flagged?: boolean; before?: number; after?: number;
+  /** Only known on this computer; servers search without them. */
+  folder?: string; category?: string; larger?: number;
 }
 
 export interface OutgoingMail {

@@ -1,9 +1,13 @@
 import type { FastifyInstance } from 'fastify';
+import { zipSync } from 'fflate';
 import { z } from 'zod';
-import { attachmentName } from './mail/names.ts';
+import { t } from '../shared/i18n.ts';
+import { REWRITE } from './ai/writing.ts';
+import { attachmentName, fileName } from './mail/names.ts';
 import type { ComposePayload } from '../shared/types.ts';
 import type { Services } from './routes.ts';
 
+const ZIP_BYTES = 200 * 1024 * 1024;
 const id = z.coerce.number().int().positive(), params = z.object({ id });
 const line = z.string().max(2_000), name = line.trim().min(1);
 const address = z.object({ name: line, address: line });
@@ -45,11 +49,32 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/digest', () => s.reading.digest());
   app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));
   app.post('/api/subjects', async (req) => ({ subjects: await s.writing.subjects(composeShape.parse(req.body)) }));
+  app.post('/api/rewrite', async (req) => {
+    const b = z.object({ payload: composeShape, text: z.string().trim().min(1).max(20_000), how: z.enum(Object.keys(REWRITE) as [keyof typeof REWRITE]).nullable(), language: z.string().max(60) }).parse(req.body);
+    return { text: await s.writing.rewrite(b.payload, b.text, b.how, b.language) };
+  });
+  app.post('/api/messages/:id/replies', async (req) => ({ replies: await s.writing.replies(params.parse(req.params).id) }));
   app.post('/api/accounts/:id/autoreply/draft', async (req) => {
     const b = z.object({ from: z.number().nullable(), until: z.number().nullable(), notes: line }).parse(req.body);
     return { text: await s.writing.away(params.parse(req.params).id, b.from, b.until, b.notes) };
   });
   app.post('/api/search/draft', (req) => s.writing.search(z.object({ wish: z.string().trim().min(3).max(500) }).parse(req.body).wish));
+
+  /** All files of a message at once. */
+  app.get('/api/messages/:id/attachments.zip', async (req, reply) => {
+    const { id: message } = params.parse(req.params), m = mail.store.row(message), files: Record<string, [Uint8Array, { level: 0 }]> = {};
+    if (!m) return reply.code(404).send({ error: '' });
+    const list = s.mail.store.full(m, null).attachments.filter((a) => !a.inline).slice(0, 200);
+    if (list.reduce((n, a) => n + a.size, 0) > ZIP_BYTES) throw new Error(t('Together, these files are too large. Please save them one by one.'));
+    for (const a of list) {
+      const { content } = await mail.attachment(a.id), clean = fileName(a.filename) || t('Attachment'), dot = clean.lastIndexOf('.');
+      let as = clean;
+      for (let n = 2; Object.hasOwn(files, as); n++) as = dot > 0 ? `${clean.slice(0, dot)} (${n})${clean.slice(dot)}` : `${clean} (${n})`;
+      files[as] = [content, { level: 0 }];
+    }
+    return reply.header('content-disposition', `attachment; filename*=UTF-8''${attachmentName(m.subject, 'zip')}`).type('application/zip').send(Buffer.from(zipSync(files)));
+  });
+  app.get('/api/top-senders', () => tools.topSenders());
 
   /** The message exactly as it travelled, to keep as a file or to look into. */
   app.get('/api/messages/:id/source', async (req, reply) => {

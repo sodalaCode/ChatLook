@@ -383,7 +383,7 @@ function General() {
         <Field label={t('Quiet until')}><Saved type="time" value={s.quietUntil} onSave={(quietUntil) => void save({ quietUntil })} /></Field>
       </div></section>
       <Updates />
-      <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>
+      <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], [t('Ctrl+Shift+1 to 9'), t('Quick steps')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>
     </>
   );
 }

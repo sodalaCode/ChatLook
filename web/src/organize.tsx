@@ -1,13 +1,13 @@
 import { AlarmClock, Archive, BellOff, Brush, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
-import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderList } from '../../shared/types.ts';
-import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet } from './api.ts';
+import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderCount, SenderList } from '../../shared/types.ts';
+import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { languageOf } from './lang.ts';
 import type { Action } from './mail.tsx';
 import { note } from './notes.tsx';
-import { Button, Check, Dialog, Field, useUi, type UiState } from './ui.tsx';
+import { Avatar, Button, Check, Dialog, Field, useUi, type UiState } from './ui.tsx';
 
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
 export type Asked = 'due' | 'snooze' | 'sender' | 'headers' | null;
@@ -18,7 +18,7 @@ export function undoable(ui: UiState, text: string, undo: number | null) {
 }
 
 /** Runs the steps in a sensible order: what opens an editor needs the message before it moves away. */
-function useSteps(act: Act) {
+export function useSteps(act: Act) {
   const { boot, compose } = useApp();
   const ui = useUi();
   return async (step: QuickStep, rows: MessageSummary[]) => {
@@ -60,7 +60,7 @@ export function StepItems({ rows, act, close }: { rows: MessageSummary[]; act: A
   const { boot } = useApp();
   const run = useSteps(act);
   if (!boot.quickSteps.length) return null;
-  return <>{boot.quickSteps.map((s) => <button key={s.id} type="button" onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
+  return <>{boot.quickSteps.map((s, i) => <button key={s.id} type="button" title={i < 9 ? t('Ctrl+Shift+{n}', { n: i + 1 }) : undefined} onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
 }
 
 /** Everything about a single message that is needed now and then. */
@@ -177,6 +177,19 @@ function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; o
       <Button kind="main" icon={<Archive size={15} />} disabled={!info?.[what] && !always} onClick={() => void sweep()}>{t('Clean up')}</Button>
     </Dialog>
   );
+}
+
+/** Who fills the inbox, so that a few clicks empty most of it. */
+export function TopSenders({ onClose }: { onClose: () => void }) {
+  const ui = useUi();
+  const { data, error } = useGet<SenderCount[]>('list', '/top-senders');
+  const [m, setM] = useState<MessageFull | null>(null);
+  if (m) return <Sender m={m} onClose={() => setM(null)} onGone={() => {}} />;
+  return <Dialog title={t('Clean up by sender')} wide onClose={onClose}>
+    {error && <p className="notice">{error.message}</p>}
+    {data && !data.length && <p className="soft">{t('No sender has more than two messages in the inbox.')}</p>}
+    <ul className="items senders">{(data ?? []).map((s) => <li key={`${s.messageId}`}><Avatar {...s.from} /><div><b dir="auto">{nameOf(s.from)}</b><small>{t('{n} messages, {unread} unread, last {when}', { n: s.count, unread: s.unread, when: when(s.latest) })}</small></div><Button onClick={async () => { const x = await ui.attempt(api<MessageFull>('GET', `/messages/${s.messageId}`)); if (x) setM(x); }}>{t('Clean up …')}</Button></li>)}</ul>
+  </Dialog>;
 }
 
 function Headers({ id, onClose }: { id: number; onClose: () => void }) {
