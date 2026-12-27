@@ -57,7 +57,7 @@ export function Find({ onMail }: { onMail: boolean }) {
       make('tasks', <CheckSquare size={17} />, t('Tasks'), () => go('tasks')),
       make('files', <Paperclip size={17} />, t('Files from messages'), () => go('knowledge', 'files')),
       make('knowledge', <BookOpen size={17} />, t('Knowledge'), () => go('knowledge')),
-      ...([['accounts', t('Accounts')], ['ai', t('AI')], ['rules', t('Rules')], ['templates', t('Templates')], ['categories', t('Categories')], ['general', t('General')]] as const).map(([k, l]) => make(`settings-${k}`, <Cog size={17} />, `${t('Settings')} › ${l}`, () => go('settings', k))),
+      ...([['accounts', t('Accounts')], ['mail', t('Mail')], ['ai', t('AI')], ['rules', t('Rules')], ['templates', t('Templates')], ['categories', t('Categories')], ['look', t('Appearance')], ['general', t('General')]] as const).map(([k, l]) => make(`settings-${k}`, <Cog size={17} />, `${t('Settings')} › ${l}`, () => go('settings', k))),
       make('light', <Sun size={17} />, `${t('Appearance')} › ${t('Light')}`, () => void theme('light')),
       make('dark', <Moon size={17} />, `${t('Appearance')} › ${t('Dark')}`, () => void theme('dark')),
       make('system', <SunMoon size={17} />, `${t('Appearance')} › ${t('Same as the system')}`, () => void theme('system')),

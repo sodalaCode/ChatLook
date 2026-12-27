@@ -222,7 +222,6 @@ export function MailPage() {
   );
 }
 
-/** Several messages at once: a pile instead of the one that happened to be open. */
 /** One message in a window of its own. It closes when the message has gone elsewhere. */
 export function MailWindow({ id }: { id: number }) {
   const ui = useUi();
@@ -237,6 +236,7 @@ export function MailWindow({ id }: { id: number }) {
   return <main className="page alone"><section className="read-pane" aria-label={t('Message')}><Reader id={id} act={act} summary={undefined} onBack={leave} actions={(m) => <RowActions full={m} onGone={leave} rows={[{ ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} /></section></main>;
 }
 
+/** Several messages at once: a pile instead of the one that happened to be open. */
 function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void>; onClear: () => void }) {
   return (
     <div className="several">
