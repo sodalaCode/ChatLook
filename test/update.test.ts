@@ -59,7 +59,7 @@ test('Update: gefunden, geladen, geprüft und erst auf Klick eingesetzt', async 
 
 test('Update: gleiche Version, falsche Prüfsumme, fehlende Prüfsumme, Sperre und Fehler beim Einsetzen', async () => {
   let blocked: string | null = null;
-  const t = await setup({ blocked: () => blocked, install: async () => { throw new Error('EPERM /geheim'); } });
+  const t = await setup({ blocked: () => blocked, install: async () => { throw Object.assign(new Error('EPERM /geheim'), { code: 'EPERM' }); } });
   try {
     t.github.tag = `v${VERSION}`;
     assert.equal((await t.check()).state, 'current');
@@ -87,7 +87,8 @@ test('Update: gleiche Version, falsche Prüfsumme, fehlende Prüfsumme, Sperre u
     await t.check(); await t.load();
     const failed = await t.api('POST', '/update/install');
     assert.equal(failed.state, 'ready');
-    assert.match(failed.error, /nicht ersetzen/);
+    assert.match(failed.error, /nicht ersetzen.*EPERM\)$/);
+    assert.ok(!failed.error.includes('geheim'));
   } finally { await t.stop(); }
 });
 

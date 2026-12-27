@@ -317,7 +317,7 @@ function createWindow(token: string): BrowserWindow {
   created.webContents.on('did-finish-load', () => {
     pageReady = true;
     if (pendingMailto) compose(pendingMailto);
-    if (program) removeOldProgram(program).catch((error) => log('Vorige Fassung nicht entfernt:', error));
+    if (program) removeOldProgram(program, process.platform).catch((error) => log('Vorige Fassung nicht entfernt:', error));
   });
   created.webContents.on('render-process-gone', (_event, details) => {
     log(`Oberfläche abgestürzt: ${details.reason} (${details.exitCode})`);
@@ -421,6 +421,7 @@ function about(): void {
     title: 'Über ChatLook',
     message: `ChatLook ${app.getVersion()}`,
     detail: [
+      'Copyright © 2026 sodalaCode. Freie Software unter der GNU AGPL, Version 3, ohne jede Gewährleistung.',
       `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}, Node.js ${process.versions.node}`,
       `Datenordner: ${dataDir}${portable ? ' (portabler Modus)' : ''}`,
       `Chromium-Sandbox: ${sandboxed ? 'aktiv' : 'auf diesem System nicht verfügbar (siehe docs/desktop.md)'}`,

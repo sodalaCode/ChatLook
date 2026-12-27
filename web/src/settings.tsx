@@ -19,7 +19,7 @@ export default function SettingsPage() {
       <h1>Einstellungen</h1>
       <nav className="tabs" aria-label="Bereiche der Einstellungen">{TABS.map(([k, l]) => <a key={k} href={`#/einstellungen/${k}`} aria-current={k === tab ? 'page' : undefined}>{l}</a>)}</nav>
       {tab === 'konten' && <Accounts />}{tab === 'ki' && <Ai />}{tab === 'regeln' && <Rules />}{tab === 'kategorien' && <Categories />}{tab === 'allgemein' && <General />}
-      <p className="soft version">ChatLook {boot.version}{boot.demo && ', Demo'}</p>
+      <p className="soft version">ChatLook {boot.version}{boot.demo && ', Demo'} · © 2026 sodalaCode, freie Software unter der <a href="/lizenz.txt" target="_blank">GNU AGPL 3</a> · <a href={`https://github.com/sodalaCode/ChatLook/tree/v${boot.version}`} target="_blank" rel="noreferrer">Quellcode</a> · <a href="/fremde-lizenzen.txt" target="_blank">Verwendete Software</a></p>
     </main>
   );
 }

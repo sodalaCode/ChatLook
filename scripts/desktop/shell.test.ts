@@ -108,7 +108,7 @@ test('Update ersetzt die Programmdatei, behält die alte bis zum Start und läss
   if (platform === 'linux') assert.equal(statSync(program).mode & 0o777, 0o755);
   assert.equal(readFileSync(`${program}.chatlook-alt`, 'utf8'), 'alt');
   await replaceProgram(program, download, platform); // ein Rest vom letzten Mal stört nicht
-  await removeOldProgram(program);
+  await removeOldProgram(program, platform);
   assert.deepEqual(readdirSync(folder), ['Mein ChatLook.exe']);
 });
 

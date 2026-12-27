@@ -12,6 +12,7 @@ E-Mail, Kalender, Kontakte und Aufgaben mit vorbereiteten Antwortentwürfen. Ein
 **Neu**
 
 - ChatLook sucht einmal am Tag auf GitHub nach einer neuen Version und aktualisiert sich auf Klick selbst (Einstellungen → Allgemein). Auf diese Version musst du noch von Hand wechseln.
+- ChatLook ist jetzt freie Software unter der GNU AGPL 3. Die Lizenztexte der verwendeten Software liegen bei (Einstellungen → „Verwendete Software“).
 
 **Bekannte Grenzen**
 

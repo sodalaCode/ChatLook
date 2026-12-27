@@ -85,3 +85,9 @@ Für die IMAP-Tests [GreenMail](https://repo1.maven.org/maven2/com/icegreen/gree
 | `server/ai` | Vorsortieren und Entwürfe, ChatGPT, Claude, Wissen, MCP |
 | `web/src` | Oberfläche (React) |
 | `electron`, `scripts/desktop` | Desktop-Verpackung |
+
+## Lizenz
+
+Copyright © 2026 sodalaCode. ChatLook ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE) (`AGPL-3.0-only`): Du darfst es benutzen, ändern und weitergeben. Wer es weitergibt oder geändert als Dienst im Netz anbietet, muss den Quellcode unter derselben Lizenz offenlegen. Es gibt keine Gewährleistung. Für eine Nutzung zu anderen Bedingungen den Rechteinhaber fragen.
+
+Die Lizenztexte der verwendeten Software sammelt `scripts/licenses.ts` bei jedem Bau; im Programm stehen sie unter **Einstellungen › Verwendete Software**.

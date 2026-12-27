@@ -52,7 +52,7 @@ export async function replaceProgram(program: string, download: string, platform
       await copyFile(download, fresh);
       if (platform !== 'win32') await chmod(fresh, 0o755);
     }
-    await rm(`${program}${OLD}`, { recursive: true, force: true });
+    await remove(`${program}${OLD}`, platform);
     await patiently(() => rename(program, `${program}${OLD}`));
     try {
       await patiently(() => rename(fresh, program));
@@ -61,7 +61,7 @@ export async function replaceProgram(program: string, download: string, platform
       throw error;
     }
   } finally {
-    await rm(work, { recursive: true, force: true }).catch(() => {});
+    await remove(work, platform).catch(() => {});
   }
 }
 
@@ -78,8 +78,12 @@ async function patiently(step: () => Promise<void>): Promise<void> {
 }
 
 /** Nach dem ersten erfolgreichen Start der neuen Fassung aufrufen. */
-export async function removeOldProgram(program: string): Promise<void> {
-  await rm(`${program}${OLD}`, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+export const removeOldProgram = (program: string, platform: NodeJS.Platform) => remove(`${program}${OLD}`, platform);
+
+async function remove(path: string, platform: NodeJS.Platform): Promise<void> {
+  // Electron hält app.asar in einer Mac-App für einen Ordner; Nodes rm scheitert deshalb daran.
+  if (platform === 'darwin') await run('/bin/rm', ['-rf', path]);
+  else await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }
 
 /** Startet das Programm neu, sobald dieser Prozess beendet ist. */

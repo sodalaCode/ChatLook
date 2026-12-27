@@ -120,7 +120,7 @@ export class Updater {
     this.#set({ state: 'installing', error: null });
     try { await this.#options.installer!.install(this.#file); } catch (e) {
       console.error('Update nicht eingesetzt:', (e as Error).message);
-      this.#set({ state: 'ready', error: 'ChatLook konnte die Programmdatei nicht ersetzen. Vielleicht ist der Ordner schreibgeschützt oder ein Virenscanner hält die Datei fest. Die bisherige Version bleibt unverändert.' });
+      this.#set({ state: 'ready', error: 'ChatLook konnte die Programmdatei nicht ersetzen. Vielleicht ist der Ordner schreibgeschützt oder ein Virenscanner hält die Datei fest. Die bisherige Version bleibt unverändert.' + ((e as NodeJS.ErrnoException).code ? ` (Meldung des Systems: ${(e as NodeJS.ErrnoException).code})` : '') });
     }
   }
 

@@ -1,7 +1,7 @@
 # Verpackung der Desktop-Version, siehe docs/desktop.md
 appId: de.sodala.chatlook
 productName: ChatLook
-copyright: ChatLook
+copyright: Copyright © 2026 sodalaCode
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 directories:
   output: dist/release
@@ -10,6 +10,7 @@ directories:
 files:
   - "!node_modules"
   - package.json
+  - LICENSE
   - dist/desktop/main.cjs
   - dist/desktop/main.cjs.LEGAL.txt
   - dist/web/**/*
