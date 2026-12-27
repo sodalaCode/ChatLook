@@ -1,5 +1,5 @@
 import { EditorContent, useEditor } from '@tiptap/react';
-import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
+import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, Minimize2, Monitor, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
@@ -154,7 +154,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         <div className="send"><Button kind="main" disabled={busy} title={t('Ctrl+Enter')} onClick={() => void submit()}>{t('Send')}</Button>
           <Menu label={t('Send later')} icon={<ChevronDown size={16} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu></div>
         <IconButton label={t('Formatting')} on={format} onClick={() => { localStorage.setItem('compose-format', format ? 'off' : 'on'); setFormat(!format); }}><ALargeSmall size={19} /></IconButton>
-        <Menu label={t('Attach file')} icon={<Paperclip size={17} />}>{(done) => <><button type="button" onClick={() => { files.current?.click(); done(); }}>{t('From this computer …')}</button><button type="button" onClick={() => { done(); setPicking(true); }}>{t('From messages …')}</button></>}</Menu>
+        <Menu label={t('Attach file')} icon={<Paperclip size={17} />}>{(done) => <><button type="button" onClick={() => { files.current?.click(); done(); }}><Monitor size={15} />{t('From this computer …')}</button><button type="button" onClick={() => { done(); setPicking(true); }}><Mail size={15} />{t('From messages …')}</button></>}</Menu>
         {picking && <Suspense><PickFiles onPick={(list) => void attach(list)} onClose={() => setPicking(false)} /></Suspense>}
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}

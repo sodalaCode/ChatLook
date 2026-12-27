@@ -59,7 +59,9 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
   useEffect(() => { const d = ref.current!; d.showModal();
     // The browser would take the button for closing, where a space ends everything. On a phone the keyboard stays away.
     if (matchMedia('(pointer: fine)').matches) d.querySelector<HTMLElement>('.dialog-body :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea)')?.focus();
-    return () => d.close(); }, []);
+  }, []);
+  // Closed while it is still in the page, so that the browser gives the focus back to where it was.
+  useLayoutEffect(() => { const d = ref.current!; return () => d.close(); }, []);
   return (
     <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => e.stopPropagation() /* shortcuts of the window behind stay out of it */}>
@@ -122,7 +124,7 @@ export function Menu({ label, icon, children, text }: { label: string; icon: Rea
   return (
     <div className="menu" ref={ref} onKeyDown={go} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
       <button type="button" className={text ? 'btn plain' : 'icon-btn'} aria-label={label} title={label} aria-expanded={open} onClick={(e) => { byKey.current = e.detail === 0; setOpen(!open); }}>{icon}{text}</button>
-      {open && <div className="menu-list">{children(() => { if (byKey.current) ref.current?.querySelector('button')!.focus(); setOpen(false); })}</div>}
+      {open && <div className="menu-list">{children(() => { if (byKey.current || ref.current?.contains(document.activeElement)) ref.current?.querySelector('button')!.focus(); setOpen(false); })}</div>}
     </div>
   );
 }
