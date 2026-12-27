@@ -138,6 +138,8 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
   /** sealed: the text is only readable after decrypting or unpacking. */
   smime: 'signed' | 'sealed' | null;
   /** New messages of this conversation go straight to the trash. */
+  /** An answer to it waits in the outbox. */
+  answering: { id: number; sendAt: number } | null;
   ignored: boolean;
   /** Which lists the sender is on. */
   senderLists: SenderList[];

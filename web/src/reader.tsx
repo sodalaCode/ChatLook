@@ -43,7 +43,11 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   );
 
   // The newest message that carries a result of the AI leads.
-  const withAi = [...thread].reverse().find((x) => x.ai && !isOwn(boot, x.accountId, x.from.address));
+  const results = [...thread].reverse().filter((x) => x.ai && !isOwn(boot, x.accountId, x.from.address));
+  // A draft stays in view even if something without need for an answer, such as an absence note, came after it.
+  // One that was sent or discarded ends the search: older drafts do not come back.
+  const done = results.findIndex((x) => x.ai!.status === 'discarded');
+  const withAi = results.slice(0, done < 0 ? undefined : done).find((x) => x.ai!.draft || ['queued', 'triaging', 'drafting'].includes(x.ai!.status)) ?? results[0];
   const others = m.to.length + m.cc.length > 1;
   const draft = m.folderRole === 'drafts';
   return (
@@ -204,7 +208,9 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   // In a small or low window the message comes first; the draft is one tap away.
   const [open, setOpen] = useState(!wary && !matchMedia(boot.settings.readingPane === 'bottom' ? '(max-width: 1210px), (max-height: 740px)' : '(max-width: 760px), (max-height: 740px)').matches);
   const [toAll, setToAll] = useState(false);
-  const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false);
+  const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false), last = useRef(text);
+  const [sending, setSending] = useState(false);
+  last.current = text;
   const stamp = ai?.updatedAt;
   useEffect(() => { if (!dirty.current) setText(ai?.draft ?? ''); }, [stamp, ai?.draft]);
   useEffect(() => {
@@ -212,6 +218,8 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
     const timer = setTimeout(() => { void api('PATCH', `/messages/${m.id}/ai`, { draft: text }).then(() => { dirty.current = false; }, () => {}); }, 700);
     return () => clearTimeout(timer);
   }, [text, m.id]);
+  // Whoever goes on right after typing keeps the last words, too.
+  useEffect(() => () => { if (dirty.current) void api('PATCH', `/messages/${m.id}/ai`, { draft: last.current }).then(() => refresh('thread'), () => {}); }, [m.id]);
   useLayoutEffect(() => { const a = area.current; if (a) { a.style.height = '0'; a.style.height = `${a.scrollHeight + 2}px`; } }, [text, open, ai?.status]);
 
   const ask = async (instruction: string | null) => {
@@ -222,8 +230,11 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const short = async () => { setQuick('busy'); const r = await ui.attempt(api<{ replies: { label: string; text: string }[] }>('POST', `/messages/${m.id}/replies`)); setQuick(r?.replies ?? null); };
   const busy = ai && ['queued', 'triaging', 'drafting'].includes(ai.status);
   const example = ai?.isExample;
-  if (busy) return <aside className="dock slim"><span className="pulse" /><span>{ai.error ?? { queued: t('Waiting for the AI.'), triaging: t('The AI is reading the message.'), drafting: t('The draft is being written with your knowledge base.') }[ai.status as 'queued']}</span>{ai.error && <Button onClick={() => go('settings', 'ai')}>{t('AI settings')}</Button>}</aside>;
-  if (!ai || ai.status !== 'ready' || !ai.draft) {
+  if (m.answering) return <aside className="dock slim"><span>{m.answering.sendAt > Date.now() + 60_000 ? t('Your answer will be sent on {when}.', { when: longDate(m.answering.sendAt) }) : t('Your answer is on its way.')}</span></aside>;
+  // Paused or failed: what is already written stays usable.
+  const stopped = !!ai?.draft && !!ai.error && ['queued', 'error'].includes(ai.status);
+  if (busy && !stopped) return <aside className="dock slim"><span className="pulse" /><span>{ai.error ?? { queued: t('Waiting for the AI.'), triaging: t('The AI is reading the message.'), drafting: t('The draft is being written with your knowledge base.') }[ai.status as 'queued']}</span>{ai.error && <Button onClick={() => go('settings', 'ai')}>{t('AI settings')}</Button>}</aside>;
+  if (!ai || (ai.status !== 'ready' && !stopped) || !ai.draft) {
     const reason = !ai || ai.status === 'discarded' ? '' : ai.status === 'error' ? ai.error : ai.reason;
     if (!boot.settings.aiEnabled) return reason && ai?.status !== 'discarded' ? <aside className="dock slim"><span>{reason}</span></aside> : null;
     return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button><Button disabled={quick === 'busy'} onClick={() => void short()}>{quick === 'busy' ? t('Writing …') : t('Short answers')}</Button><IconButton label={t('Look for appointments and tasks')} onClick={() => void ui.attempt(api('POST', `/messages/${m.id}/ai`, { instruction: null, sortOnly: true })).then(() => refresh('thread', 'list'))}><CalendarSearch size={16} /></IconButton>{Array.isArray(quick) && <div className="short">{quick.map((r) => <Button key={r.label} title={r.text} onClick={() => compose(answer(m, 'reply', boot, r.text))}><bdi>{r.label}</bdi></Button>)}</div>}</aside>;
@@ -240,6 +251,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
       </header>
       {open && <>
         <div className="dock-scroll">
+          {stopped && <p className="notice">{ai.error}</p>}
           {ai.openQuestions.length > 0 && <div className="questions"><b>{t('What the AI does not know:')}</b><ul>{ai.openQuestions.map((q) => <li key={q}><bdi>{q}</bdi></li>)}</ul></div>}
           <textarea ref={area} dir="auto" aria-label={t('Text of the draft')} value={text} onChange={(e) => { dirty.current = true; setText(e.target.value); }} spellCheck />
           {ai.sources.length > 0 && <div className="sources">{ai.sources.map((s, i) => <details key={i}><summary><FileText size={13} />{s.title}</summary><p>{s.snippet}</p></details>)}</div>}
@@ -252,7 +264,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
         )}
         <footer>
           {gaps.length ? <Button kind="main" onClick={jump}>{gaps.length === 1 ? t('Fill in the gap') : t('Fill in {n} gaps', { n: gaps.length })}</Button>
-            : <Button kind="main" onClick={async () => { if (await send(payload())) refresh('thread', 'list'); }}>{t('Send')}</Button>}
+            : <Button kind="main" disabled={sending} onClick={async () => { setSending(true); if (await send(payload())) refresh('list'); setSending(false); }}>{t('Send')}</Button>}
           <Button onClick={() => compose(payload())}>{t('Open in the editor')}</Button>
           {m.to.length + m.cc.length > 1 && <label className="check inline"><input type="checkbox" checked={toAll} onChange={(e) => setToAll(e.target.checked)} /><span>{t('To everyone')}</span></label>}
           <Button kind="quiet" className="push" onClick={() => void ui.attempt(api('DELETE', `/messages/${m.id}/ai`)).then(() => refresh('thread', 'list', 'boot'))}>{t('Discard')}</Button>

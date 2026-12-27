@@ -7,7 +7,7 @@ import { toMbox } from '../shared/mbox.ts';
 import { mailPage } from './mail-page.ts';
 import { cleanHtml, textToHtml } from './mail/html.ts';
 import { attachmentFromMime } from './mail/mime.ts';
-import { REWRITE } from './ai/writing.ts';
+import { REWRITE, TEXT } from './ai/writing.ts';
 import { attachmentName, fileName } from './mail/names.ts';
 import type { AttachedMail, ComposePayload } from '../shared/types.ts';
 import type { Services } from './routes.ts';
@@ -57,7 +57,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));
   app.post('/api/subjects', async (req) => ({ subjects: await s.writing.subjects(composeShape.parse(req.body)) }));
   app.post('/api/rewrite', async (req) => {
-    const b = z.object({ payload: composeShape, text: z.string().trim().min(1).max(20_000), how: z.enum(Object.keys(REWRITE) as [keyof typeof REWRITE]).nullable(), language: z.string().max(60) }).parse(req.body);
+    const b = z.object({ payload: composeShape, text: z.string().trim().min(1).max(TEXT), how: z.enum(Object.keys(REWRITE) as [keyof typeof REWRITE]).nullable(), language: z.string().max(60) }).parse(req.body);
     return { text: await s.writing.rewrite(b.payload, b.text, b.how, b.language) };
   });
   app.post('/api/messages/:id/replies', async (req) => ({ replies: await s.writing.replies(params.parse(req.params).id) }));

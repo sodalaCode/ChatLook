@@ -53,6 +53,8 @@ export class Reading {
     if (!this.#open(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
     return m;
   }
+  /** Numbers of deleted mail are given out again, and the AI takes its time: is it still the same message? */
+  #same(m: Row) { const now = this.#mail.store.row(m.id); if (!now || now.message_id !== m.message_id || now.date !== m.date) throw new Error(t('The message no longer exists.')); }
   #save(about: string, kind: NoteKind, text: string, refs: MailRef[] = [], stamp = ''): AiNote {
     const at = Date.now();
     this.#db.run('INSERT OR REPLACE INTO ai_notes (about, kind, text, refs, stamp, created_at) VALUES (?, ?, ?, ?, ?, ?)', about, kind, text, JSON.stringify(refs), stamp, at);
@@ -64,8 +66,6 @@ export class Reading {
   }
 
   #thread(m: Row): Row[] { return this.#mail.store.thread(m.id).filter((r) => this.#open(r)).slice(-THREAD); }
-  /** The summary belongs to the conversation, whichever of its messages is open. */
-  #about(thread: Row[]) { return `m${thread[0]!.id}`; }
   /** What was written down before; needs no AI. */
   notes(id: number): AiNote[] {
     const m = this.#mail.store.row(id);
@@ -77,13 +77,16 @@ export class Reading {
   fileNote(attachmentId: number): AiNote | null { return this.#note(`a${attachmentId}`, 'file'); }
 
   async conversation(id: number): Promise<AiNote> {
-    const m = this.#message(id), thread = this.#thread(m), mark = fence(), seen = new Map(thread.map((r) => [r.id as number, mailRef(r)]));
+    const m = this.#message(id), all = this.#mail.store.thread(id), stamp = String(all.at(-1)?.id ?? ''), thread = this.#thread(m), mark = fence(), seen = new Map(thread.map((r) => [r.id as number, mailRef(r)]));
     const { value } = await this.#ai.run({
       purpose: 'ask', system: conversationSystem(), schema: askSchema, validate: askShape,
       user: `Now it is ${new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' })}. The mailbox belongs to ${this.#mail.account(m.account_id).email}.\n\nConversation, oldest first:\n${thread.map((r, i) => `[M${r.id}]\n${mark('Message', describe(r, i === thread.length - 1 ? FIRST : OTHERS))}`).join('\n\n')}`,
     });
-    const { text, refs } = cite(value.answer, seen), all = this.#mail.store.thread(m.id);
-    return this.#save(this.#about(thread), 'conversation', text, refs, String(all.at(-1)?.id ?? ''));
+    const { text, refs } = cite(value.answer, seen);
+    this.#same(m);
+    // It belongs to the conversation, whichever of its messages is open, so there is only ever one.
+    for (const r of this.#mail.store.thread(id)) this.#db.run(`DELETE FROM ai_notes WHERE about = ? AND kind = 'conversation'`, `m${r.id}`);
+    return this.#save(`m${id}`, 'conversation', text, refs, stamp);
   }
 
   /** A question to this conversation alone. The answer is shown once and not kept. */
@@ -110,17 +113,20 @@ export class Reading {
     const m = this.#message(id);
     if (!String(m.text).trim()) throw new Error(t('This message contains no text.'));
     const { value } = await this.#ai.run({ purpose: 'ask', system: translateSystem(), schema: askSchema, validate: askShape, user: fence()('Message', `Subject: ${m.subject}\n\n${limit(m.text, LONG)}`) });
+    this.#same(m);
     return this.#save(`m${id}`, 'translation', value.answer.trim());
   }
 
   async file(attachmentId: number): Promise<AiNote> {
-    const a = this.#db.get('SELECT message_id FROM attachments WHERE id = ?', attachmentId);
+    const a = this.#db.get('SELECT message_id, filename FROM attachments WHERE id = ?', attachmentId);
     if (!a) throw new Error(t('The attachment no longer exists.'));
-    this.#message(a.message_id);
+    const m = this.#message(a.message_id);
     if (!this.#settings.get().aiAttachments) throw new Error(t('In the settings, the AI is not allowed to read attachments.'));
     const f = await this.#files.read(attachmentId);
     if (!f.text) throw new Error(t('No text could be read from this file.'));
     const { value } = await this.#ai.run({ purpose: 'ask', system: fileSystem(), schema: askSchema, validate: askShape, user: fence()('Document', `File name: ${f.name}\n\n${limit(f.text, FILE)}`) });
+    this.#same(m);
+    if (this.#db.get('SELECT filename FROM attachments WHERE id = ? AND message_id = ?', attachmentId, m.id)?.filename !== a.filename) throw new Error(t('The attachment no longer exists.'));
     return this.#save(`a${attachmentId}`, 'file', value.answer.trim());
   }
 
