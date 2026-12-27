@@ -1,6 +1,7 @@
 // The one interface every mailbox backend implements. The sync engine, outbox,
 // rules and AI pipeline only ever talk to this, so IMAP, Exchange (EWS) and
 // Microsoft 365 (Graph) behave the same everywhere above this line.
+import type { CalDav } from './dav.ts';
 import type {
   Address, Attendee, AttendeeStatus, AutoReply, Capabilities, ContactInput, EventInput, EventScope, FolderRole, TaskInput,
 } from '../../shared/types.ts';
@@ -92,6 +93,8 @@ export interface RemoteEvent {
   reminderMinutes: number | null; showAs: 'busy' | 'free' | 'tentative' | 'oof';
   organizer: Address | null; attendees: Attendee[]; isOrganizer: boolean; myStatus: AttendeeStatus | null;
 }
+export interface RemoteCalendar { remoteId: string; name: string; /** "#rrggbb" or empty. */ color: string; writable: boolean; primary: boolean }
+export interface Busy { start: number; end: number }
 export interface RemoteContact extends Omit<ContactInput, 'accountId'> { remoteId: string }
 export interface RemoteTask extends Omit<TaskInput, 'accountId' | 'messageId'> { remoteId: string }
 
@@ -136,15 +139,20 @@ export interface Provider {
   autoReply?: { get(): Promise<AutoReply>; set(value: AutoReply): Promise<void> };
 
   calendar?: {
-    /** All occurrences in the window, series expanded. */
-    list(from: number, to: number): Promise<RemoteEvent[]>;
+    calendars(): Promise<RemoteCalendar[]>;
+    /** All occurrences in the window, series expanded. Without `calendarId` this and the following mean the primary calendar. */
+    list(from: number, to: number, calendarId?: string): Promise<RemoteEvent[]>;
     /** Server sends the invitations to attendees. */
-    create(event: EventInput): Promise<void>;
-    update(remoteId: string, event: EventInput, scope: EventScope): Promise<void>;
-    remove(remoteId: string, scope: EventScope): Promise<void>;
+    create(event: EventInput, calendarId?: string): Promise<void>;
+    update(remoteId: string, event: EventInput, scope: EventScope, calendarId?: string): Promise<void>;
+    remove(remoteId: string, scope: EventScope, calendarId?: string): Promise<void>;
+    /** When these people are taken; null for whom the server does not know it. */
+    freeBusy(addresses: string[], from: number, to: number): Promise<(Busy[] | null)[]>;
     /** Answers the invitation contained in a mail and informs the organizer. */
     respond(inviteMessageRemoteId: string, status: 'accepted' | 'tentative' | 'declined', comment: string): Promise<void>;
   };
+  /** A calendar that ChatLook manages itself and stores on a CalDAV server. */
+  caldav?: CalDav;
   contacts?: {
     list(): Promise<RemoteContact[]>;
     create(c: Omit<ContactInput, 'accountId'>): Promise<string>;

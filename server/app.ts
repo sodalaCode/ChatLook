@@ -88,6 +88,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
   ai.busy = (from, to) => calendar.busy(from, to);
 
+
   const updater = new Updater(VERSION, opts.dataDir, settings, bus, { ...opts.updates, auto: !!opts.updates?.auto && !opts.demo });
 
   mail.onArrival = async (ids, first) => {
@@ -110,7 +111,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   };
   mail.onFullSync = async (accountId) => {
     const results = await Promise.allSettled([calendar.syncRemote(accountId), pim.syncRemote(accountId)]);
-    for (const r of results) if (r.status === 'rejected') throw r.reason;
+    const failed = results.find((r) => r.status === 'rejected');
+    if (mail.account(accountId).dav) mail.setDavError(accountId, failed ? (failed.reason as Error).message : null);
+    if (failed) throw failed.reason;
   };
 
   const app = Fastify({ bodyLimit: 80 * 1024 * 1024, logger: false });

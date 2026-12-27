@@ -8,6 +8,8 @@ export interface OAuthClient {
   vendor: OAuthVendor; clientId: string; clientSecret?: string;
   /** Microsoft only; default "common" (work, school and personal accounts). */
   tenant?: string;
+  /** Microsoft only: for mailboxes others have opened to the user. Asked for separately, because companies often have to approve it. */
+  shared?: boolean;
   /** For tests. */
   endpoints?: { authorize: string; token: string };
 }
@@ -17,6 +19,8 @@ const SCOPES: Record<OAuthVendor, string> = {
   microsoft: 'openid profile email offline_access User.Read Mail.ReadWrite Mail.Send MailboxSettings.ReadWrite Calendars.ReadWrite Contacts.ReadWrite Tasks.ReadWrite',
   google: 'openid email profile https://mail.google.com/',
 };
+const SHARED = 'openid profile email offline_access User.Read Mail.ReadWrite Mail.ReadWrite.Shared Mail.Send Mail.Send.Shared Calendars.ReadWrite Calendars.ReadWrite.Shared';
+const scopes = (client: OAuthClient) => (client.shared ? SHARED : SCOPES[client.vendor]);
 const NAMES: Record<OAuthVendor, string> = { microsoft: 'Microsoft', google: 'Google' };
 const EARLY = 5 * 60_000;
 
@@ -32,7 +36,7 @@ export function beginAuth(client: OAuthClient, redirectUri: string, loginHint?: 
   const state = randomBytes(24).toString('base64url');
   const url = new URL(endpoints(client).authorize);
   const params: Record<string, string> = {
-    client_id: client.clientId, response_type: 'code', redirect_uri: redirectUri, scope: SCOPES[client.vendor], state,
+    client_id: client.clientId, response_type: 'code', redirect_uri: redirectUri, scope: scopes(client), state,
     code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     ...(client.vendor === 'microsoft' ? { response_mode: 'query', prompt: 'select_account' } : { access_type: 'offline', prompt: 'consent' }),
     ...(loginHint && { login_hint: loginHint }),
@@ -100,7 +104,7 @@ export function createTokenSource(client: OAuthClient, tokens: OAuthTokens, onUp
 
   async function refresh(): Promise<string> {
     const params: Record<string, string> = { grant_type: 'refresh_token', refresh_token: current.refreshToken };
-    if (client.vendor === 'microsoft') params.scope = SCOPES.microsoft;
+    if (client.vendor === 'microsoft') params.scope = scopes(client);
     const tokens = await requestToken(client, params);
     current = { accessToken: tokens.access_token, refreshToken: tokens.refresh_token || current.refreshToken, expiresAt: expiry(tokens) };
     onUpdate(current);

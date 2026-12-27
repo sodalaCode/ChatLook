@@ -1,13 +1,13 @@
 import { t } from '../../../shared/i18n.ts';
 import type { Address, Attendee, AttendeeStatus, EventInput, EventScope } from '../../../shared/types.ts';
-import type { RemoteEvent } from '../types.ts';
+import type { Busy, RemoteCalendar, RemoteEvent } from '../types.ts';
 import { EwsError, isTransient } from './errors.ts';
 import { cleanText } from './html.ts';
 import { fromEwsRecurrence, toEwsRecurrence } from './recurrence.ts';
 import { addDays, dayNumber, ianaZone, nearestDate, utcToWall, wallToUtc, windowsZone } from './timezones.ts';
 import { el, find, isTrue, textAt, type Xml, type XmlNode } from './xml.ts';
 import {
-  changeKeyOf, chunks, deleteField, field, formatDate, getItem, idOf, itemId, itemOf, itemShape, parseDate, setField, wellKnown,
+  changeKeyOf, chunks, deleteField, field, formatDate, getItem, folderId, idOf, itemId, itemOf, itemShape, parseDate, setField, wellKnown,
   type EwsClient,
 } from './client.ts';
 
@@ -84,14 +84,56 @@ const textBody = (text: string): Xml => el('t:Body', { BodyType: 'Text' }, text)
 const reminder = (minutes: number | null): Xml[] => [
   el('t:ReminderIsSet', null, String(minutes !== null)), ...(minutes === null ? [] : [el('t:ReminderMinutesBeforeStart', null, minutes)])];
 
+const place = (calendar?: string): Xml => (calendar ? folderId(calendar) : wellKnown('calendar'));
+
 export class EwsCalendar {
   readonly #client: EwsClient;
   constructor(client: EwsClient) { this.#client = client; }
 
-  async list(from: number, to: number): Promise<RemoteEvent[]> {
+  async calendars(): Promise<RemoteCalendar[]> {
+    const idOfFolder = (n: XmlNode | undefined) => find(n, 'FolderId')?.attrs.Id ?? '';
+    const known = await this.#client.call(el('m:GetFolder', null, el('m:FolderShape', null, el('t:BaseShape', null, 'Default')),
+      el('m:FolderIds', null, wellKnown('calendar'), wellKnown('deleteditems'))), { idempotent: true });
+    if (known[0]!.error) throw known[0]!.error;
+    const [main, trash] = known.map((m) => find(m.node, 'Folders')?.children[0]);
+    const out: RemoteCalendar[] = [{ remoteId: idOfFolder(main), name: textAt(main, 'DisplayName'), color: '', writable: true, primary: true }];
+    for (let offset = 0; ;) {
+      const page = find(await this.#client.one(el('m:FindFolder', { Traversal: 'Deep' },
+        el('m:FolderShape', null, el('t:BaseShape', null, 'IdOnly'), el('t:AdditionalProperties', null, field('folder:DisplayName'), field('folder:ParentFolderId'), field('folder:FolderClass'))),
+        el('m:IndexedPageFolderView', { MaxEntriesReturned: 500, Offset: offset, BasePoint: 'Beginning' }),
+        el('m:ParentFolderIds', null, wellKnown('msgfolderroot'))), { idempotent: true }), 'RootFolder');
+      const nodes = find(page, 'Folders')?.children ?? [];
+      for (const n of nodes) {
+        const type = textAt(n, 'FolderClass'), id = idOfFolder(n);
+        if (n.name !== 'CalendarFolder' || id === out[0]!.remoteId || find(n, 'ParentFolderId')?.attrs.Id === idOfFolder(trash)) continue;
+        out.push({ remoteId: id, name: textAt(n, 'DisplayName'), color: '', writable: !type || type === 'IPF.Appointment', primary: false }); // others: birthdays and the like
+      }
+      offset = Number(page?.attrs.IndexedPagingOffset) || offset + nodes.length;
+      if (!nodes.length || page?.attrs.IncludesLastItemInRange !== 'false') return out;
+    }
+  }
+
+  async freeBusy(addresses: string[], from: number, to: number): Promise<(Busy[] | null)[]> {
+    const change = (name: string, order: number, month: number, day: string) => el(name, null, el('t:Bias', null, 0), el('t:Time', null, '00:00:00'), el('t:DayOrder', null, order), el('t:Month', null, month), el('t:DayOfWeek', null, day));
+    const time = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+    const answer = await this.#client.request(el('m:GetUserAvailabilityRequest', null,
+      el('t:TimeZone', null, el('t:Bias', null, 0), change('t:StandardTime', 1, 1, 'Monday'), change('t:DaylightTime', 5, 12, 'Sunday')),
+      el('m:MailboxDataArray', null, addresses.map((a) => el('t:MailboxData', null, el('t:Email', null, el('t:Address', null, a)), el('t:AttendeeType', null, 'Required'), el('t:ExcludeConflicts', null, 'false')))),
+      el('t:FreeBusyViewOptions', null, el('t:TimeWindow', null, el('t:StartTime', null, time(from)), el('t:EndTime', null, time(to))),
+        el('t:MergedFreeBusyIntervalInMinutes', null, 30), el('t:RequestedView', null, 'FreeBusy'))), { idempotent: true });
+    const people = find(answer, 'FreeBusyResponseArray')?.children ?? [];
+    return addresses.map((_, i) => {
+      const view = find(people[i], 'FreeBusyView');
+      if (!view || find(people[i], 'ResponseMessage')?.attrs.ResponseClass === 'Error' || textAt(view, 'FreeBusyViewType') === 'None') return null;
+      return (find(view, 'CalendarEventArray')?.children ?? []).filter((e) => !['Free', 'WorkingElsewhere'].includes(textAt(e, 'BusyType')))
+        .map((e) => ({ start: parseDate(textAt(e, 'StartTime')), end: parseDate(textAt(e, 'EndTime')) }));
+    });
+  }
+
+  async list(from: number, to: number, calendar?: string): Promise<RemoteEvent[]> {
     const items = new Map<string, XmlNode>();
     for (let at = from; at < to; at += MAX_VIEW) {
-      for (const item of await this.#view(at, Math.min(to, at + MAX_VIEW))) items.set(idOf(item), item);
+      for (const item of await this.#view(at, Math.min(to, at + MAX_VIEW), calendar)) items.set(idOf(item), item);
     }
 
     // Regular occurrences share everything FindItem does not deliver with their master, so one request per series is enough.
@@ -109,20 +151,20 @@ export class EwsCalendar {
     });
   }
 
-  async #view(from: number, to: number): Promise<XmlNode[]> {
+  async #view(from: number, to: number, calendar?: string): Promise<XmlNode[]> {
     let root: XmlNode | undefined;
     try {
       root = find(await this.#client.one(el('m:FindItem', { Traversal: 'Shallow' },
         itemShape({ props: VIEW_PROPS }),
         el('m:CalendarView', { MaxEntriesReturned: MAX_ITEMS, StartDate: formatDate(from), EndDate: formatDate(to) }),
-        el('m:ParentFolderIds', null, wellKnown('calendar'))), { idempotent: true }), 'RootFolder');
+        el('m:ParentFolderIds', null, place(calendar))), { idempotent: true }), 'RootFolder');
     } catch (e) {
       if (!(e instanceof EwsError && e.code === 'ErrorExceededFindCountLimit')) throw e;
     }
     // Calendar views cannot be paged. Halving the period reaches the rest.
     if ((!root || root.attrs.IncludesLastItemInRange === 'false') && to - from > DAY) {
       const middle = from + Math.floor((to - from) / 2);
-      return [...await this.#view(from, middle), ...await this.#view(middle, to)];
+      return [...await this.#view(from, middle, calendar), ...await this.#view(middle, to, calendar)];
     }
     return (find(root, 'Items')?.children ?? []).filter((n) => n.name === 'CalendarItem');
   }
@@ -147,10 +189,10 @@ export class EwsCalendar {
     return item;
   }
 
-  async create(e: EventInput): Promise<void> {
+  async create(e: EventInput, calendar?: string): Promise<void> {
     const t = timesOf(e);
     await this.#client.one(el('m:CreateItem', { SendMeetingInvitations: e.attendees.length ? 'SendToAllAndSaveCopy' : 'SendToNone' },
-      el('m:SavedItemFolderId', null, wellKnown('calendar')),
+      el('m:SavedItemFolderId', null, place(calendar)),
       el('m:Items', null, el('t:CalendarItem', null,
         el('t:Subject', null, e.title),
         textBody(e.description),

@@ -210,6 +210,11 @@ class MockGraph {
     }
     if (parts[1] === 'messages') return this.message(r, parts);
     if (path === '/me/sendMail') { this.sent.push({ mime: Buffer.from(r.raw, 'base64') }); return { status: 202 }; }
+    if (path === '/me/calendars') return this.paged([{ id: 'CAL', name: 'Calendar', hexColor: '', canEdit: true, isDefaultCalendar: true }, { id: 'TEAM', name: 'Team', hexColor: '#1f6a72', canEdit: false }], r);
+    if (path === '/me/calendar/getSchedule') return ok({ value: body.schedules.map((s: string) => (s.startsWith('unknown') ? { scheduleId: s, error: { responseCode: 'ErrorMailRecipientNotFound' } }
+      : { scheduleId: s, scheduleItems: [{ status: 'busy', start: { dateTime: '2027-01-12T09:00:00.0000000', timeZone: 'UTC' }, end: { dateTime: '2027-01-12T10:00:00.0000000', timeZone: 'UTC' } }, { status: 'free', start: { dateTime: '2027-01-12T12:00:00.0000000', timeZone: 'UTC' }, end: { dateTime: '2027-01-12T13:00:00.0000000', timeZone: 'UTC' } }] })) });
+    if (parts[1] === 'calendars' && parts[3] === 'calendarView') return this.paged(this.events.filter((e) => e.calendar === parts[2]), r);
+    if (parts[1] === 'calendars' && parts[3] === 'events') return this.event(r, ['me', 'events', ...parts.slice(4)]);
     if (path === '/me/calendarView') return this.paged(this.events.filter((e) => e.type !== 'seriesMaster'), r);
     if (parts[1] === 'events') return this.event(r, parts);
     if (parts[1] === 'contacts') return this.crud(this.contacts, 'C', r, parts[2]);
@@ -681,6 +686,30 @@ test('calendar: create sends Windows zones, recurrence and a transaction id, so 
   assert.ok(first && first === second);
   await provider.calendar!.create(input({ allDay: true, start: '2027-01-12', end: '2027-01-13', reminderMinutes: null }));
   assert.deepEqual([mock.events[1]!.start.dateTime, mock.events[1]!.isAllDay, mock.events[1]!.isReminderOn], ['2027-01-12T00:00:00', true, false]);
+});
+
+test('calendar: further calendars are addressed by their id; free and busy times', async () => {
+  const cal = provider.calendar!;
+  assert.deepEqual(await cal.calendars(), [{ remoteId: 'CAL', name: 'Calendar', color: '', writable: true, primary: true }, { remoteId: 'TEAM', name: 'Team', color: '#1f6a72', writable: false, primary: false }]);
+  await cal.create(input({ title: 'Team day' }), 'TEAM');
+  Object.assign(mock.events[0]!, { calendar: 'TEAM' });
+  const [e] = await cal.list(Date.parse('2027-01-01'), Date.parse('2027-02-01'), 'TEAM');
+  await cal.update(e!.remoteId, input({ title: 'Team week' }), 'occurrence', 'TEAM');
+  await cal.remove(e!.remoteId, 'occurrence', 'TEAM');
+  assert.deepEqual([mock.eventCalls[0]!.body.subject, mock.events.length], ['Team week', 0]);
+  assert.ok(mock.requests.filter((r) => /events|calendarView/.test(r.path)).every((r) => r.path.startsWith('/me/calendars/TEAM/')));
+  assert.deepEqual(await cal.freeBusy(['anna@example.com', 'unknown@example.com'], 0, 1), [[{ start: Date.parse('2027-01-12T09:00Z'), end: Date.parse('2027-01-12T10:00Z') }], null]);
+});
+
+test('shared mailbox: every path leads to it, also in batches', async () => {
+  const shared = createGraphProvider({ email: 'info@company.example', shared: true, baseUrl: mock.base, getToken: async () => 'T1' });
+  assert.deepEqual([shared.contacts, shared.tasks, shared.autoReply], [undefined, undefined, undefined]);
+  await assert.rejects(shared.listFolders());
+  await assert.rejects(shared.send(mail()));
+  await shared.setFlags('F-in', ['M1'], { seen: true }).catch(() => {});
+  const paths = mock.requests.map((r) => r.path).filter((p) => !p.endsWith('$batch'));
+  assert.ok(paths.length >= 3 && paths.every((p) => p.startsWith('/users/info@company.example/')), paths.join());
+  await shared.close();
 });
 
 test('calendar: updates send only what changed, to the occurrence or to the series', async () => {

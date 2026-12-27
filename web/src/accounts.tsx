@@ -1,9 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
-import type { Account, AccountDefaults, AutoReply } from '../../shared/types.ts';
+import type { Account, AccountDefaults, AutoReply, DavConfig } from '../../shared/types.ts';
 import { api, isoLocal, refresh, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { Button, Check, Dialog, Field, useUi } from './ui.tsx';
+
+/** Signing in happens in the browser; this waits for its outcome. */
+function useLogin(onDone: () => void) {
+  const ui = useUi();
+  const [login, setLogin] = useState<{ state: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!login) return;
+    const timer = setInterval(() => void api<{ status: string; error: string | null }>('GET', `/oauth/status?state=${encodeURIComponent(login.state)}`).then((s) => {
+      if (s.status === 'waiting') return;
+      setLogin(null);
+      if (s.status === 'done') { refresh('boot'); ui.toast(t('Account connected')); onDone(); } else ui.toast(s.error ?? t('Signing in failed.'), { error: true });
+    }, () => {}), 1200);
+    return () => clearInterval(timer);
+  }, [login, onDone, ui]);
+  const start = async (body: { vendor: 'microsoft' | 'google'; email: string; accountId: number | null; shared?: string }) => {
+    const r = await ui.attempt(api<{ state: string; url: string }>('POST', '/oauth/start', body));
+    if (r) setLogin(r);
+  };
+  const waiting = login && <div className="wizard"><p>{t('Sign in in the browser window. ChatLook then continues by itself.')}</p><p><a href={login.url} target="_blank" rel="noreferrer">{t('The window did not open? Open it here')}</a></p><Button onClick={() => setLogin(null)}>{t('Cancel')}</Button></div>;
+  return { start, waiting };
+}
 
 type Form = Omit<AccountDefaults, 'kind' | 'auth'> & { id: number | null; kind: 'imap' | 'ews'; name: string; signature: string; password: string; username: string; ewsUrl: string };
 const VENDORS = { microsoft: 'Microsoft', google: 'Google' };
@@ -31,18 +52,8 @@ export function AccountWizard({ onDone, account }: { onDone: () => void; account
   const [f, setF] = useState<Form | null>(account && (account.kind === 'imap' || account.kind === 'ews') ? { ...account, ...base, id: account.id, kind: account.kind, name: account.name, signature: account.signature, username: account.username, ewsUrl: account.ewsUrl, label: '', hint: '' } : null);
   const [advanced, setAdvanced] = useState(!!account);
   const [busy, setBusy] = useState(false);
-  const [login, setLogin] = useState<{ state: string; url: string } | null>(null);
+  const login = useLogin(onDone);
   const oauth = !!account && (account.auth === 'microsoft' || account.auth === 'google');
-
-  useEffect(() => {
-    if (!login) return;
-    const timer = setInterval(() => void api<{ status: string; error: string | null }>('GET', `/oauth/status?state=${encodeURIComponent(login.state)}`).then((s) => {
-      if (s.status === 'waiting') return;
-      setLogin(null);
-      if (s.status === 'done') { refresh('boot'); ui.toast(t('Account connected')); onDone(); } else ui.toast(s.error ?? t('Signing in failed.'), { error: true });
-    }, () => {}), 1200);
-    return () => clearInterval(timer);
-  }, [login, onDone, ui]);
 
   const manual = (d: AccountDefaults, kind: 'imap' | 'ews') => { setFound(d); setF({ ...base, ...d, id: null, kind, username: d.username ?? '' }); setAdvanced(!!d.guessed || kind === 'ews'); };
   const next = async () => {
@@ -51,10 +62,6 @@ export function AccountWizard({ onDone, account }: { onDone: () => void; account
     setBusy(false);
     if (!d) return;
     if (d.auth === 'password') manual(d, 'imap'); else setFound(d);
-  };
-  const signIn = async (vendor: 'microsoft' | 'google') => {
-    const r = await ui.attempt(api<{ state: string; url: string }>('POST', '/oauth/start', { vendor, email: email.trim(), accountId: account?.id ?? null }));
-    if (r) setLogin(r);
   };
   const save = async () => {
     if (!f) return;
@@ -68,11 +75,11 @@ export function AccountWizard({ onDone, account }: { onDone: () => void; account
   const vendor = oauth ? account.auth as 'microsoft' | 'google' : found?.auth === 'microsoft' || found?.auth === 'google' ? found.auth : null;
   const hasClient = vendor === 'microsoft' ? boot.settings.microsoftClientId : boot.settings.googleClientId;
 
-  if (login) return <div className="wizard"><p>{t('Sign in in the browser window. ChatLook then continues by itself.')}</p><p><a href={login.url} target="_blank" rel="noreferrer">{t('The window did not open? Open it here')}</a></p><Button onClick={() => setLogin(null)}>{t('Cancel')}</Button></div>;
+  if (login.waiting) return login.waiting;
   if (vendor && !f) return (
     <div className="wizard">
       <p><b>{email}</b> {account ? '' : t('is hosted by {provider}.', { provider: found!.label })}</p>
-      {hasClient ? <Button kind="main" onClick={() => void signIn(vendor)}>{t('Sign in with {vendor}', { vendor: VENDORS[vendor] })}</Button>
+      {hasClient ? <Button kind="main" onClick={() => void login.start({ vendor, email: email.trim(), accountId: account?.id ?? null })}>{t('Sign in with {vendor}', { vendor: VENDORS[vendor] })}</Button>
         : <p className="notice">{t('To sign in with {vendor}, ChatLook needs an app registration once. Enter its client ID under Settings › Accounts.', { vendor: VENDORS[vendor] })} <button type="button" onClick={() => go('settings', 'accounts')}>{t('Go there')}</button></p>}
       {!account && <div className="buttons">{vendor === 'google' && <Button onClick={() => manual(found!, 'imap')}>{t('Use an app password')}</Button>}{vendor === 'microsoft' && <Button onClick={() => manual(found!, 'ews')}>{t('My own Exchange server')}</Button>}<Button kind="quiet" onClick={() => setFound(null)}>{t('Back')}</Button></div>}
     </div>
@@ -100,6 +107,62 @@ export function AccountWizard({ onDone, account }: { onDone: () => void; account
           : <>{port(t('Incoming mail (IMAP)'), 'imapHost', 'imapPort', 'imapSecure', [993, 143])}{port(t('Outgoing mail (SMTP)'), 'smtpHost', 'smtpPort', 'smtpSecure', [465, 587])}</>}</>}
       <div className="buttons"><Button type="submit" kind="main" disabled={busy}>{busy ? t('Checking the connection …') : t('Connect')}</Button>{!account && <Button kind="quiet" onClick={() => { setF(null); setFound(null); }}>{t('Back')}</Button>}</div>
     </form>
+  );
+}
+
+/** A mailbox of a colleague or a team, e.g. info@, opened with the sign-in of an existing account. */
+export function SharedMailbox({ account, onClose }: { account: Account; onClose: () => void }) {
+  const ui = useUi();
+  const login = useLogin(onClose);
+  const [email, setEmail] = useState(''), [name, setName] = useState(''), [busy, setBusy] = useState(false);
+  const add = async () => {
+    if (account.kind === 'graph') return login.start({ vendor: 'microsoft', email: account.email, accountId: null, shared: email.trim() });
+    setBusy(true);
+    const ok = await ui.attempt(api('POST', `/accounts/${account.id}/shared`, { email: email.trim(), name: name.trim() }), t('Account connected'));
+    setBusy(false);
+    if (ok) { refresh('boot'); onClose(); }
+  };
+  return (
+    <Dialog title={t('Add shared mailbox')} onClose={onClose}>{login.waiting ?? (
+      <form className="wizard" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+        <p>{t('For a mailbox that others have opened to {email}, such as a team address.', { email: account.email })}</p>
+        <Field label={t('Address of the shared mailbox')}><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="info@example.com" /></Field>
+        {account.kind === 'graph' ? <p className="soft">{t('Microsoft asks for your consent once more, because this needs further permissions. Sign in as yourself, not as the shared mailbox.')}</p>
+          : <Field label={t('Sender name')}><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('As recipients will see it')} /></Field>}
+        <div className="buttons"><Button type="submit" kind="main" disabled={busy || !email.includes('@')}>{busy ? t('Checking the connection …') : account.kind === 'graph' ? t('Sign in with {vendor}', { vendor: 'Microsoft' }) : t('Connect')}</Button></div>
+      </form>)}
+    </Dialog>
+  );
+}
+
+/** Calendar and address book of an IMAP account. */
+export function DavForm({ account, onClose }: { account: Account; onClose: () => void }) {
+  const ui = useUi();
+  const { data } = useGet<DavConfig>(`dav${account.id}`, `/accounts/${account.id}/dav`);
+  const [edited, setEdited] = useState<Partial<DavConfig>>({}), [password, setPassword] = useState(''), [busy, setBusy] = useState(false);
+  const v = data && { ...data, ...edited };
+  const save = async (value: DavConfig) => {
+    setBusy(true);
+    const ok = await ui.attempt(api('PUT', `/accounts/${account.id}/dav`, { ...value, password: password || null }), value.calendarUrl || value.contactsUrl ? t('Calendar and contacts connected') : t('Calendar and contacts disconnected'));
+    setBusy(false);
+    if (ok) { refresh('boot', 'calendar', 'contacts', `dav${account.id}`); onClose(); }
+  };
+  return (
+    <Dialog title={t('Calendar and contacts: {email}', { email: account.email })} onClose={onClose}>
+      {!v ? <p className="soft">{t('Looking up the provider …')}</p> : (
+        <form className="wizard" onSubmit={(e) => { e.preventDefault(); void save(v); }}>
+          <p>{t('Many providers and own servers such as Nextcloud offer calendars over CalDAV and contacts over CardDAV. ChatLook then keeps both in step with your other devices.')}</p>
+          {account.davError && <p className="notice">{account.davError}</p>}
+          <Field label={t('Calendar server (CalDAV)')} hint={t('Leave empty if you do not need it.')}><input value={v.calendarUrl} onChange={(e) => setEdited({ ...edited, calendarUrl: e.target.value })} placeholder="https://cloud.example.com/remote.php/dav/" /></Field>
+          <Field label={t('Contacts server (CardDAV)')} hint={t('Leave empty if you do not need it.')}><input value={v.contactsUrl} onChange={(e) => setEdited({ ...edited, contactsUrl: e.target.value })} placeholder="https://cloud.example.com/remote.php/dav/" /></Field>
+          <div className="two">
+            <Field label={t('User name')} hint={t('Leave empty if it is the same as for the mail')}><input value={v.username} onChange={(e) => setEdited({ ...edited, username: e.target.value })} autoComplete="off" /></Field>
+            <Field label={t('Password')} hint={t('Leave empty if it is the same as for the mail')}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" placeholder={account.dav ? t('Unchanged') : ''} /></Field>
+          </div>
+          <div className="buttons"><Button type="submit" kind="main" disabled={busy || !(v.calendarUrl.trim() || v.contactsUrl.trim())}>{busy ? t('Checking the connection …') : t('Connect')}</Button>
+            {account.dav && <Button kind="danger" disabled={busy} onClick={() => { if (confirm(t('Disconnect the calendar and contacts? Everything stays on the server.'))) void save({ calendarUrl: '', contactsUrl: '', username: '' }); }}>{t('Disconnect')}</Button>}</div>
+        </form>)}
+    </Dialog>
   );
 }
 

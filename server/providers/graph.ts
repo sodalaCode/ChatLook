@@ -8,14 +8,14 @@ import { watch } from './graph/watch.ts';
 import type { Provider } from './types.ts';
 
 export function createGraphProvider(opts: {
-  email: string; getToken: (forceRefresh?: boolean) => Promise<string>; baseUrl?: string; pollMs?: number;
+  email: string; /** `email` is a mailbox the user may open, not the user's own. */ shared?: boolean; getToken: (forceRefresh?: boolean) => Promise<string>; baseUrl?: string; pollMs?: number;
 }): Provider {
-  const client = createGraphClient(opts);
+  const client = createGraphClient({ ...opts, mailbox: opts.shared ? opts.email : undefined });
   const folder = (id: string) => `/me/mailFolders/${seg(id)}`;
   const setCategories = createCategoryWriter(client);
 
   return {
-    capabilities: { calendar: true, contacts: true, tasks: true, autoReply: true, categories: true },
+    capabilities: { calendar: true, contacts: !opts.shared, tasks: !opts.shared, autoReply: !opts.shared, categories: true },
 
     async test() { await client.get(`${folder('inbox')}${query({ $select: 'id' })}`); },
     async close() { client.close(); },
@@ -41,9 +41,8 @@ export function createGraphProvider(opts: {
     // New drafts always go to the mailbox's drafts folder, whose id is the one passed in.
     saveDraft: (_drafts, mail, previousId) => saveDraft(client, mail, previousId),
 
-    autoReply: createAutoReply(client),
     calendar: createCalendar(client),
-    contacts: createContacts(client),
-    tasks: createTasks(client),
+    // Microsoft opens these only to the owner of the mailbox.
+    ...(!opts.shared && { autoReply: createAutoReply(client), contacts: createContacts(client), tasks: createTasks(client) }),
   };
 }

@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { LANGUAGES, msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
-import { AccountWizard, AutoReplyForm } from './accounts.tsx';
+import { AccountWizard, AutoReplyForm, DavForm, SharedMailbox } from './accounts.tsx';
 import { api, folderTree, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
@@ -42,14 +42,16 @@ function Accounts() {
   const { boot } = useApp();
   const ui = useUi();
   const save = useSave();
-  const [dialog, setDialog] = useState<{ kind: 'new' | 'edit' | 'profile' | 'away'; account?: Account } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'new' | 'edit' | 'profile' | 'away' | 'dav' | 'shared'; account?: Account } | null>(null);
   const s = boot.settings, close = () => setDialog(null);
   return (
     <>
       <ul className="items">{boot.accounts.map((a) => (
-        <li key={a.id}><span className={`dot ${a.state}`} /><div><b>{a.email}</b><small>{{ imap: 'IMAP', graph: 'Microsoft 365', ews: 'Exchange', demo: 'Demo' }[a.kind]}{a.error && `: ${a.error}`}</small></div>
+        <li key={a.id}><span className={`dot ${a.state}`} /><div><b>{a.email}</b><small>{{ imap: 'IMAP', graph: 'Microsoft 365', ews: 'Exchange', demo: 'Demo' }[a.kind]}{a.shared && `, ${t('shared mailbox')}`}{a.error && `: ${a.error}`}</small>{a.davError && <small>{t('Calendar and contacts')}: {a.davError}</small>}</div>
           <Button onClick={() => setDialog({ kind: 'profile', account: a })}>{t('Name and signature')}</Button><Button onClick={() => setDialog({ kind: 'away', account: a })}>{t('Automatic replies')}</Button>
           {a.kind !== 'demo' && <Button onClick={() => setDialog({ kind: 'edit', account: a })}>{a.state === 'auth-error' ? t('Sign in again') : t('Connection')}</Button>}
+          {a.kind === 'imap' && <Button onClick={() => setDialog({ kind: 'dav', account: a })}>{t('Calendar and contacts')}</Button>}
+          {(a.kind === 'graph' || a.kind === 'ews') && !a.shared && <Button onClick={() => setDialog({ kind: 'shared', account: a })}>{t('Add shared mailbox')}</Button>}
           <IconButton label={t('Remove {name}', { name: a.email })} onClick={async () => { if (confirm(t('Remove {email} from ChatLook? Everything stays on the server.', { email: a.email })) && await ui.attempt(api('DELETE', `/accounts/${a.id}`), t('Account removed'))) refresh('boot', 'list'); }}><Trash2 size={16} /></IconButton></li>
       ))}</ul>
       <Button kind="main" icon={<Plus size={16} />} disabled={boot.demo} onClick={() => setDialog({ kind: 'new' })}>{t('Add account')}</Button>
@@ -63,6 +65,8 @@ function Accounts() {
       {dialog?.kind === 'new' && <Dialog title={t('Add account')} onClose={close}><AccountWizard onDone={close} /></Dialog>}
       {dialog?.kind === 'edit' && <Dialog title={t('Connection')} onClose={close}><AccountWizard account={dialog.account!} onDone={close} /></Dialog>}
       {dialog?.kind === 'profile' && <Profile account={dialog.account!} onClose={close} />}
+      {dialog?.kind === 'dav' && <DavForm account={dialog.account!} onClose={close} />}
+      {dialog?.kind === 'shared' && <SharedMailbox account={dialog.account!} onClose={close} />}
       {dialog?.kind === 'away' && <AutoReplyForm account={dialog.account!} onClose={close} />}
     </>
   );

@@ -30,10 +30,16 @@ export interface Account {
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
   ewsUrl: string;
   username: string;
+  /** A mailbox of someone else, opened with the user's own sign-in (`username`). */
+  shared: boolean;
+  /** Calendar and address book next to an IMAP mailbox. */
+  dav: DavConfig | null; davError: string | null;
   state: 'connecting' | 'online' | 'offline' | 'auth-error';
   error: string | null;
   capabilities: Capabilities;
 }
+
+export interface DavConfig { calendarUrl: string; contactsUrl: string; username: string }
 
 /** Suggested connection settings for an address. */
 export interface AccountDefaults {
@@ -156,9 +162,13 @@ export interface OutboxItem {
 export type AttendeeStatus = 'accepted' | 'tentative' | 'declined' | 'needs-action';
 export interface Attendee { name: string; address: string; status: AttendeeStatus }
 
+export interface Calendar { id: number; accountId: number | null; name: string; color: string; writable: boolean; main: boolean; visible: boolean }
+/** Whether people have time, and when all of them do. `busy: null`: not known. */
+export interface Availability { people: { address: string; busy: boolean | null }[]; slots: { start: number; end: number }[] }
+
 /** One concrete occurrence, ready to be placed on the calendar grid. */
 export interface CalendarOccurrence {
-  key: string; eventId: number; accountId: number | null;
+  key: string; eventId: number; accountId: number | null; calendarId: number | null;
   title: string; location: string; description: string;
   start: number; end: number; // epoch ms; all-day: UTC midnights, end exclusive
   allDay: boolean; recurring: boolean; rrule: string | null; tz: string;
@@ -168,6 +178,8 @@ export interface CalendarOccurrence {
 
 export interface EventInput {
   accountId: number | null; // null: local calendar
+  /** Without it: the main calendar of the account. */
+  calendarId?: number | null;
   title: string; location: string; description: string;
   /** Wall clock in `tz`: "2026-12-27T10:00". All-day: "2026-12-27", end exclusive. */
   start: string; end: string; tz: string; allDay: boolean;
@@ -268,7 +280,7 @@ export interface UpdateStatus {
 }
 
 export interface Bootstrap {
-  accounts: Account[]; folders: Folder[]; categories: Category[]; settings: Settings;
+  accounts: Account[]; folders: Folder[]; categories: Category[]; calendars: Calendar[]; settings: Settings;
   counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number };
   demo: boolean; version: string;
   /** What 'system' stands for is up to the server, so that both sides speak the same language. */

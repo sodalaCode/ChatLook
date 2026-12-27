@@ -51,6 +51,9 @@ const ORDER: Record<string, string[]> = {
   AcceptItem: ['ItemClass', 'Sensitivity', 'Body', 'ReferenceItemId'], TentativelyAcceptItem: ['Body', 'ReferenceItemId'], DeclineItem: ['Body', 'ReferenceItemId'],
   Mailbox: ['Name', 'Address', 'EmailAddress', 'RoutingType'], Attendee: ['Mailbox', 'ResponseType'], Flag: ['FlagStatus'],
   SetFolderField: ['FieldURI', 'Folder'], DeleteItemField: ['FieldURI', 'IndexedFieldURI', 'ExtendedFieldURI'], ExtendedProperty: ['ExtendedFieldURI', 'Value'],
+  GetUserAvailabilityRequest: ['TimeZone', 'MailboxDataArray', 'FreeBusyViewOptions'], TimeZone: ['Bias', 'StandardTime', 'DaylightTime'], StandardTime: ['Bias', 'Time', 'DayOrder', 'Month', 'DayOfWeek'],
+  DaylightTime: ['Bias', 'Time', 'DayOrder', 'Month', 'DayOfWeek'], MailboxData: ['Email', 'AttendeeType', 'ExcludeConflicts'], TimeWindow: ['StartTime', 'EndTime'],
+  FreeBusyViewOptions: ['TimeWindow', 'MergedFreeBusyIntervalInMinutes', 'RequestedView'],
   Recurrence: ['DailyRecurrence', 'WeeklyRecurrence', 'AbsoluteMonthlyRecurrence', 'NoEndRecurrence', 'EndDateRecurrence', 'NumberedRecurrence'],
 };
 const REQUIRED: Record<string, string[]> = {
@@ -506,6 +509,15 @@ class MockExchange {
     assert.equal(textAt(r, 'Mailbox', 'Address'), 'anna@company.example');
     res.writeHead(200).end(this.envelope(el('m:GetUserOofSettingsResponse', NS,
       el('m:ResponseMessage', { ResponseClass: 'Success' }, el('m:ResponseCode', null, 'NoError')), toXml(this.oof), el('m:AllowExternalOof', null, 'All'))));
+    return null;
+  }
+  onGetUserAvailabilityRequest(r: XmlNode, res: ServerResponse) {
+    const people = find(r, 'MailboxDataArray')!.children.map((m) => textAt(m, 'Email', 'Address'));
+    const entry = (type: string, from: string, to: string) => el('t:CalendarEvent', null, el('t:StartTime', null, from), el('t:EndTime', null, to), el('t:BusyType', null, type));
+    res.writeHead(200).end(this.envelope(el('m:GetUserAvailabilityResponse', NS, el('m:FreeBusyResponseArray', null, people.map((p) => el('m:FreeBusyResponse', null, ...(p.startsWith('unknown')
+      ? [el('m:ResponseMessage', { ResponseClass: 'Error' }, el('m:ResponseCode', null, 'ErrorMailRecipientNotFound')), el('m:FreeBusyView', null, el('t:FreeBusyViewType', null, 'None'))]
+      : [el('m:ResponseMessage', { ResponseClass: 'Success' }, el('m:ResponseCode', null, 'NoError')), el('m:FreeBusyView', null, el('t:FreeBusyViewType', null, 'FreeBusy'),
+        el('t:CalendarEventArray', null, entry('Busy', '2026-12-29T09:00:00', '2026-12-29T10:00:00'), entry('Free', '2026-12-29T12:00:00', '2026-12-29T13:00:00')))])))))));
     return null;
   }
   onSetUserOofSettingsRequest(r: XmlNode, res: ServerResponse) {
@@ -1021,6 +1033,32 @@ test('Calendar: create, read, change and delete an event', async () => {
   assert.ok(!fields.includes('item:Body') && !fields.includes('calendar:Location'));
   await cal.remove(remoteId, 'occurrence');
   assert.deepEqual(await cal.list(FROM, TO), []);
+  clean(mock);
+});
+
+test('Calendar: further calendars, free and busy times', async () => {
+  const { mock, provider } = await setup();
+  const cal = provider.calendar!;
+  mock.folder('team', 'root', 'Team', 'IPF.Appointment');
+  mock.folder('old', 'trash', 'Old', 'IPF.Appointment');
+  const list = await cal.calendars();
+  assert.deepEqual(list.map((c) => [c.remoteId, c.primary, c.writable]), [['calendar', true, true], ['team', false, true]]);
+  await cal.create(event({ title: 'For the team' }), 'team');
+  assert.deepEqual([(await cal.list(FROM, TO)).length, (await cal.list(FROM, TO, 'team')).map((e) => e.title)], [0, ['For the team']]);
+  assert.deepEqual(await cal.freeBusy(['bob@company.example', 'unknown@company.example'], FROM, TO), [[{ start: Date.parse('2026-12-29T09:00Z'), end: Date.parse('2026-12-29T10:00Z') }], null]);
+  clean(mock);
+});
+
+test('Shared mailbox: folders are looked up there, personal things are left out', async () => {
+  const { mock, provider } = await setup({ email: 'info@company.example', shared: true });
+  assert.deepEqual([provider.contacts, provider.tasks, provider.autoReply, provider.capabilities.contacts], [undefined, undefined, undefined, false]);
+  await provider.listFolders();
+  await provider.calendar!.list(FROM, TO);
+  await provider.send(outgoing({ text: '<t:DistinguishedFolderId Id="inbox"/>' }));
+  const distinguished: XmlNode[] = [], walk = (n: XmlNode) => { if (n.name === 'DistinguishedFolderId') distinguished.push(n); n.children.forEach(walk); };
+  mock.log.forEach((h) => walk(h.request));
+  assert.ok(distinguished.length >= 9);
+  assert.ok(distinguished.every((n) => textAt(n, 'Mailbox', 'EmailAddress') === 'info@company.example'));
   clean(mock);
 });
 

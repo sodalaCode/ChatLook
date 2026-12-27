@@ -1,8 +1,9 @@
 import { t } from '../../shared/i18n.ts';
-import type { Account, AccountKind, AuthKind, AutoReply, FolderRole } from '../../shared/types.ts';
+import type { Account, AccountKind, AuthKind, AutoReply, DavConfig, FolderRole } from '../../shared/types.ts';
 import { marks, type Db, type Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { createTokenSource, type OAuthClient, type OAuthTokens } from '../oauth.ts';
+import { CalDav, createCardDav } from '../providers/dav.ts';
 import { createDemoProvider } from '../providers/demo.ts';
 import { createEwsProvider } from '../providers/ews.ts';
 import { createGraphProvider } from '../providers/graph.ts';
@@ -15,10 +16,11 @@ import { parseSearch, type MailStore } from './store.ts';
 export interface AccountConfig {
   imapHost: string; imapPort: number; imapSecure: boolean;
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
-  ewsUrl: string; username: string;
+  ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null;
 }
-export interface AccountSecret { password?: string; tokens?: OAuthTokens }
-export interface AccountInput extends AccountConfig {
+const EXTRAS = { shared: false, dav: null };
+export interface AccountSecret { password?: string; tokens?: OAuthTokens; davPassword?: string }
+export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, Partial<Pick<AccountConfig, keyof typeof EXTRAS>> {
   kind: AccountKind; auth: AuthKind; email: string; name: string; signature: string;
 }
 export type MessageAction =
@@ -27,7 +29,7 @@ export type MessageAction =
   | { type: 'category' | 'uncategory'; categoryId: number };
 
 interface Runtime {
-  provider: Provider; state: Account['state']; error: string | null;
+  provider: Provider; state: Account['state']; error: string | null; davError?: string | null;
   stopWatch?: () => void; timer?: NodeJS.Timeout; debounce?: NodeJS.Timeout;
   running: Promise<void> | null; again: false | 'inbox' | 'all';
 }
@@ -63,7 +65,7 @@ export class MailService {
     const live = this.#live.get(r.id);
     return {
       id: r.id, kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature,
-      ...(JSON.parse(r.config) as AccountConfig),
+      ...EXTRAS, ...(JSON.parse(r.config) as AccountConfig), davError: live?.davError ?? null,
       state: live?.state ?? 'offline', error: live?.error ?? null, capabilities: live?.provider.capabilities ?? NONE,
     };
   }
@@ -75,10 +77,10 @@ export class MailService {
     return live.provider;
   }
 
-  oauthClient(vendor: 'microsoft' | 'google'): OAuthClient {
+  oauthClient(vendor: 'microsoft' | 'google', shared = false): OAuthClient {
     const s = this.#settings.get();
     const client: OAuthClient = vendor === 'microsoft'
-      ? { vendor, clientId: s.microsoftClientId, tenant: s.microsoftTenant || 'common' }
+      ? { vendor, clientId: s.microsoftClientId, tenant: s.microsoftTenant || 'common', shared }
       : { vendor, clientId: s.googleClientId, clientSecret: this.#settings.secret('googleClientSecret') ?? undefined };
     if (!client.clientId) throw new Error(t('The client ID for signing in with {vendor} is still missing (Settings › Accounts).', { vendor: vendor === 'microsoft' ? 'Microsoft' : 'Google' }));
     return client;
@@ -86,32 +88,42 @@ export class MailService {
 
   #build(input: AccountInput, secret: AccountSecret, onTokens: (t: OAuthTokens) => void): Provider {
     const getToken = secret.tokens && (input.auth === 'microsoft' || input.auth === 'google')
-      ? createTokenSource(this.oauthClient(input.auth), secret.tokens, onTokens) : undefined;
+      ? createTokenSource(this.oauthClient(input.auth, input.shared), secret.tokens, onTokens) : undefined;
     const username = input.username || input.email;
     switch (input.kind) {
       case 'demo': return createDemoProvider();
       case 'graph':
         if (!getToken) throw new AuthError(t('Please sign in with Microsoft.'));
-        return createGraphProvider({ email: input.email, getToken });
-      case 'ews': return createEwsProvider({ url: input.ewsUrl, username, password: secret.password ?? '', email: input.email });
-      case 'imap': return createImapProvider({
+        return createGraphProvider({ email: input.email, shared: input.shared, getToken });
+      case 'ews': return createEwsProvider({ url: input.ewsUrl, username, password: secret.password ?? '', email: input.email, shared: input.shared });
+      case 'imap': return this.#withDav(input, secret, createImapProvider({
         email: input.email, username, password: secret.password, getToken,
         imap: { host: input.imapHost, port: input.imapPort, secure: input.imapSecure },
         smtp: { host: input.smtpHost, port: input.smtpPort, secure: input.smtpSecure },
-      });
+      }));
     }
+  }
+  #withDav(input: AccountInput, secret: AccountSecret, provider: Provider): Provider {
+    if (!input.dav) return provider;
+    const { calendarUrl, contactsUrl, username } = input.dav;
+    const o = { username: username || input.username || input.email, password: secret.davPassword ?? secret.password ?? '', email: input.email };
+    if (calendarUrl) provider.caldav = new CalDav({ ...o, url: calendarUrl });
+    if (contactsUrl) { provider.contacts = createCardDav({ ...o, url: contactsUrl }); provider.capabilities.contacts = true; }
+    return provider;
   }
 
   /** Verifies the connection before anything is stored. */
   async save(id: number | null, input: AccountInput, secret: AccountSecret | null): Promise<Account> {
-    const effective = secret ?? (id ? this.#secret(this.#row(id)) : {});
+    const old = id ? this.#row(id) : null, stored = old ? this.#secret(old) : {};
+    const effective: AccountSecret = secret ? { ...secret, davPassword: secret.davPassword ?? stored.davPassword } : stored;
     let fresh = effective;
-    const probe = this.#build(input, effective, (tokens) => { fresh = { tokens }; });
+    const probe = this.#build(input, effective, (tokens) => { fresh = { ...effective, tokens }; });
     try { await probe.test(); } finally { await probe.close().catch(() => {}); }
     const { kind, auth, email, name, signature, ...rest } = input;
+    const before = { ...EXTRAS, ...(old ? JSON.parse(old.config) as AccountConfig : {}) };
     const config: AccountConfig = {
       imapHost: rest.imapHost, imapPort: rest.imapPort, imapSecure: rest.imapSecure, smtpHost: rest.smtpHost,
-      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username,
+      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username, shared: rest.shared ?? before.shared, dav: rest.dav === undefined ? before.dav : rest.dav,
     };
     const values = [kind, auth, email, name, signature, JSON.stringify(config), this.#box.seal(fresh)];
     if (id) this.#db.run('UPDATE accounts SET kind=?, auth=?, email=?, name=?, signature=?, config=?, secret=? WHERE id=?', ...values, id);
@@ -123,6 +135,38 @@ export class MailService {
   /** Name and signature do not need a new connection test. */
   updateProfile(id: number, name: string, signature: string) {
     this.#db.run('UPDATE accounts SET name = ?, signature = ? WHERE id = ?', name, signature, id);
+    this.#bus.emit({ type: 'accounts' });
+  }
+  /** Another mailbox the user may open with the sign-in of an existing Exchange account. */
+  addShared(id: number, email: string, name: string): Promise<Account> {
+    const r = this.#row(id), config = JSON.parse(r.config) as AccountConfig;
+    return this.save(null, { ...config, kind: r.kind, auth: r.auth, email, name, signature: '', username: config.username || r.email, shared: true }, this.#secret(r));
+  }
+  /** Connects or disconnects the calendar and address book of an IMAP account. Without a password the stored one stays in use. */
+  async saveDav(id: number, dav: DavConfig | null, password: string | null) {
+    const r = this.#row(id), account = this.account(id), stored = this.#secret(r);
+    if (r.kind !== 'imap') throw new Error(t('This account already has a calendar and contacts on its server.'));
+    const secret: AccountSecret = { ...stored, davPassword: password ?? (dav?.username && dav.username !== account.dav?.username ? undefined : stored.davPassword) };
+    if (dav) {
+      const probe = this.#withDav({ ...account, dav }, secret, { capabilities: { ...NONE } } as Provider);
+      await probe.caldav?.calendars();
+      await probe.contacts?.list();
+    } else delete secret.davPassword;
+    const config: AccountConfig = { ...EXTRAS, ...(JSON.parse(r.config) as AccountConfig), dav };
+    this.#db.tx(() => {
+      this.#db.run('UPDATE accounts SET config = ?, secret = ? WHERE id = ?', JSON.stringify(config), this.#box.seal(secret), id);
+      if (dav?.calendarUrl !== account.dav?.calendarUrl) this.#db.run('DELETE FROM calendars WHERE account_id = ?', id);
+      if (dav?.contactsUrl !== account.dav?.contactsUrl) this.#db.run('DELETE FROM contacts WHERE account_id = ?', id);
+    });
+    await this.#disconnect(id);
+    this.#connect(id);
+    for (const type of ['calendar', 'contacts', 'accounts'] as const) this.#bus.emit({ type });
+  }
+  /** Trouble with the calendar or contacts does not affect the mail, so it is shown separately. */
+  setDavError(id: number, error: string | null) {
+    const live = this.#live.get(id);
+    if (!live || (live.davError ?? null) === error) return;
+    live.davError = error;
     this.#bus.emit({ type: 'accounts' });
   }
   async remove(id: number) {
@@ -154,7 +198,7 @@ export class MailService {
     let provider: Provider;
     try {
       provider = this.#build(
-        { kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature, ...(JSON.parse(r.config) as AccountConfig) }, secret,
+        { kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature, ...EXTRAS, ...(JSON.parse(r.config) as AccountConfig) }, secret,
         (tokens) => this.#db.run('UPDATE accounts SET secret = ? WHERE id = ?', this.#box.seal({ ...secret, tokens }), id));
     } catch (e) {
       provider = createDemoProvider(); // inert stand-in until the configuration is fixed

@@ -1,5 +1,5 @@
 import ICAL from 'ical.js';
-import type { Address, Attendee, AttendeeStatus } from '../../shared/types.ts';
+import type { Address, Attendee, AttendeeStatus, CalendarOccurrence } from '../../shared/types.ts';
 import { ianaZone } from '../providers/ews/timezones.ts';
 import { localToUtc, utcToLocal, validTz } from './time.ts';
 
@@ -9,6 +9,7 @@ export interface IcsEvent {
   startUtc: number; endUtc: number;
   rrule: string | null; exdates: string[]; reminderMinutes: number | null;
   organizer: Address | null; attendees: Attendee[]; sequence: number; cancelled: boolean;
+  showAs?: CalendarOccurrence['showAs'];
   /** Set when this describes a changed date of a series: the original start. */
   recurrence: { local: string; utc: number } | null;
 }
@@ -46,6 +47,7 @@ export function parseIcs(text: string): { method: string; events: IcsEvent[] } {
     const alarm = v.getFirstSubcomponent('valarm')?.getFirstPropertyValue('trigger');
     const organizer = v.getFirstProperty('organizer');
     const rrule = v.getFirstPropertyValue('rrule');
+    const word = (name: string) => String(v.getFirstPropertyValue(name) ?? '').toUpperCase();
     return [{
       uid: ev.uid, title: ev.summary ?? '', location: ev.location ?? '', description: ev.description ?? '',
       start: start.local, end: end.local, tz, allDay, startUtc: start.utc, endUtc: Math.max(end.utc, start.utc + (allDay ? 86_400_000 : 0)),
@@ -55,6 +57,7 @@ export function parseIcs(text: string): { method: string; events: IcsEvent[] } {
       organizer: organizer ? person(organizer) : null,
       attendees: v.getAllProperties('attendee').map((p) => ({ ...person(p), status: STATUS[String(p.getParameter('partstat') ?? '').toUpperCase()] ?? 'needs-action' })),
       sequence: Number(v.getFirstPropertyValue('sequence') ?? 0), cancelled: String(v.getFirstPropertyValue('status') ?? '').toUpperCase() === 'CANCELLED',
+      showAs: word('transp') === 'TRANSPARENT' ? 'free' : word('x-microsoft-cdo-busystatus') === 'OOF' ? 'oof' : word('status') === 'TENTATIVE' ? 'tentative' : 'busy',
       recurrence: recurrence instanceof ICAL.Time ? at(recurrence, tzidOf('recurrence-id') || undefined) : null,
     }];
   });
@@ -63,7 +66,7 @@ export function parseIcs(text: string): { method: string; events: IcsEvent[] } {
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
 const param = (s: string) => `"${s.replace(/["\r\n]/g, '')}"`;
-function fold(line: string): string {
+export function fold(line: string): string {
   const out: string[] = [];
   let cur = '', size = 0;
   for (const ch of line) {
@@ -97,19 +100,52 @@ function vtimezone(tz: string, around: number): string[] {
   return [...lines, 'END:VTIMEZONE'];
 }
 
-export function buildIcs(method: 'REQUEST' | 'REPLY' | 'CANCEL' | 'PUBLISH', events: IcsEvent[]): string {
+/** Without a method: the form in which a calendar server stores an event. */
+export function buildIcs(method: 'REQUEST' | 'REPLY' | 'CANCEL' | 'PUBLISH' | null, events: IcsEvent[]): string {
   const zones = [...new Set(events.filter((e) => !e.allDay && e.tz !== 'UTC').map((e) => e.tz))];
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ChatLook//DE', 'CALSCALE:GREGORIAN', `METHOD:${method}`,
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ChatLook//DE', 'CALSCALE:GREGORIAN', ...(method ? [`METHOD:${method}`] : []),
     ...zones.flatMap((z) => vtimezone(z, events.find((e) => e.tz === z)!.startUtc))];
+  // ChatLook sends invitations itself; the server must not do it a second time.
+  const agent = method ? '' : ';SCHEDULE-AGENT=CLIENT', own = !method || method === 'PUBLISH';
   for (const e of events) {
-    const when = (name: string, local: string) => (e.allDay ? `${name};VALUE=DATE:${wall(local)}` : e.tz === 'UTC' ? `${name}:${wall(local)}Z` : `${name};TZID=${e.tz}:${wall(local)}`);
+    const when = (name: string, local: string) => (local.length === 10 ? `${name};VALUE=DATE:${wall(local)}` : e.tz === 'UTC' ? `${name}:${wall(local)}Z` : `${name};TZID=${e.tz}:${wall(local)}`);
     lines.push('BEGIN:VEVENT', `UID:${e.uid}`, `DTSTAMP:${stamp(Date.now())}`, `SEQUENCE:${e.sequence}`, when('DTSTART', e.start), when('DTEND', e.end), `SUMMARY:${esc(e.title)}`,
       ...(e.location ? [`LOCATION:${esc(e.location)}`] : []), ...(e.description ? [`DESCRIPTION:${esc(e.description)}`] : []),
-      ...(e.recurrence ? [when('RECURRENCE-ID', e.recurrence.local)] : []), ...(e.rrule ? [`RRULE:${e.rrule}`] : []), ...e.exdates.map((d) => when('EXDATE', d)), `STATUS:${method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`,
-      ...(e.organizer ? [`ORGANIZER;CN=${param(e.organizer.name || e.organizer.address)}:mailto:${e.organizer.address}`] : []),
-      ...e.attendees.map((a) => `ATTENDEE;CN=${param(a.name || a.address)};PARTSTAT=${a.status === 'needs-action' ? 'NEEDS-ACTION' : a.status.toUpperCase()}${method === 'REQUEST' ? ';RSVP=TRUE' : ''}:mailto:${a.address}`),
-      ...(method === 'PUBLISH' || method === 'REQUEST' ? e.reminderMinutes !== null ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(e.title)}`, `TRIGGER:-PT${e.reminderMinutes}M`, 'END:VALARM'] : [] : []),
+      ...(e.recurrence ? [when('RECURRENCE-ID', e.recurrence.local)] : []), ...(e.rrule ? [`RRULE:${e.rrule}`] : []), ...e.exdates.map((d) => when('EXDATE', d)), `STATUS:${method === 'CANCEL' ? 'CANCELLED' : own && e.showAs === 'tentative' ? 'TENTATIVE' : 'CONFIRMED'}`,
+      ...(own ? [`TRANSP:${e.showAs === 'free' ? 'TRANSPARENT' : 'OPAQUE'}`, ...(e.showAs === 'oof' ? ['X-MICROSOFT-CDO-BUSYSTATUS:OOF'] : [])] : []),
+      ...(e.organizer ? [`ORGANIZER;CN=${param(e.organizer.name || e.organizer.address)}${agent}:mailto:${e.organizer.address}`] : []),
+      ...e.attendees.map((a) => `ATTENDEE;CN=${param(a.name || a.address)};PARTSTAT=${a.status === 'needs-action' ? 'NEEDS-ACTION' : a.status.toUpperCase()}${method === 'REQUEST' ? ';RSVP=TRUE' : ''}${agent}:mailto:${a.address}`),
+      ...(own || method === 'REQUEST' ? e.reminderMinutes !== null ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(e.title)}`, `TRIGGER:-PT${e.reminderMinutes}M`, 'END:VALARM'] : [] : []),
       'END:VEVENT');
   }
   return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
+
+const OURS = new Set(['uid', 'dtstamp', 'sequence', 'dtstart', 'dtend', 'duration', 'summary', 'location', 'description', 'recurrence-id', 'rrule', 'exdate', 'status', 'organizer', 'attendee', 'transp', 'x-microsoft-cdo-busystatus', 'last-modified']);
+
+/** The file for a calendar server. What ChatLook does not know about an existing event (attachments, colours, roles, further alarms) is kept. */
+export function storeIcs(events: IcsEvent[], original: string | null): string {
+  const text = buildIcs(null, events);
+  if (!original) return text;
+  const root = new ICAL.Component(ICAL.parse(text)), before = new ICAL.Component(ICAL.parse(original));
+  const reminders = new Map(parseIcs(original).events.map((e) => [e.recurrence?.utc ?? 0, e.reminderMinutes]));
+  const copy = <T extends { toJSON(): unknown }>(x: T) => JSON.parse(JSON.stringify(x.toJSON()));
+  const key = (v: InstanceType<typeof ICAL.Component>) => parseIcs(new ICAL.Component(['vcalendar', [], [copy(v), ...before.getAllSubcomponents('vtimezone').map(copy)]]).toString()).events[0]?.recurrence?.utc ?? 0;
+  const old = new Map(before.getAllSubcomponents('vevent').map((v) => [key(v), v]));
+  root.getAllSubcomponents('vevent').forEach((v, i) => {
+    const at = events[i]!.recurrence?.utc ?? 0, was = old.get(at);
+    if (!was) return;
+    for (const p of was.getAllProperties()) if (!OURS.has(p.name)) v.addProperty(new ICAL.Property(copy(p), v));
+    for (const a of v.getAllProperties('attendee')) {
+      const same = was.getAllProperties('attendee').find((o) => person(o).address.toLowerCase() === person(a).address.toLowerCase());
+      for (const name of ['role', 'cutype', 'rsvp', 'member', 'delegated-to', 'delegated-from']) { const x = same?.getParameter(name); if (x) a.setParameter(name, x as string); }
+    }
+    if (reminders.get(at) === events[i]!.reminderMinutes) {
+      v.removeAllSubcomponents('valarm');
+      for (const alarm of was.getAllSubcomponents('valarm')) v.addSubcomponent(new ICAL.Component(copy(alarm), v));
+    }
+  });
+  const zones = new Set(root.getAllSubcomponents('vtimezone').map((z) => String(z.getFirstPropertyValue('tzid'))));
+  for (const z of before.getAllSubcomponents('vtimezone')) if (!zones.has(String(z.getFirstPropertyValue('tzid')))) root.addSubcomponent(new ICAL.Component(copy(z), root));
+  return `${root.toString()}\r\n`;
 }

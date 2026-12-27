@@ -129,7 +129,7 @@ function createSlots(total: number) {
   };
 }
 
-export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => Promise<string>; baseUrl?: string }): GraphClient {
+export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => Promise<string>; baseUrl?: string; /** Someone else's mailbox instead of the own one. */ mailbox?: string }): GraphClient {
   const base = (opts.baseUrl ?? GRAPH_URL).replace(/\/$/, '');
   const closing = new AbortController();
   const withSlot = createSlots(SLOTS);
@@ -147,8 +147,9 @@ export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => 
     }
   };
 
+  const own = (path: string) => (opts.mailbox ? path.replace(/^\/me\//, `/users/${seg(opts.mailbox)}/`) : path);
   function resolve(path: string): string {
-    if (!/^https?:/i.test(path)) return base + path;
+    if (!/^https?:/i.test(path)) return base + own(path);
     // Links come from server responses and from our own database: the token must not go anywhere else.
     if (new URL(path).origin !== new URL(base).origin) throw new Error(t('Unexpected link in the answer from Microsoft 365.'));
     return path;
@@ -251,7 +252,7 @@ export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => 
             // Preferences of the envelope do not apply to the parts.
             const headers: Record<string, string> = { Prefer: ['IdType="ImmutableId"', ...(r.prefer ?? [])].join(', ') };
             if (r.json !== undefined) headers['Content-Type'] = 'application/json';
-            return { id: String(index), method: r.method, url: r.path, headers, ...(r.json !== undefined && { body: r.json }) };
+            return { id: String(index), method: r.method, url: own(r.path), headers, ...(r.json !== undefined && { body: r.json }) };
           });
           // Graph runs up to four parts at once, hence all slots.
           const answer = parse(await request('/$batch', { method: 'POST', json: { requests: payload }, idempotent: true, timeoutMs: 120_000 }, SLOTS));

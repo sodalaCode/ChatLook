@@ -49,7 +49,7 @@ export class Pim {
     this.#bus.emit({ type: 'contacts' });
     return cards.length;
   }
-  exportVcards(): string { return this.contacts().map(toVcard).join(''); }
+  exportVcards(): string { return this.contacts().map((c) => toVcard(c)).join(''); }
 
   async saveTask(id: number | null, task: TaskInput) {
     if (!task.title.trim()) throw new Error(t('Please enter a title.'));

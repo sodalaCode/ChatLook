@@ -112,7 +112,7 @@ const MIGRATIONS = [
   );
   CREATE INDEX chat_turns_chat ON chat_turns (chat_id, id);
   `,
-  // 0.3: suggestions, follow-ups, the day at a glance
+  // 0.3: suggestions, follow-ups, the day at a glance, several calendars
   `
   CREATE TABLE suggestions (
     id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, kind TEXT NOT NULL,
@@ -125,6 +125,18 @@ const MIGRATIONS = [
     state TEXT NOT NULL DEFAULT 'open', reminded INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX followups_state ON followups (state, due);
+  CREATE TABLE calendars (
+    id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts ON DELETE CASCADE, remote_id TEXT, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '',
+    writable INTEGER NOT NULL DEFAULT 1, main INTEGER NOT NULL DEFAULT 0, visible INTEGER NOT NULL DEFAULT 1, sync_state TEXT, UNIQUE (account_id, remote_id)
+  );
+  INSERT INTO calendars (id, name, main) VALUES (1, '', 1);
+  ALTER TABLE events ADD COLUMN calendar_id INTEGER REFERENCES calendars ON DELETE CASCADE;
+  UPDATE events SET calendar_id = 1 WHERE account_id IS NULL;
+  CREATE INDEX events_calendar ON events (calendar_id);
+  CREATE TABLE dav_objects (
+    calendar_id INTEGER NOT NULL REFERENCES calendars ON DELETE CASCADE, href TEXT NOT NULL, uid TEXT NOT NULL, etag TEXT NOT NULL, ics TEXT NOT NULL,
+    PRIMARY KEY (calendar_id, href)
+  );
   CREATE TABLE briefs (day TEXT PRIMARY KEY, text TEXT NOT NULL, refs TEXT NOT NULL, created_at INTEGER NOT NULL);
   `,
 ];

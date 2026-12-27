@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import type { ComposePayload, MessageSummary } from '../shared/types.ts';
+import { fakeDav } from './support/dav.ts';
 import { app, until } from './support/app.ts';
 
 const jar = process.env.GREENMAIL_JAR;
@@ -180,4 +181,25 @@ test('Follow-up: an answer ends the wait, an automatic reply does not', { skip }
   await anna.api('POST', '/send', { payload: mail((await anna.boot()).accounts[0]!.id, { mode: 'reply', to: [{ name: '', address: 'otto@company.test' }], subject: 'RE: Numbers please', relatedMessageId: got.id }), sendAt: null, draftId: null });
   await find(otto, 'inbox', /RE: Numbers please/);
   assert.equal(await waiting(), 0);
+});
+
+test('Calendar and contacts next to the mailbox', { skip }, async () => {
+  const dav = await fakeDav('s3cret');
+  try {
+    const { id } = (await otto.boot()).accounts[0]!;
+    dav.items.set('/card/people/1.vcf', { body: 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Lea Hoffmann\r\nEMAIL:lea@mail.example\r\nEND:VCARD\r\n', etag: '"1"' });
+    const form = { calendarUrl: dav.url, contactsUrl: dav.url, username: 'otto', password: null };
+    await assert.rejects(otto.api('PUT', `/accounts/${id}/dav`, { ...form, password: 'wrong' }), /user name or password/);
+    assert.equal((await otto.boot()).accounts[0]!.dav, null);
+    await otto.api('PUT', `/accounts/${id}/dav`, form);
+    const work = await until('calendars', async () => (await otto.boot()).calendars.find((c) => c.name === 'Work'));
+    await until('contacts', async () => (await otto.api('GET', '/contacts')).some((c: { name: string; accountId: number }) => c.name === 'Lea Hoffmann' && c.accountId === id));
+    await otto.api('POST', '/calendar', { event: { accountId: id, calendarId: work.id, title: 'Planning', location: '', description: '', start: '2027-01-04T09:00', end: '2027-01-04T10:00', tz: 'UTC', allDay: false, rrule: null, reminderMinutes: null, showAs: 'busy', attendees: [{ name: '', address: 'anna@company.test' }] }, sendFrom: null });
+    assert.ok([...dav.items.keys()].some((p) => p.startsWith('/cal/work/')));
+    assert.equal((await anna.api('GET', `/messages/${(await find(anna, 'inbox', /Planning/)).id}`)).invite.title, 'Planning');
+    // Another server must not get the stored password.
+    await assert.rejects(otto.api('PUT', `/accounts/${id}/dav`, { ...form, calendarUrl: 'https://elsewhere.example/' }), /password again/);
+    await otto.api('PUT', `/accounts/${id}/dav`, { ...form, calendarUrl: '', contactsUrl: '' });
+    assert.deepEqual([(await otto.boot()).calendars.length, (await otto.api('GET', '/contacts')).length], [1, 0]);
+  } finally { await dav.stop(); }
 });

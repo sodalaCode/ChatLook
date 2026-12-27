@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { isRtl, LANGUAGES, language, region, t, type Language } from '../shared/i18n.ts';
-import type { Bootstrap, MessageFull, Settings } from '../shared/types.ts';
+import type { Account, Bootstrap, MessageFull, Settings } from '../shared/types.ts';
 import type { Assistant } from './ai/assistant.ts';
 import type { ClaudeEngine } from './ai/claude.ts';
 import type { FollowUps } from './ai/followups.ts';
@@ -12,7 +12,7 @@ import type { Suggestions } from './ai/suggestions.ts';
 import type { DayView } from './ai/today.ts';
 import type { CalendarService } from './calendar/service.ts';
 import type { Db } from './db.ts';
-import { discover } from './discovery.ts';
+import { discover, discoverDav } from './discovery.ts';
 import type { EventBus } from './events.ts';
 import type { Automation } from './mail/automation.ts';
 import type { Drafts } from './mail/drafts.ts';
@@ -56,7 +56,7 @@ const accountShape = z.object({
 });
 const wall = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/);
 const eventShape = z.object({
-  accountId: nullableId, title: line, location: line, description: text, start: wall, end: wall, tz: line, allDay: z.boolean(), rrule: line.nullable(),
+  accountId: nullableId, calendarId: nullableId.optional(), title: line, location: line, description: text, start: wall, end: wall, tz: line, allDay: z.boolean(), rrule: line.nullable(),
   reminderMinutes: z.number().int().min(0).nullable(), showAs: z.enum(['busy', 'free', 'tentative', 'oof']), attendees: z.array(address),
 }).refine((e) => e.start.length === (e.allDay ? 10 : 16) && e.end.length === e.start.length);
 const contactShape = z.object({ accountId: nullableId, name: line, email: line, phone: line, company: line, jobTitle: line, address: line, notes: text });
@@ -89,7 +89,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   const ok = { ok: true };
 
   app.get('/api/bootstrap', (): Bootstrap => ({
-    accounts: mail.accounts(), folders: mail.store.folders(), categories: mail.store.categories(), settings: settings.get(),
+    accounts: mail.accounts(), folders: mail.store.folders(), categories: mail.store.categories(), calendars: calendar.calendars(), settings: settings.get(),
     counts: mail.store.counts(), demo: s.demo, version: s.version, language: language(), locale: region(),
   }));
   app.get('/api/events', (_req, reply) => {
@@ -201,6 +201,11 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     return ok;
   });
   app.post('/api/calendar/:id/delete', async (req) => { const b = occurrence.parse(req.body); await calendar.remove(params.parse(req.params).id, b.scope, b.occurrenceStart); return ok; });
+  const calendarShape = z.object({ name: line, color: z.string().regex(/^(#[0-9a-f]{6})?$/i), visible: z.boolean() }).partial();
+  app.post('/api/calendars', async (req) => { await calendar.saveCalendar(null, calendarShape.parse(req.body)); return ok; });
+  app.patch('/api/calendars/:id', async (req) => { await calendar.saveCalendar(params.parse(req.params).id, calendarShape.parse(req.body)); return ok; });
+  app.delete('/api/calendars/:id', (req) => { calendar.removeCalendar(params.parse(req.params).id); return ok; });
+  app.post('/api/calendar/availability', (req) => calendar.availability(z.object({ accountId: nullableId, addresses: z.array(line).max(50), start: z.number(), minutes: z.number().int().min(1).max(1440), tz: line, eventId: nullableId }).parse(req.body)));
   app.post('/api/calendar/import', (req) => ({ imported: calendar.importIcs(z.object({ ics: z.string() }).parse(req.body).ics) }));
   app.get('/api/calendar.ics', (_req, reply) => sendFile(reply, { filename: t('Calendar.ics'), contentType: 'text/calendar', content: Buffer.from(calendar.exportIcs()) }, false));
 
@@ -240,19 +245,38 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.put('/api/accounts/:id', (req) => saveAccount(params.parse(req.params).id, req.body));
   app.patch('/api/accounts/:id', (req) => { const b = z.object({ name: line, signature: text }).parse(req.body); mail.updateProfile(params.parse(req.params).id, b.name, b.signature); return ok; });
   app.delete('/api/accounts/:id', async (req) => { await mail.remove(params.parse(req.params).id); bus.emit({ type: 'calendar' }); bus.emit({ type: 'contacts' }); bus.emit({ type: 'tasks' }); return ok; });
+  /** Calendar and address book next to an IMAP mailbox. */
+  app.get('/api/accounts/:id/dav', async (req) => { const a = mail.account(params.parse(req.params).id); return a.dav ?? { username: '', ...await discoverDav(a.email, a.imapHost) }; });
+  app.put('/api/accounts/:id/dav', async (req) => {
+    const b = z.object({ calendarUrl: line, contactsUrl: line, username: line, password: line.nullable() }).parse(req.body), accountId = params.parse(req.params).id;
+    const calendarUrl = b.calendarUrl.trim(), contactsUrl = b.contactsUrl.trim(), old = mail.account(accountId).dav;
+    const host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
+    // As with mail: a stored password only goes to another server if the user enters it again.
+    const known = [old?.calendarUrl, old?.contactsUrl].map((u) => host(u ?? ''));
+    if (old && !b.password && [calendarUrl, contactsUrl].some((u) => u && !known.includes(host(u)))) throw new Error(t('Please enter the password again for a different server.'));
+    await mail.saveDav(accountId, calendarUrl || contactsUrl ? { calendarUrl, contactsUrl, username: b.username.trim() } : null, b.password || null);
+    return ok;
+  });
+  app.post('/api/accounts/:id/shared', async (req) => {
+    const b = z.object({ email: line, name: line }).parse(req.body);
+    await mail.addShared(params.parse(req.params).id, b.email.trim(), b.name.trim());
+    return ok;
+  });
   app.post('/api/sync', async () => { await Promise.all(mail.accounts().map((a) => mail.sync(a.id, 'all'))); return ok; });
   app.get('/api/accounts/:id/autoreply', (req) => mail.getAutoReply(params.parse(req.params).id));
   app.put('/api/accounts/:id/autoreply', async (req) => { await mail.setAutoReply(params.parse(req.params).id, autoReplyShape.parse(req.body)); return ok; });
 
-  const logins = new Map<string, { vendor: OAuthVendor; verifier: string; redirect: string; accountId: number | null; at: number; status: 'waiting' | 'done' | 'error'; error: string | null }>();
+  const logins = new Map<string, { vendor: OAuthVendor; verifier: string; redirect: string; accountId: number | null; shared: string; at: number; status: 'waiting' | 'done' | 'error'; error: string | null }>();
   app.post('/api/oauth/start', (req) => {
-    const b = z.object({ vendor: z.enum(['microsoft', 'google']), email: line, accountId: nullableId }).parse(req.body);
+    const b = z.object({ vendor: z.enum(['microsoft', 'google']), email: line, accountId: nullableId, shared: line.default('') }).parse(req.body);
     if (s.demo) throw new Error(t('Accounts cannot be connected in the demo.'));
     // Microsoft accepts any port only for "localhost", Google only for the address itself.
     const redirect = `http://${b.vendor === 'microsoft' ? 'localhost' : '127.0.0.1'}:${s.port()}/api/oauth/callback`;
-    const auth = beginAuth(mail.oauthClient(b.vendor), redirect, b.email || undefined);
+    // A mailbox of someone else is opened with the user's own sign-in, but needs further permissions.
+    const old = b.accountId ? mail.account(b.accountId) : null, shared = b.shared.trim() || (old?.shared ? old.email : '');
+    const auth = beginAuth(mail.oauthClient(b.vendor, !!shared), redirect, (old?.shared ? old.username : b.email) || undefined);
     for (const [k, l] of logins) if (Date.now() - l.at > 15 * 60_000) logins.delete(k);
-    logins.set(auth.state, { vendor: b.vendor, verifier: auth.verifier, redirect, accountId: b.accountId, at: Date.now(), status: 'waiting', error: null });
+    logins.set(auth.state, { vendor: b.vendor, verifier: auth.verifier, redirect, accountId: b.accountId, shared, at: Date.now(), status: 'waiting', error: null });
     s.openExternal(auth.url);
     return { state: auth.state, url: auth.url };
   });
@@ -270,11 +294,12 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     l.verifier = ''; // single use
     try {
       if (!q.code) throw new Error(t('The sign-in was cancelled.'));
-      const r = await finishAuth(mail.oauthClient(l.vendor), l.redirect, q.code, verifier);
-      const old = l.accountId ? mail.account(l.accountId) : mail.accounts().find((a) => a.email.toLowerCase() === r.email.toLowerCase() && a.kind === (l.vendor === 'microsoft' ? 'graph' : 'imap'));
-      if (old && old.email.toLowerCase() !== r.email.toLowerCase()) throw new Error(t('You signed in as {email}, but the account belongs to {expected}.', { email: r.email, expected: old.email }));
+      const r = await finishAuth(mail.oauthClient(l.vendor, !!l.shared), l.redirect, q.code, verifier);
+      const email = l.shared || r.email, login = (a: Account) => (a.shared ? a.username : a.email);
+      const old = l.accountId ? mail.account(l.accountId) : mail.accounts().find((a) => a.email.toLowerCase() === email.toLowerCase() && a.shared === !!l.shared && a.kind === (l.vendor === 'microsoft' ? 'graph' : 'imap'));
+      if (old && login(old).toLowerCase() !== r.email.toLowerCase()) throw new Error(t('You signed in as {email}, but the account belongs to {expected}.', { email: r.email, expected: login(old) }));
       await mail.save(old?.id ?? null, {
-        kind: l.vendor === 'microsoft' ? 'graph' : 'imap', auth: l.vendor, email: r.email, name: old?.name || r.name, signature: old?.signature ?? '', username: '', ewsUrl: '',
+        kind: l.vendor === 'microsoft' ? 'graph' : 'imap', auth: l.vendor, email, name: old?.name || (l.shared ? '' : r.name), signature: old?.signature ?? '', username: l.shared ? r.email : '', ewsUrl: '', shared: !!l.shared,
         imapHost: l.vendor === 'google' ? 'imap.gmail.com' : '', imapPort: 993, imapSecure: true, smtpHost: l.vendor === 'google' ? 'smtp.gmail.com' : '', smtpPort: 465, smtpSecure: true,
       }, { tokens: r.tokens });
       l.status = 'done';

@@ -128,14 +128,15 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
     };
     open('planks', ['Brandt Timber', 'accounts@brandt-timber.example'], 'Oak planks: delivery date', 6 * DAY, 'Hello,\n\nwhen can you deliver the 52 mm oak planks? We need them by the middle of next month.\n\nKind regards\nAlex Berger', 'waiting', 'delivery date for the 52 mm oak planks', -DAY);
     open('offer', ['Sommer Medical Practice', 'reception@sommer-practice.example'], 'Second reception desk', 3 * DAY, 'Hello,\n\nthank you for your call. I will send you a drawing for the second desk by the end of the week.\n\nKind regards\nAlex Berger', 'promise', 'send a drawing for the second desk', DAY);
-    const event = (title: string, dayOffset: number, time: string, minutes: number, more: { location?: string; rrule?: string; allDay?: boolean; reminder?: number } = {}) => {
+    const event = (title: string, dayOffset: number, time: string, minutes: number, more: { location?: string; rrule?: string; allDay?: boolean; reminder?: number; calendar?: number } = {}) => {
       const day = utcToLocal(now + dayOffset * DAY, tz).slice(0, 10);
       const start = more.allDay ? Date.parse(`${day}T00:00:00Z`) : Date.parse(`${day}T${time}:00Z`) - (Date.parse(`${utcToLocal(Date.parse(`${day}T12:00:00Z`), tz)}:00Z`) - Date.parse(`${day}T12:00:00Z`));
       const end = start + (more.allDay ? DAY : minutes * MIN);
       const local = (t: number) => (more.allDay ? new Date(t).toISOString().slice(0, 10) : utcToLocal(t, tz));
-      db.run(`INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, reminder_minutes, show_as, is_organizer) VALUES (?,?,?,'',?,?,?,?,?,?,?,?,'busy',1)`,
-        `demo-${title}`, title, more.location ?? '', local(start), local(end), tz, Number(!!more.allDay), start, end, more.rrule ?? null, more.reminder ?? null);
+      db.run(`INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, reminder_minutes, show_as, is_organizer, calendar_id) VALUES (?,?,?,'',?,?,?,?,?,?,?,?,'busy',1,?)`,
+        `demo-${title}`, title, more.location ?? '', local(start), local(end), tz, Number(!!more.allDay), start, end, more.rrule ?? null, more.reminder ?? null, more.calendar ?? 1);
     };
+    const fairs = db.run(`INSERT INTO calendars (name, color) VALUES ('Trade fairs', '#8a5300')`).id;
     const monday = -((new Date(now).getDay() + 6) % 7);
     event('Workshop round', monday, '08:30', 30, { location: 'Workshop', rrule: 'FREQ=WEEKLY;BYDAY=MO' });
     event('Library measurements', monday + 1, '10:00', 90, { location: '4 North Street' });
@@ -144,6 +145,7 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
     event('Catalog: corrections due', monday + 4, '', 0, { allDay: true });
     event('Customer visit to the showroom', monday + 4, '15:00', 60, { location: 'Showroom' });
     event('Prepare trade fair planning', 1, '13:00', 60);
+    event('Registration deadline for the furniture fair', monday + 2, '', 0, { allDay: true, calendar: fairs });
     for (const [name, email, phone, company, title] of [
       ['Miriam Vogt', 'm.vogt@lakeview-hotel.example', '+49 30 23125 017', 'Lakeview Hotel', 'Purchasing'], ['Jonas Keller', 'jonas@lindner-furniture.example', '+49 30 23125 042', 'Lindner Furniture', 'Sales'],
       ['Sofia Lindner', 'sofia@lindner-furniture.example', '+49 30 23125 001', 'Lindner Furniture', 'Managing director'], ['Tarek Yilmaz', 'tarek.yilmaz@mail.example', '', '', ''],
