@@ -128,6 +128,7 @@ function Ai() {
       </section>
       <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
+        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field></div>
       </section>
       <section><h2>{t('Knowledge sources')}</h2>
@@ -369,6 +370,10 @@ function General() {
     <>
       <section><h2 id="appearance">{t('Appearance')}</h2><div className="themes" role="radiogroup" aria-labelledby="appearance">{([['system', t('Same as the system')], ['light', t('Light')], ['dark', t('Dark')]] as const).map(([k, l]) => (
         <label key={k}><input type="radio" name="theme" checked={s.theme === k} onChange={() => void save({ theme: k })} /><span className="preview" aria-hidden>{(k === 'system' ? ['light', 'dark'] : [k]).map((scheme) => <span key={scheme} className={scheme}><i /><i /><i /></span>)}</span>{l}</label>))}</div></section>
+      <section><h2 id="reading">{t('Reading pane')}</h2><div className="themes plans" role="radiogroup" aria-labelledby="reading">{([['right', t('Right')], ['bottom', t('Bottom')], ['off', t('Off')]] as const).map(([k, l]) => (
+        <label key={k}><input type="radio" name="readingPane" checked={s.readingPane === k} onChange={() => void save({ readingPane: k })} /><span className={`preview plan ${k}`} aria-hidden><span>{[0, 1, 2].map((i) => <i key={i} />)}</span><span /></span>{l}</label>))}</div></section>
+      <section><h2 id="rows">{t('Message list')}</h2><div className="themes plans" role="radiogroup" aria-labelledby="rows">{([[false, t('With preview')], [true, t('Compact')]] as const).map(([k, l]) => (
+        <label key={l}><input type="radio" name="compactList" checked={s.compactList === k} onChange={() => void save({ compactList: k })} /><span className={`preview plan rows${k ? ' dense' : ''}`} aria-hidden><span>{Array.from({ length: k ? 5 : 2 }, (_, i) => <i key={i} />)}</span></span>{l}</label>))}</div></section>
       <div className="group">
       <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>

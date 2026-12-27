@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n.ts';
 import { AlertTriangle, ChevronDown, X, Paperclip } from 'lucide-react';
-import { Component, createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
 export function Button({ kind = 'plain', icon, children, className = '', ...rest }: { kind?: Kind; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -99,6 +99,15 @@ export function Menu({ label, icon, children, text }: { label: string; icon: Rea
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key, true); };
   }, [open]);
   const items = () => [...ref.current!.querySelectorAll<HTMLElement>('.menu-list :is(button, a, input, select):not(:disabled)')];
+  // A menu at the edge moves back into the area that shows it.
+  useLayoutEffect(() => {
+    const list = open && ref.current?.querySelector<HTMLElement>(':scope > .menu-list');
+    if (!list) return;
+    const r = list.getBoundingClientRect(), area = (list.closest('.list-pane, .read-pane, .page, .compose, .dialog') ?? document.body).getBoundingClientRect();
+    const from = Math.max(area.left, 0) + 6, to = Math.min(area.right, innerWidth) - 6;
+    const by = r.left < from ? from - r.left : r.right > to ? Math.max(to - r.right, from - r.left) : 0;
+    if (by) list.style.translate = `${by}px 0`;
+  }, [open]);
   // Opened with a key, the first entry has the focus; the arrow keys go through the entries, not through the list behind.
   useEffect(() => { if (open && byKey.current) items()[0]?.focus(); }, [open]);
   const go = (e: ReactKeyboardEvent) => {

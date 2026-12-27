@@ -347,6 +347,7 @@ export interface Settings {
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
   aiAttachments: boolean;          // hand over the text of attachments
+  aiBriefAt: string;               // HH:MM at which the overview of the day is written by itself; '': only on request
   aiSuggestions: boolean;          // look for appointments, tasks and contacts in new mail
   aiFollowUps: boolean;            // read sent mail for open questions and promises
   aiDailyLimit: number;
@@ -355,6 +356,8 @@ export interface Settings {
   syncDays: number;
   loadRemoteImages: boolean;
   theme: 'system' | 'light' | 'dark';
+  readingPane: 'right' | 'bottom' | 'off'; // where a message opens; off: in place of the list
+  compactList: boolean;            // one or two lines per message
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;

@@ -14,7 +14,7 @@ import { askSchema, askShape, briefSystem, fence } from './prompts.ts';
 const DAY = 86_400_000;
 const isoToday = () => new Date().toLocaleDateString('sv-SE');
 
-/** What matters today, put together on this computer. Only the short summary comes from the AI, and only on request. */
+/** What matters today, put together on this computer. Only the short summary comes from the AI: on request, or once in the morning if the user has set a time for it. */
 export class DayView {
   #db: Db; #mail: MailService; #calendar: CalendarService; #pim: Pim; #settings: SettingsStore; #followUps: FollowUps; #mailbox: Mailbox; #ai: AiPipeline;
   constructor(db: Db, mail: MailService, calendar: CalendarService, pim: Pim, settings: SettingsStore, followUps: FollowUps, mailbox: Mailbox, ai: AiPipeline) {
@@ -36,6 +36,18 @@ export class DayView {
   #brief(): Brief | null {
     const r = this.#db.get('SELECT * FROM briefs WHERE day = ?', isoToday());
     return r ? { text: r.text, refs: JSON.parse(r.refs) as MailRef[], createdAt: r.created_at } : null;
+  }
+
+  #tried = '';
+  /** Once a day at the time in the settings, or as soon as ChatLook runs after it. Returns the overview if one was written. */
+  async morning(now = new Date()): Promise<Brief | null> {
+    const { aiEnabled, aiBriefAt } = this.#settings.get(), today = isoToday();
+    if (!aiEnabled || !aiBriefAt || this.#tried === today || now.toTimeString().slice(0, 5) < aiBriefAt) return null;
+    // Also after a failure only once; the button is always there.
+    this.#tried = today;
+    if (this.#brief()) return null;
+    const p = this.#parts();
+    return p.events.length + p.important.length + p.drafts.length + p.followUps.length + p.tasks.length ? this.write() : null;
   }
 
   async write(): Promise<Brief> {
