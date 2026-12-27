@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { screen, type BrowserWindow, type Rectangle } from 'electron';
 import { isLanguage, type Language } from '../shared/i18n.ts';
+import { ACCENTS, type Accent } from '../shared/types.ts';
 
 export interface ShellState {
   bounds?: Rectangle;
@@ -14,12 +15,13 @@ export interface ShellState {
   language: 'system' | Language;
   /** Likewise a copy, so that the window opens in the right color. */
   theme: 'system' | 'light' | 'dark';
+  accent: Accent;
 }
 
 /** Small settings of the desktop shell; everything else is in the server's database. */
 export class StateStore {
   readonly #path: string;
-  readonly value: ShellState = { closeToTray: true, trayHintShown: false, language: 'system', theme: 'system' };
+  readonly value: ShellState = { closeToTray: true, trayHintShown: false, language: 'system', theme: 'system', accent: 'plum' };
 
   constructor(dataDir: string) {
     this.#path = join(dataDir, 'window.json');
@@ -31,6 +33,7 @@ export class StateStore {
     }
     if (!isLanguage(this.value.language)) this.value.language = 'system';
     if (!['light', 'dark'].includes(this.value.theme)) this.value.theme = 'system';
+    if (!ACCENTS.includes(this.value.accent)) this.value.accent = 'plum';
   }
 
   update(patch: Partial<ShellState>): void {

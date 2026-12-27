@@ -42,21 +42,30 @@ export function listen(onNotify: (n: Extract<ServerEvent, { type: 'notify' }>) =
 const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 /** Keeps "8:00 AM" and "47 KB" together where the text around them runs from right to left. */
 const isolate = (s: string) => (isRtl() ? `\u2068${s}\u2069` : s);
-export const time = (ms: number) => isolate(new Date(ms).toLocaleTimeString(locale(), { timeStyle: 'short' }));
+const formats = new Map<string, Intl.DateTimeFormat>();
+/** Making a format takes far longer than using it, and a long list needs thousands. The offset makes a new one after travelling. */
+function format(ms: number, options: Intl.DateTimeFormatOptions): string {
+  if (!Number.isFinite(ms)) return '';
+  const key = `${locale()} ${new Date().getTimezoneOffset()} ${JSON.stringify(options)}`;
+  let f = formats.get(key);
+  if (!f) formats.set(key, f = new Intl.DateTimeFormat(locale(), options));
+  return f.format(ms);
+}
+export const time = (ms: number) => isolate(format(ms, { timeStyle: 'short' }));
 export function when(ms: number): string {
   const d = new Date(ms), now = new Date();
   if (same(d, now)) return time(ms);
-  if (Math.abs(now.getTime() - ms) < 6 * 86_400_000) return `${d.toLocaleDateString(locale(), { weekday: 'short' })} ${time(ms)}`;
-  return d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: d.getFullYear() === now.getFullYear() ? undefined : '2-digit' });
+  if (Math.abs(now.getTime() - ms) < 6 * 86_400_000) return `${format(ms, { weekday: 'short' })} ${time(ms)}`;
+  return format(ms, { day: '2-digit', month: '2-digit', year: d.getFullYear() === now.getFullYear() ? undefined : '2-digit' });
 }
-export const longDate = (ms: number) => new Date(ms).toLocaleString(locale(), { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const longDate = (ms: number) => format(ms, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 export function dayGroup(ms: number): string {
   const start = new Date(); start.setHours(0, 0, 0, 0);
   const days = Math.ceil((start.getTime() - ms) / 86_400_000);
   if (days <= 0) return t('Today');
   if (days === 1) return t('Yesterday');
   if (days < 7) return t('Last 7 days');
-  return new Date(ms).toLocaleDateString(locale(), { month: 'long', year: 'numeric' });
+  return format(ms, { month: 'long', year: 'numeric' });
 }
 export const size = (n: number) => isolate(n < 1024 ? `${n} B` : n < 1_048_576 ? `${Math.round(n / 1024)} KB` : `${(n / 1_048_576).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
 export const nameOf = (a: Address) => a.name || a.address;

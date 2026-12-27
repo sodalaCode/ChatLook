@@ -222,9 +222,10 @@ async function launchServer(token: string, secretKey: Buffer): Promise<RunningSe
     openExternal,
     languages: systemLanguages,
     onLanguage: (wanted) => { if (wanted !== state.value.language) state.update({ language: wanted }); },
-    onTheme: (wanted) => {
+    onTheme: (wanted, accent) => {
+      if (wanted !== state.value.theme || accent !== state.value.accent) state.update({ theme: wanted, accent });
       nativeTheme.themeSource = wanted;
-      if (wanted !== state.value.theme) state.update({ theme: wanted });
+      paintFrame();
     },
     updates: {
       auto: app.isPackaged && !smoke,
@@ -351,7 +352,7 @@ function updateSpellChecker(): void {
 function createWindow(token: string): BrowserWindow {
   const options = windowOptions();
   const created = new BrowserWindow({
-    ...options, ...state.initialBounds(), ...frameOptions(process.platform, nativeTheme.shouldUseDarkColors), show: false,
+    ...options, ...state.initialBounds(), ...frameOptions(process.platform, nativeTheme.shouldUseDarkColors, state.value.accent), show: false,
     webPreferences: { ...options.webPreferences, preload: join(import.meta.dirname, 'preload.cjs') },
   });
   state.track(created);
@@ -397,7 +398,7 @@ function createWindow(token: string): BrowserWindow {
 /** The window buttons follow light and dark, whether the setting or the system changes. */
 function paintFrame(): void {
   if (!window || window.isDestroyed()) return;
-  const colors = FRAME[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+  const colors = FRAME[state.value.accent][nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
   window.setBackgroundColor(colors.color);
   if (process.platform !== 'darwin') window.setTitleBarOverlay(colors);
 }

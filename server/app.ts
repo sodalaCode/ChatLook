@@ -53,7 +53,7 @@ export interface StartOptions {
   /** Called at the start and whenever the language setting changes. */
   onLanguage?: (wanted: Settings['language']) => void;
   /** Likewise for light and dark. */
-  onTheme?: (wanted: Settings['theme']) => void;
+  onTheme?: (wanted: Settings['theme'], accent: Settings['accent']) => void;
   /** Additional page address allowed to call the API (Vite during development). */
   devOrigin?: string;
   updates?: UpdateOptions;
@@ -81,7 +81,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     opts.onLanguage?.(wanted);
   };
   await applyLanguage();
-  const applyTheme = () => opts.onTheme?.(settings.get().theme);
+  const applyTheme = () => { const { theme, accent } = settings.get(); opts.onTheme?.(theme, accent); };
   applyTheme();
   const store = new MailStore(db);
   store.sortOld();
