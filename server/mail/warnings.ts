@@ -17,6 +17,13 @@ export function site(host: string): string {
 /** Letters of different alphabets in one word pass for a well-known name. */
 const mixed = (host: string) => domainToUnicode(host).split('.').some((l) => /\p{Script=Latin}/u.test(l) && /\p{Script=Cyrillic}|\p{Script=Greek}/u.test(l));
 
+/** Every link with its address and the text it shows; return true to stop looking at them.
+ *  A real parser instead of a pattern: it cannot be tricked by odd spelling and does not take longer for crafted mail. */
+export function eachLink(html: string, look: (href: string, text: string) => boolean | void) {
+  let done = false;
+  if (/<a\b/i.test(html)) sanitizeHtml(html, { allowedTags: ['a'], allowedAttributes: { a: ['href'] }, exclusiveFilter: (f) => { if (f.tag === 'a' && !done) done = !!look(f.attribs.href ?? '', f.text.trim()); return false; } });
+}
+
 function links(html: string): string[] {
   const out: string[] = [];
   const look = (href: string, text: string) => {
@@ -26,8 +33,7 @@ function links(html: string): string[] {
     const shown = text.length < 2_000 ? /^(?:https?:\/\/)?((?:[\p{L}\d-]+\.)+[a-z]{2,})(?:[/?#:]\S*)?$/iu.exec(text)?.[1] : null;
     if (shown && site(shown) !== site(host)) out.push(t('A link shows {shown}, but leads to {address}.', { shown, address: host }));
   };
-  // A real parser instead of a pattern: it cannot be tricked by odd spelling and does not take longer for crafted mail.
-  if (/<a\b/i.test(html)) sanitizeHtml(html, { allowedTags: ['a'], allowedAttributes: { a: ['href'] }, exclusiveFilter: (f) => { if (f.tag === 'a' && out.length < 5) look(f.attribs.href ?? '', f.text.trim()); return false; } });
+  eachLink(html, (href, text) => { look(href, text); return out.length >= 5; });
   return out;
 }
 
