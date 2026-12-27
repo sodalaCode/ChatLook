@@ -83,11 +83,13 @@ export class MailStore {
   }
 
   #threadFor(accountId: number, m: RemoteMessage): string {
-    const refs = [...new Set([m.messageId, m.inReplyTo, ...m.references].flatMap((r) => r.match(MESSAGE_ID) ?? []))];
-    const threads = refs.length ? this.#db.all(`
-      SELECT DISTINCT thread_id FROM messages WHERE account_id = ? AND message_id IN (${marks(refs)})
-      UNION SELECT thread_id FROM messages WHERE account_id = ? AND ? <> '' AND in_reply_to = ?`,
-      accountId, ...refs, accountId, m.messageId, m.messageId).map((r) => r.thread_id as string) : [];
+    // The list comes from the sender and can be of any length. Its end names the closest messages, its start the first one.
+    const refs = [...new Set([m.messageId, m.inReplyTo, ...m.references.slice(0, 5), ...m.references.slice(-95)].flatMap((r) => r.slice(0, 2_000).match(MESSAGE_ID) ?? []))].slice(0, 200);
+    // Neither DISTINCT nor UNION: for these SQLite would walk through all mail of the account in the order of the conversations.
+    const threads = refs.length ? [...new Set(this.#db.all(`
+      SELECT thread_id FROM messages WHERE account_id = ? AND message_id IN (${marks(refs)})
+      UNION ALL SELECT thread_id FROM messages WHERE account_id = ? AND in_reply_to <> '' AND in_reply_to = ?`,
+      accountId, ...refs, accountId, m.messageId).map((r) => r.thread_id as string))] : [];
     const [first = randomUUID(), ...others] = threads;
     // A late arriving message can connect two so far separate conversations.
     for (const t of others) this.#db.run('UPDATE messages SET thread_id = ? WHERE account_id = ? AND thread_id = ?', first, accountId, t);
@@ -181,11 +183,12 @@ export class MailStore {
     if (q.q) for (const c of searchClauses(q.q)) add(c.sql, ...c.args);
     const rows = this.#db.all(`
       WITH hits AS (
-        SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
+        SELECT m.id, m.date, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
           COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_count,
           SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
-      ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY date DESC, id DESC LIMIT ?`,
+      ) SELECT m.*, h.thread_count, h.thread_unread FROM (SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY date DESC, id DESC LIMIT ?) h
+        CROSS JOIN messages m ON m.id = h.id ORDER BY h.date DESC, h.id DESC`,
       ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 200));
     return rows.map((r) => {
       const ai = this.ai(r.id);
