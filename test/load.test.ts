@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ICAL from 'ical.js';
+import { strToU8, zipSync } from 'fflate';
+import { extractText } from '../server/ai/knowledge.ts';
 import { ahead, startTime } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
 import { ANSWERS, Db } from '../server/db.ts';
@@ -273,4 +275,13 @@ test('Deleted mail is not among the hits of a search or in a category', () => {
   for (const id of [here, gone]) store.setCategoryNames(id, ['Customers']);
   assert.deepEqual(found({ categoryId: store.categoryId('Customers') }), [here]);
   assert.deepEqual(found({ q: 'text' }), [here]); assert.deepEqual(found({ q: 'text in:trash' }), [gone]); assert.deepEqual(found({ folderId: trash }), [gone]);
+});
+
+test('Of files that others have sent, only as much is read as is needed', async () => {
+  const zip = (files: Record<string, string>) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)]))));
+  const p = '<w:p><w:r><w:t>word</w:t></w:r></w:p>', doc = zip({ 'word/document.xml': p.repeat(5_000), 'word/other.xml': p });
+  assert.equal((await extractText('a.docx', doc)).match(/word/g)!.length, 5_000);
+  assert.equal((await extractText('a.docx', doc, p.length * 100)).match(/word/g)!.length, 100);
+  const sheet = zip({ 'xl/sharedStrings.xml': '<si><t>Ann</t></si><si><t>Ben</t></si>', 'xl/worksheets/sheet1.xml': '<row><c t="s"><v>1</v></c><c t="s"><v>0</v></c><c><v>7</v></c></row><row><c t="s"><v>1</v></c><c t="s"><v>9</v></c></row>' });
+  for (const most of [undefined, 10_000]) assert.equal(await extractText('a.xlsx', sheet, most), 'Ben | Ann | 7\nBen | ');
 });

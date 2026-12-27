@@ -30,34 +30,45 @@ function* elements(xml: string, name: string): Generator<[attrs: string, body: s
 
 /** A small file can unpack to far more than fits into memory. */
 const MAX_UNPACKED = 160 * 1024 * 1024, MAX_CHARS = 20_000_000;
-function office(ext: string, data: Uint8Array): string {
-  let unpacked = 0;
-  const files = unzipSync(data, { filter: (f) => /\.xml$/.test(f.name) && f.originalSize < 80 * 1024 * 1024 && (unpacked += f.originalSize) < MAX_UNPACKED });
-  const read = (name: string) => (files[name] ? strFromU8(files[name]) : '');
+/** The parts with text, of which `most` bytes in all are looked at. */
+const PARTS = /^(word\/document|xl\/sharedStrings|xl\/worksheets\/sheet\d+|ppt\/slides\/slide\d+)\.xml$/;
+function office(ext: string, data: Uint8Array, most: number): string {
+  let unpacked = 0, open = most;
+  const files = unzipSync(data, { filter: (f) => PARTS.test(f.name) && f.originalSize < 80 * 1024 * 1024 && (unpacked += f.originalSize) < MAX_UNPACKED });
+  const read = (name: string) => {
+    const part = files[name]?.subarray(0, open);
+    if (!part) return '';
+    open -= part.length;
+    return strFromU8(part);
+  };
   const numbered = (re: RegExp) => Object.keys(files).filter((n) => re.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   if (ext === '.docx') return xmlText(read('word/document.xml').replace(/<w:tab\/>/g, '\t').replace(/<\/w:p>/g, '<br>').replace(/<\/w:tc>/g, ' | '));
   if (ext === '.pptx') return numbered(/^ppt\/slides\/slide\d+\.xml$/).map((n) => xmlText(read(n).replace(/<\/a:p>/g, '<br>'))).join('\n\n');
-  const strings = Array.from(elements(read('xl/sharedStrings.xml'), 'si'), ([, body]) => xmlText(dropBetween(body, /<rPh\b/, /<\/rPh>/)));
-  let left = MAX_CHARS; // one long text can be used in any number of cells
+  // Each text is only unpacked when a cell uses it, and once.
+  const strings = Array.from(elements(read('xl/sharedStrings.xml'), 'si'), ([, body]) => body), ready = new Map<string, string>();
+  const shared = (v: string) => { let text = ready.get(v); if (text === undefined) ready.set(v, text = xmlText(dropBetween(strings[Number(v)] ?? '', /<rPh\b/, /<\/rPh>/))); return text; };
+  open = most; // the texts and the cells that use them
+  let left = Math.min(MAX_CHARS, most); // one long text can be used in any number of cells
   const cell = ([attrs, body]: [string, string]) => {
     const v = [...elements(body, 'v')][0]?.[1] ?? '';
-    const text = (/t="s"/.test(attrs) ? strings[Number(v)] ?? '' : v || xmlText(body)).slice(0, left);
+    const text = (/t="s"/.test(attrs) ? shared(v) : v || xmlText(body)).slice(0, left);
     left -= text.length;
     return text;
   };
   return numbered(/^xl\/worksheets\/sheet\d+\.xml$/).map((n) => Array.from(elements(read(n), 'row'), ([, row]) => Array.from(elements(row, 'c'), cell).join(' | ')).join('\n')).join('\n\n');
 }
 
-export async function extractText(name: string, data: Buffer): Promise<string> {
+/** `most`: how much of a file is looked at, for those that others have sent. */
+export async function extractText(name: string, data: Buffer, most = Infinity): Promise<string> {
   const ext = extname(name).toLowerCase();
   if (ext === '.pdf') {
     const { extractText: pdf, getDocumentProxy } = await import('unpdf');
     return (await pdf(await getDocumentProxy(new Uint8Array(data)), { mergePages: true })).text;
   }
-  if (['.docx', '.pptx', '.xlsx'].includes(ext)) return office(ext, new Uint8Array(data));
+  if (['.docx', '.pptx', '.xlsx'].includes(ext)) return office(ext, new Uint8Array(data), most);
   if (ext === '.eml') { const m = await parseMime(data); return `${m.subject}\n${m.from.name} ${m.from.address}\n\n${m.text}`; }
-  if (['.html', '.htm'].includes(ext)) return htmlToText(decode(data));
-  if (TEXT_TYPES.includes(ext)) return decode(data);
+  if (['.html', '.htm'].includes(ext)) return htmlToText(decode(data).slice(0, most));
+  if (TEXT_TYPES.includes(ext)) return decode(data).slice(0, most);
   throw new Error(t('Files of the type {type} are not supported. Possible are: {list}', { type: ext || '?', list: SUPPORTED.join(', ') }));
 }
 
