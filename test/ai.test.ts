@@ -63,7 +63,7 @@ test('ChatGPT: Anmeldung, Entwurf mit Quelle, Nachbesserung, abgelaufenes Token'
 test('ChatGPT: nicht unterstützte Funktionen werden weggelassen, Limit pausiert statt zu scheitern', async () => {
   let limit = false;
   const t = await demo((b) => {
-    if (limit) return { status: 429, code: 'subscription_usage_limit_reached' };
+    if (limit) return { status: 429, code: 'subscription_sharing_usage_limit_exceeded' };
     if (b.text) return { status: 400, code: 'subscription_sharing_unsupported_capability', param: 'text.format' };
     return { json: isTriage(b) ? triage : draft };
   });
@@ -77,6 +77,22 @@ test('ChatGPT: nicht unterstützte Funktionen werden weggelassen, Limit pausiert
     const reason = await until('Pause', async () => (await t.api('GET', '/ai/status')).pauseReason);
     assert.match(reason, /Nutzungslimit/);
     assert.equal((await t.api('GET', `/messages/${t.mail.id}`)).ai.status, 'queued');
+  } finally { await t.stop(); }
+});
+
+test('ChatGPT: abgelehnte Plan-Nutzung lässt sich später freigeben', async () => {
+  const t = await demo(() => ({ json: triage }));
+  try {
+    t.ai.decline(true);
+    await t.api('POST', '/ai/chatgpt/login');
+    const c = await until('Hinweis', async () => (await t.api('GET', '/ai/status')).connections.find((x: any) => x.provider === 'chatgpt' && x.error));
+    assert.equal(c.state, 'disconnected');
+    assert.match(c.error, /nicht freigegeben/);
+    t.ai.decline(false);
+    await t.login();
+    const [first, second] = t.ai.authorize;
+    assert.deepEqual([first!.get('client_id'), first!.get('prompt')], ['dynamic_agent_client', null]);
+    assert.deepEqual([second!.get('client_id'), second!.get('prompt'), second!.get('agent_name_hint')], ['app_issued', 'consent', null]);
   } finally { await t.stop(); }
 });
 
@@ -116,7 +132,7 @@ test('MCP: nur freigegebene Werkzeuge, Token im Kopf, Ergebnis als Quelle', asyn
     const r = await t.ready();
     assert.deepEqual(r.sources.map((s: any) => [s.kind, s.title, s.snippet]), [['mcp', 'Wiki', 'Fjord: 7 Wochen']]);
     assert.deepEqual(seen, ['Fjord']);
-    assert.ok(t.ai.requests.every((b) => !(b.tools ?? []).some((x: any) => /loeschen/.test(x.name))));
+    assert.ok(t.ai.requests.every((b) => !/loeschen/.test(JSON.stringify(b.tools ?? []))));
   } finally { await t.stop(); http.closeAllConnections(); http.close(); }
 });
 

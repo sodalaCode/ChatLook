@@ -131,13 +131,14 @@ function Provider({ id, c, chosen, onChoose }: { id: AiProvider; c: AiConnection
       {!c ? <p className="soft">Status wird geprüft …</p> : c.state === 'connected' ? <>
         <p>Angemeldet{c.account && <> als <b>{c.account}</b></>}{c.plan && ` (${c.plan})`}</p>
         {id === 'chatgpt' ? <Model label="Modell" k="chatgptModel" auto="Automatisch" /> : <><Model label="Modell für Entwürfe" k="claudeModel" /><Model label="Modell zum Vorsortieren" k="claudeTriageModel" /></>}
+        {id === 'chatgpt' && <p>Entwürfe nutzen deinen ChatGPT-Plan. <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Nutzung verwalten</a></p>}
         <Button disabled={boot.demo} onClick={() => void logout()}>Abmelden</Button>
       </> : c.state === 'missing' ? <>
         <p>Für Claude braucht ChatLook das Programm Claude Code von Anthropic. Du meldest dich dort mit deinem Claude-Konto an, ChatLook benutzt es im Hintergrund.</p>
         <p><a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">Claude Code installieren</a></p><Button onClick={() => refresh('ai')}>Erneut prüfen</Button>
       </> : c.state === 'connecting' ? <><p>Bitte im Browser anmelden …</p><Button onClick={() => void login()}>Noch einmal öffnen</Button></> : <>
         <p>{id === 'chatgpt' ? 'Mit deinem ChatGPT-Konto, ohne API-Schlüssel. Nötig ist ein Plan wie Go, Plus, Pro oder Business; Entwürfe zählen zu dessen Nutzung.' : 'Mit deinem Claude-Konto über Claude Code, ohne API-Schlüssel. Entwürfe zählen zur Nutzung deines Plans.'}</p>
-        <Button kind={chosen ? 'main' : 'plain'} disabled={boot.demo} onClick={() => void login()}>{id === 'chatgpt' ? 'Mit ChatGPT anmelden' : 'In Claude Code anmelden'}</Button>
+        <Button kind={chosen ? 'main' : 'plain'} disabled={boot.demo} onClick={() => void login()}>{id === 'chatgpt' ? 'Weiter mit ChatGPT' : 'In Claude Code anmelden'}</Button>
       </>}
       {c?.error && <p className="notice">{c.error}</p>}
     </div>

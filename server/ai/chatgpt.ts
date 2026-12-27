@@ -16,7 +16,9 @@ const MAX_ROUNDS = 6;
 
 interface Session {
   hostId: string; clientId?: string; sub?: string; email?: string; name?: string;
-  accessToken?: string; refreshToken?: string; expiresAt?: number; scopes?: string[];
+  accessToken?: string; refreshToken?: string; idToken?: string; expiresAt?: number; scopes?: string[];
+  /** Plan use was declined before, so the next sign-in has to ask again. */
+  askAgain?: boolean;
 }
 interface Tokens { access_token?: string; refresh_token?: string; expires_in?: number; id_token?: string; scope?: string }
 export interface ChatGptOptions { openExternal: (url: string) => void; issuer?: string; apiBase?: string }
@@ -101,18 +103,22 @@ export class ChatGptEngine implements AiEngine {
         client_id: before.clientId ?? 'dynamic_agent_client', response_type: 'code', redirect_uri: redirectUri, scope: SCOPES,
         resource: RESOURCE, state, nonce, code_challenge_method: 'S256', code_challenge: b64(createHash('sha256').update(verifier).digest()),
         ext_agent_host_id: before.hostId, ...(before.clientId ? {} : { agent_name_hint: 'ChatLook' }), ...(before.email ? { login_hint: before.email } : {}),
+        ...(before.idToken ? { id_token_hint: before.idToken } : {}), ...(before.askAgain ? { prompt: 'consent' } : {}),
       }).toString();
       this.#opts.openExternal(url.href);
       const answer = await callback;
       if (answer.has('error')) throw new AiError('login', 'Die Anmeldung bei ChatGPT wurde nicht abgeschlossen.');
       const code = answer.get('code'), clientId = answer.get('client_id') ?? before.clientId;
+      if (before.clientId && clientId !== before.clientId) throw new AiError('login', 'Die Anmeldung gehört zu einer anderen App-Registrierung. Bitte erneut versuchen.');
       if (!code || !clientId || clientId === 'dynamic_agent_client') throw new AiError('login', 'ChatGPT hat die Registrierung der App nicht abgeschlossen. Bitte erneut versuchen.');
       this.#store({ ...before, clientId }); // keep the registration even if the next step fails
       const t = await this.#token({ grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: redirectUri, resource: RESOURCE });
       const id = this.#identity(t.id_token, clientId, nonce);
       const scopes = (t.scope ?? '').split(/\s+/);
+      if (before.sub && id.sub !== before.sub) { this.#store({ hostId: before.hostId }); throw new AiError('login', 'Das ist ein anderes ChatGPT-Konto als bisher. Bitte noch einmal anmelden, um zu wechseln.'); }
+      if (!t.access_token || !scopes.includes(PLAN_SCOPE)) this.#store({ hostId: before.hostId, clientId, ...id, askAgain: true });
       if (!t.access_token || !scopes.includes(PLAN_SCOPE)) throw new AiError('login', 'Die Nutzung deines ChatGPT-Plans wurde nicht freigegeben. Bitte bei der Anmeldung zustimmen (Go, Plus, Pro oder Business nötig).');
-      this.#store({ hostId: before.hostId, clientId, ...id, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000, scopes });
+      this.#store({ hostId: before.hostId, clientId, ...id, accessToken: t.access_token, refreshToken: t.refresh_token, idToken: t.id_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000, scopes });
       this.#models = null;
     } finally { server.close(); server.closeAllConnections(); }
   }
@@ -140,7 +146,7 @@ export class ChatGptEngine implements AiEngine {
         this.#store({ ...s, accessToken: t.access_token, refreshToken: t.refresh_token ?? s.refreshToken, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 });
         return t.access_token;
       } catch (e) {
-        if (e instanceof AiError && e.kind === 'login') { this.#store({ hostId: s.hostId, clientId: s.clientId, email: s.email, name: s.name, sub: s.sub }); this.#lastError = e.message; }
+        if (e instanceof AiError && e.kind === 'login') { this.#store({ hostId: s.hostId, clientId: s.clientId, email: s.email, name: s.name, sub: s.sub, idToken: s.idToken }); this.#lastError = e.message; }
         throw e;
       }
     })().finally(() => { this.#refreshing = null; });
@@ -150,7 +156,7 @@ export class ChatGptEngine implements AiEngine {
   async logout() {
     this.#login?.abort();
     const s = this.#session();
-    this.#store({ hostId: s.hostId, clientId: s.clientId, email: s.email });
+    this.#store({ hostId: s.hostId, clientId: s.clientId, email: s.email, sub: s.sub });
     this.#models = null; this.#lastError = null;
     if (!s.refreshToken || !s.clientId) return;
     const { revocation_endpoint } = await this.#discover().catch(() => ({ revocation_endpoint: undefined }));
@@ -191,8 +197,9 @@ export class ChatGptEngine implements AiEngine {
         // Plan usage supports fewer features than the full platform. Drop them one by one:
         // the prompt already contains the knowledge excerpts and describes the JSON format.
         if (!(e instanceof OpenAI.APIError) || !isCapabilityError(e)) throw e instanceof OpenAI.APIError ? apiError(e.status, e.code ?? undefined) : e;
-        if (useTools) this.#unsupported.add('tools');
-        else if (useFormat) this.#unsupported.add('format');
+        const aboutFormat = /^text/.test(e.param ?? '');
+        if (useFormat && (aboutFormat || !useTools)) this.#unsupported.add('format');
+        else if (useTools && !aboutFormat) this.#unsupported.add('tools');
         else throw apiError(e.status, e.code ?? undefined);
       }
     }
@@ -209,7 +216,11 @@ export class ChatGptEngine implements AiEngine {
         model, instructions: req.system, input, store: false, stream: true,
         ...(useFormat ? { text: { format: { type: 'json_schema' as const, name: 'antwort', schema: req.schema, strict: true } } } : {}),
         ...(tools.length ? {
-          tools: tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.schema, strict: false })),
+          // Plan usage accepts functions only inside a namespace.
+          tools: [{
+            type: 'namespace' as const, name: 'wissen', description: 'Nachschlagen in den Wissensquellen der Person.',
+            tools: tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.schema, strict: false })),
+          }],
           tool_choice: round >= MAX_ROUNDS ? 'none' as const : 'auto' as const,
           include: ['reasoning.encrypted_content' as const],
         } : {}),

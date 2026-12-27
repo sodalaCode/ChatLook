@@ -31,7 +31,7 @@ Bei Exchange und Microsoft 365 liegen Kalender, Kontakte, Aufgaben, Kategorien u
 
 Unter **Einstellungen › KI**. Bevor du sie einschaltest: Neue Mails, der bisherige Verlauf und passende Auszüge aus deinem Wissen gehen dann an OpenAI beziehungsweise Anthropic. Kläre bei Firmenpostfächern vorher, ob das erlaubt ist. Einzelne Absender und Domains lassen sich ausschließen. Newsletter und automatische Mails werden gar nicht erst übertragen.
 
-**ChatGPT:** „Mit ChatGPT anmelden“ öffnet den Browser. Nötig ist ein Plan, der die Nutzung in anderen Apps erlaubt (Go, Plus, Pro oder Business). OpenAI bietet diesen Weg ohne Antrag für quelloffene Apps an, die auf dem eigenen Computer laufen. Wer ChatLook kommerziell anbieten will, braucht eine Freigabe von OpenAI. ([Bedingungen](https://developers.openai.com/siwc/token-sharing-open-source), [Hilfe](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites))
+**ChatGPT:** „Weiter mit ChatGPT“ öffnet den Browser. Nötig ist ein Plan, der die Nutzung in anderen Apps erlaubt (Go, Plus, Pro oder Business). OpenAI bietet diesen Weg ohne Antrag für quelloffene Apps an, die auf dem eigenen Computer laufen. Wer ChatLook kommerziell anbieten will, braucht eine Freigabe von OpenAI. ([Bedingungen](https://developers.openai.com/siwc/token-sharing-open-source), [Hilfe](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites))
 
 **Claude:** Anthropic erlaubt fremden Apps keine eigene Anmeldung mit einem Claude-Konto. ChatLook benutzt deshalb das unveränderte Programm [Claude Code](https://code.claude.com/docs/en/setup), in dem du dich selbst anmeldest. ChatLook sieht keine Zugangsdaten. ([Bedingungen](https://code.claude.com/docs/en/legal-and-compliance))
 
@@ -59,7 +59,7 @@ Am einfachsten mit einem App-Passwort. Für die Google-Anmeldung in der Google C
 
 - Keine freigegebenen Postfächer, keine öffentlichen Ordner, kein CalDAV oder CardDAV. Bei Exchange und Microsoft 365 nur Standardkalender, -kontakte und -aufgaben.
 - Exchange und Microsoft 365 sind gegen nachgebaute Server getestet, noch nicht gegen echte. IMAP und SMTP laufen im Test gegen GreenMail.
-- Die ChatGPT-Anmeldung ist nach der veröffentlichten Beschreibung umgesetzt und gegen einen nachgebauten Dienst getestet.
+- Die ChatGPT-Anmeldung ist nach der veröffentlichten Beschreibung umgesetzt und gegen einen nachgebauten Dienst getestet. OpenAI bezeichnet diesen Zugang als Vorschau.
 - Die Programme sind nicht signiert. Windows und macOS warnen deshalb beim ersten Start, siehe [docs/desktop.md](docs/desktop.md).
 
 ## Sicherheit
