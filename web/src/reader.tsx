@@ -47,7 +47,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   );
 }
 
-function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
+export function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
   const [details, setDetails] = useState(false);
   const files = m.attachments.filter((a) => !a.inline || !m.html);
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><b>{nameOf(m.from)}</b><span>{m.snippet}</span><time>{when(m.date)}</time></button>;

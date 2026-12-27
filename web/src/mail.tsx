@@ -84,7 +84,7 @@ export function MailPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose') || document.querySelector('.compose-desk')) return;
       const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
       const run = (fn: () => unknown) => { e.preventDefault(); void fn(); };
       if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
