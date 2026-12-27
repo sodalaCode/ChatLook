@@ -2,7 +2,7 @@ import { ArrowUp, CalendarPlus, History, ListPlus, MessageCircleQuestion, PenLin
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { ChatInfo, ChatTurn, MessageFull, Proposal } from '../../shared/types.ts';
-import { answer, api, emptyMail, nameOf, refresh, textToHtml, useGet, when } from './api.ts';
+import { answer, api, emptyMail, nameOf, refresh, textToHtml, useGet, when, mainAccount } from './api.ts';
 import { useApp } from './app.tsx';
 import { Answer } from './answer.tsx';
 import { Button, IconButton, Menu, useUi } from './ui.tsx';
@@ -21,7 +21,7 @@ function Proposals({ list }: { list: Proposal[] }) {
   const [open, setOpen] = useState<Proposal | null>(null);
   const write = async (p: Extract<Proposal, { kind: 'mail' }>) => {
     // If the message has been deleted since, it becomes a new one.
-    const to = p.replyTo?.gone ? null : p.replyTo, m = to ? await ui.attempt(api<MessageFull>('GET', `/messages/${to.id}`)) : undefined, a = boot.accounts[0]!;
+    const to = p.replyTo?.gone ? null : p.replyTo, m = to ? await ui.attempt(api<MessageFull>('GET', `/messages/${to.id}`)) : undefined, a = mainAccount(boot);
     if (to && !m) return;
     const mail = m ? answer(m, 'reply', boot, p.text) : emptyMail(a.id, a.signature);
     compose(m ? { ...mail, ...(p.to.length && { to: p.to }) } : { ...mail, to: p.to, subject: p.subject, html: textToHtml(p.text) + mail.html });
