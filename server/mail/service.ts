@@ -386,7 +386,12 @@ export class MailService {
     let rows = read();
     // Just moved, and the server has not said yet what they are called now.
     const waiting = new Set(rows.filter((r) => isMoving(r.remote_id)).map((r) => r.account_id as number));
-    if (waiting.size) { for (const id of waiting) await this.sync(id, 'all'); rows = read().filter((r) => !isMoving(r.remote_id)); }
+    if (waiting.size) {
+      for (const id of waiting) await this.sync(id, 'all');
+      const known = (rows = read()).filter((r) => !isMoving(r.remote_id));
+      if (known.length < rows.length) errors.push(new Error(t('The connection was interrupted.')));
+      rows = known;
+    }
     const groups = new Map<number, Row[]>();
     for (const r of rows) { const all = groups.get(r.folder_id); if (all) all.push(r); else groups.set(r.folder_id, [r]); }
     for (const [folderId, all] of groups) {

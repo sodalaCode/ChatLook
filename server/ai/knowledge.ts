@@ -58,12 +58,22 @@ function office(ext: string, data: Uint8Array, most: number): string {
   return numbered(/^xl\/worksheets\/sheet\d+\.xml$/).map((n) => Array.from(elements(read(n), 'row'), ([, row]) => Array.from(elements(row, 'c'), cell).join(' | ')).join('\n')).join('\n\n');
 }
 
+/** How long the pages of a PDF that others have sent may take. */
+const PDF_TIME = 10_000;
 /** `most`: how much of a file is looked at, for those that others have sent. */
 export async function extractText(name: string, data: Buffer, most = Infinity): Promise<string> {
   const ext = extname(name).toLowerCase();
   if (ext === '.pdf') {
-    const { extractText: pdf, getDocumentProxy } = await import('unpdf');
-    return (await pdf(await getDocumentProxy(new Uint8Array(data)), { mergePages: true })).text;
+    const { extractText: pdf, getDocumentProxy } = await import('unpdf'), doc = await getDocumentProxy(new Uint8Array(data)), pages: string[] = [];
+    // Page by page, so that everything else gets its turn in between.
+    try {
+      for (let n = 1, left = most / 16, end = Date.now() + PDF_TIME; n <= doc.numPages && left > 0 && (most === Infinity || Date.now() < end); n++) {
+        const { text } = await pdf(doc, { pages: [n], mergePages: true });
+        pages.push(text); left -= text.length;
+        await new Promise((next) => setImmediate(next));
+      }
+    } finally { await doc.loadingTask.destroy(); }
+    return pages.join('\n');
   }
   if (['.docx', '.pptx', '.xlsx'].includes(ext)) return office(ext, new Uint8Array(data), most);
   if (ext === '.eml') { const m = await parseMime(data); return `${m.subject}\n${m.from.name} ${m.from.address}\n\n${m.text}`; }
