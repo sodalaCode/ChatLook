@@ -8,14 +8,14 @@ import { darken } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
-import { Avatar, Bones, Button, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx';
 
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
   const { boot, compose } = useApp();
   const ui = useUi();
-  const { data: thread, error } = useGet<MessageFull[]>('thread', `/messages/${id}/thread`);
+  const { data: thread, error, refetch } = useGet<MessageFull[]>('thread', `/messages/${id}/thread`);
   const [shown, setShown] = useState<Set<number>>(new Set([id]));
   const scroll = useRef<HTMLDivElement>(null);
   const m = thread?.find((x) => x.id === id);
@@ -23,7 +23,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const unseen = m && !m.seen && !summary;
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
-  if (error) return <div className="empty"><p>{error.message}</p><Button onClick={onBack}>{t('Back')}</Button></div>;
+  if (error && !m) return <article className="reader"><header className="reader-head"><span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span></header><Failed error={error} refetch={refetch} /></article>;
   // The list already knows subject and sender, so they stand there at once.
   if (!thread || !m) return (
     <article className="reader" aria-busy><header className="reader-head"><span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span></header>

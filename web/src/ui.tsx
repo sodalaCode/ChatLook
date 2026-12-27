@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts';
-import { X, Paperclip } from 'lucide-react';
+import { AlertTriangle, X, Paperclip } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
@@ -116,6 +116,11 @@ export function Menu({ label, icon, children, text }: { label: string; icon: Rea
 }
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return <div className="empty">{icon}<h3>{title}</h3>{children}</div>;
+}
+
+/** What did not load must not look as if there were nothing. */
+export function Failed({ error, refetch }: { error: Error; refetch: () => unknown }) {
+  return <Empty icon={<AlertTriangle size={28} strokeWidth={1.5} />} title={t('Loading failed')}><p>{error.message}</p><Button onClick={() => void refetch()}>{t('Try again')}</Button></Empty>;
 }
 
 /** Shows why a passage or a message was found. */

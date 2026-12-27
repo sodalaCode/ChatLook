@@ -9,7 +9,7 @@ import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, nameOf, re
 import { useApp } from './app.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Bones, Button, Dialog, Empty, IconButton, Marked, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, Empty, Failed, IconButton, Marked, Menu, useUi } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { local: 'drafts' | 'outbox' };
@@ -50,7 +50,7 @@ export function MailPage() {
     p.set('limit', String(Math.min(limit, 200)));
     return `/messages?${p}`;
   }, [place, search, filter, limit]);
-  const { data, isPending, error } = useGet<MessageSummary[]>('list', path);
+  const { data, isPending, error, refetch } = useGet<MessageSummary[]>('list', path);
   // Only free words are marked; from:smith and the like already say where they fit.
   const words = useMemo(() => search.replace(/[\p{L}]+:("[^"]*"|\S*)/gu, ' '), [search]);
   const rows = useMemo(() => (isLocal ? [] : data ?? []), [data, isLocal]);
@@ -131,7 +131,7 @@ export function MailPage() {
           </div>
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
-          {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
+          {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error && !data ? <Failed error={error} refetch={refetch} />
             : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={<EmptyIcon size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
@@ -344,8 +344,9 @@ function Row({ r, words, on, marked, onOpen, onDrag, act }: { r: MessageSummary;
 function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
   const { compose } = useApp();
   const ui = useUi();
-  const drafts = useGet<LocalDraft[]>('drafts', kind === 'drafts' ? '/drafts' : null).data ?? [];
-  const items = useGet<OutboxItem[]>('outbox', kind === 'outbox' ? '/outbox' : null).data ?? [];
+  const saved = useGet<LocalDraft[]>('drafts', kind === 'drafts' ? '/drafts' : null), waiting = useGet<OutboxItem[]>('outbox', kind === 'outbox' ? '/outbox' : null);
+  const drafts = saved.data ?? [], items = waiting.data ?? [], shown = kind === 'drafts' ? saved : waiting;
+  if (!shown.data) return shown.error ? <Failed error={shown.error} refetch={shown.refetch} /> : <Bones lines={3} />;
   if (kind === 'drafts') return drafts.length ? drafts.map((d) => (
     <div key={d.id} className="row" role="option" aria-selected={false} tabIndex={0} onClick={() => compose(d.payload, d.id)} onKeyDown={(e) => { if (e.key === 'Enter') compose(d.payload, d.id); }}>
       <div className="row-1"><span className="who">{d.payload.to.map(nameOf).join(', ') || t('No recipient yet')}</span><time>{when(d.updatedAt)}</time></div>

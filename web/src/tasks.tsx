@@ -4,12 +4,12 @@ import { locale, t } from '../../shared/i18n.ts';
 import type { Task, TaskInput } from '../../shared/types.ts';
 import { api, isoDay, refresh, useGet } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, Dialog, Empty, Field, IconButton, useUi } from './ui.tsx';
+import { Bones, Button, Dialog, Empty, Failed, Field, IconButton, useUi } from './ui.tsx';
 
 export default function TasksPage() {
   const { boot } = useApp();
   const ui = useUi();
-  const all = useGet<Task[]>('tasks', '/tasks').data ?? [];
+  const { data, error, refetch } = useGet<Task[]>('tasks', '/tasks'), all = data ?? [];
   const lists = boot.accounts.filter((a) => a.capabilities.tasks);
   const [title, setTitle] = useState('');
   const [due, setDue] = useState('');
@@ -34,7 +34,7 @@ export default function TasksPage() {
         e.preventDefault();
         if (title.trim() && await ui.attempt(api('POST', '/tasks', { accountId: lists[0]?.id ?? null, title: title.trim(), notes: '', due: due || null, priority: 'normal', done: false, messageId: null }))) { setTitle(''); setDue(''); refresh('tasks'); }
       }}><Plus size={18} /><input value={title} placeholder={t('New task')} aria-label={t('New task')} onChange={(e) => setTitle(e.target.value)} /><input type="date" className={due ? '' : 'none'} aria-label={t('Due on')} title={t('Due on')} value={due} onChange={(e) => setDue(e.target.value)} /><Button type="submit" kind="main" disabled={!title.trim()}>{t('Add')}</Button></form>
-      {!open.length && <Empty icon={<CheckSquare size={28} strokeWidth={1.5} />} title={t('No open tasks')} />}
+      {!data ? error ? <Failed error={error} refetch={refetch} /> : <Bones lines={5} /> : !open.length && <Empty icon={<CheckSquare size={28} strokeWidth={1.5} />} title={t('No open tasks')} />}
       {groups.map(([name, list]) => list.length > 0 && <section key={name}><h2>{name}<small>{list.length}</small></h2><ul className="tasks group">{list.map((x) => (
         <li key={x.id} className={x.done ? 'done' : ''}><input type="checkbox" className="round" checked={x.done} aria-label={t('{title} done', { title: x.title })} onChange={(e) => void put(x, { done: e.target.checked })} />
           <button type="button" onClick={() => setEdit(x)}><span dir="auto">{x.title}{x.notes && <small>{x.notes}</small>}</span>{x.priority === 'high' && <i className="high">{t('Important')}</i>}{x.due && <time className={!x.done && x.due < today ? 'late' : ''}><CalendarDays size={13} />{new Date(`${x.due}T00:00:00`).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</time>}</button>

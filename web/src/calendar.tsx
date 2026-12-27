@@ -6,7 +6,7 @@ import { api, endOf, isoDay, isoLocal, refresh, startOf, time, useGet } from './
 import { useApp } from './app.tsx';
 import { CalendarSide, addDays, midnight, monday, monthDays } from './calendar-side.tsx';
 import { People } from './compose.tsx';
-import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
+import { Button, Check, Dialog, Failed, Field, IconButton, useUi } from './ui.tsx';
 
 type View = 'day' | 'work' | 'week' | 'month';
 const HOUR_PX = 48, DAY = 86_400_000;
@@ -36,7 +36,7 @@ export default function CalendarPage() {
     return Array.from({ length: view === 'work' ? 5 : 7 }, (_, i) => addDays(monday(day), i));
   }, [view, day]);
   const from = days[0]!.getTime() - DAY, to = addDays(days.at(-1)!, 2).getTime();
-  const all = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${from}&to=${to}`).data ?? [];
+  const { data, error, refetch } = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${from}&to=${to}`), all = data ?? [];
   const { calendars } = boot;
   const events = all;
   const colorOf = (id: number | null) => calendars.find((c) => c.id === id)?.color || `var(--cal-${(Math.max(0, calendars.findIndex((c) => c.id === id)) % 5) + 1})`;
@@ -73,7 +73,7 @@ export default function CalendarPage() {
           {!c.accountId && !c.main && <IconButton label={t('Edit {name}', { name: c.name })} onClick={() => setOwn(c)}><Pencil size={13} /></IconButton>}</span>)}
         <button type="button" className="text-btn" onClick={() => setOwn({ name: '', color: '#3f58a8' })}>{t('New calendar')}</button>
       </div>
-      {view === 'month' ? <Month days={days} month={day.getMonth()} events={events} color={colorOf} onOpen={edit} onCreate={(d) => create(new Date(d.getTime() + 9 * 3_600_000))} onDay={(d) => { setDay(d); setView('day'); }} />
+      {error && !data ? <Failed error={error} refetch={refetch} /> : view === 'month' ? <Month days={days} month={day.getMonth()} events={events} color={colorOf} onOpen={edit} onCreate={(d) => create(new Date(d.getTime() + 9 * 3_600_000))} onDay={(d) => { setDay(d); setView('day'); }} />
         : <Grid days={days} events={events} color={colorOf} onOpen={edit} onCreate={create} onDay={(d) => { setDay(d); setView('day'); }} />}
       {editing && <EventDialog editing={editing} onClose={() => setEditing(null)} />}
       {own && <CalendarDialog value={own} onClose={() => setOwn(null)} />}

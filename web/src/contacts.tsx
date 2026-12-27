@@ -5,14 +5,14 @@ import type { CalendarOccurrence, Contact, ContactInput, MessageSummary } from '
 import { api, emptyMail, endOf, refresh, startOf, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Block } from './overview.tsx';
-import { Avatar, Button, Dialog, Empty, Field, IconButton, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, Empty, Failed, Field, IconButton, useUi } from './ui.tsx';
 
 const EMPTY: ContactInput = { accountId: null, name: '', email: '', phone: '', company: '', jobTitle: '', address: '', notes: '' };
 
 export default function ContactsPage() {
   const { boot, compose, go, detail } = useApp();
   const ui = useUi();
-  const all = useGet<Contact[]>('contacts', '/contacts').data ?? [];
+  const { data, error, refetch } = useGet<Contact[]>('contacts', '/contacts'), all = data ?? [];
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [edit, setEdit] = useState<Edited | null>(null);
@@ -40,7 +40,7 @@ export default function ContactsPage() {
           const l = (x.name || x.email)[0]?.toUpperCase() ?? '', head = l !== letter && <div className="day">{l}</div>;
           letter = l;
           return <div key={x.id}>{head}<button type="button" className={`row faced${x.id === c?.id ? ' on' : ''}`} onClick={() => setOpen(x.id)}><Avatar name={x.name} address={x.email} /><div className="row-main"><div className="row-1"><span className="who">{x.name || x.email}</span></div><div className="row-3">{x.company && x.company !== x.name ? x.company : x.email}</div></div></button></div>;
-        })}{!list.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No contacts yet')} />}</div>
+        })}{!data ? error ? <Failed error={error} refetch={refetch} /> : Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={2} face />) : !list.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No contacts yet')} />}</div>
       </section>
       <section className="read-pane">{c ? (
         <article className="card-view">
@@ -54,7 +54,7 @@ export default function ContactsPage() {
           <dl className="facts">{([[Mail, t('Email'), c.email], [Phone, t('Phone'), c.phone], [Building2, t('Company'), c.company], [MapPin, t('Postal address'), c.address], [StickyNote, t('Notes'), c.notes]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => (
             <div key={l}><Icon size={17} /><dt>{l}</dt><dd dir="auto">{v}</dd>{(Icon === Mail || Icon === Phone || Icon === MapPin) && <IconButton label={`${t('Copy')}: ${l}`} onClick={() => void ui.attempt(navigator.clipboard.writeText(v), t('Copied'))}><Copy size={15} /></IconButton>}</div>))}</dl>
           {c.email && <Shared key={c.id} email={c.email} />}
-        </article>) : <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No contact selected')} />}</section>
+        </article>) : data && <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No contact selected')} />}</section>
       {edit && <ContactDialog value={edit} onClose={() => setEdit(null)} />}
     </main>
   );
