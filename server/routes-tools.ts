@@ -32,7 +32,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   saved('groups', 'contact_groups', (at, body) => { const b = z.object({ name, members: z.array(address).max(500) }).parse(body); tools.saveGroup(at, b.name, b.members); });
 
   app.get('/api/senders', () => tools.senders());
-  app.put('/api/senders', (req) => { const b = z.object({ address: line, list: lists, on: z.boolean() }).parse(req.body); tools.setSender(b.address, b.list, b.on); return ok; });
+  app.put('/api/senders', (req) => { const b = z.object({ address: line, list: lists, on: z.boolean() }).parse(req.body); return { lists: tools.setSender(b.address, b.list, b.on) }; });
   app.post('/api/messages/:id/block', async (req) => ({ undo: await tools.block(params.parse(req.params).id) }));
   app.post('/api/messages/:id/ignore', async (req) => ({ undo: await tools.ignore(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on) }));
   app.post('/api/messages/:id/cleanup', (req) => tools.cleanUp(params.parse(req.params).id));

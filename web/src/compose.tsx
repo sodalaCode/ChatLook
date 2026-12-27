@@ -91,6 +91,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (!all.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
     if (p.encrypt && ready && (!ready.own || ready.missing.length)) return ui.toast(ready.own ? t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing[0]! }) : t('There is no valid certificate for {address}. You can add one in the settings.', { address: sender }), { error: true });
     if (tooLarge(p.attachments, p.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
+    if (p.separately && p.to.length > 1 && !confirm(t('Send {n} separate messages, one to each person?', { n: p.to.length }))) return;
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back

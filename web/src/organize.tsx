@@ -15,7 +15,7 @@ export type Asked = 'meeting' | 'due' | 'snooze' | 'sender' | 'headers' | null;
 const seen = () => refresh('list', 'boot', 'thread', 'today');
 /** Says what happened and offers to take it back. */
 export function undoable(ui: UiState, text: string, undo: number | null) {
-  ui.toast(text, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(seen) } } : {});
+  ui.toast(text, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(() => { seen(); refresh('rules', 'sweep'); }) } } : {});
 }
 
 /** Runs the steps in a sensible order: what opens an editor needs the message before it moves away. */
@@ -26,7 +26,9 @@ export function useSteps(act: Act) {
     const first = rows[0], has = (type: string) => step.actions.find((a) => a.type === type);
     if (!first) return;
     const write = has('reply') ?? has('replyAll') ?? has('forward') ?? has('aiReply');
-    if (write && rows.length === 1) {
+    // Doing only the rest would delete or file messages that nobody has answered.
+    if (write && rows.length > 1) return ui.toast(t('This quick step writes a message, so it works with one message at a time.'), { error: true });
+    if (write) {
       const m = await ui.attempt(api<MessageFull>('GET', `/messages/${first.id}`));
       if (!m) return;
       if (write.type === 'aiReply') {
@@ -90,7 +92,7 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     const files = await ui.attempt(Promise.all(m.attachments.filter((a) => !a.inline).map(async (a) => { const r = await fetch(`/api/attachments/${a.id}`); if (!r.ok) throw new Error(t('The file could not be read.')); return { filename: a.filename, contentType: a.contentType, contentBase64: await readBase64(await r.blob()) }; })));
     if (files) compose({ ...emptyMail(account.id), to: m.to, cc: m.cc, subject: m.subject, html: textToHtml(m.text), attachments: files } satisfies ComposePayload);
   };
-  const reading = speechSynthesis?.speaking;
+  const reading = window.speechSynthesis?.speaking;
   return <>
     <hr />
     {item(<AlarmClock size={15} />, t('Flag with a date …'), () => ask('due'))}
@@ -166,7 +168,11 @@ function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; o
   const info = useGet<{ all: number; latest: number; old: number }>('sweep', `/messages/${m.id}/sweep`).data;
   const set = async (list: SenderList, on: boolean) => {
     setLists((x) => [...x.filter((y) => y !== list && !(on && list !== 'images' && list !== 'blocked' && (y === 'focused' || y === 'other'))), ...(on ? [list] : [])]);
-    await ui.attempt(api('PUT', '/senders', { address: m.from.address, list, on })); seen();
+    const put = (address: string) => ui.attempt(api<{ lists: SenderList[] }>('PUT', '/senders', { address, list, on })), domain = `@${m.from.address.split('@').at(-1)}`;
+    let r = await put(m.from.address);
+    if (r && !on && r.lists.includes(list) && confirm(t('An entry for everyone at {domain} applies here. Remove it?', { domain }))) r = await put(domain);
+    if (r) setLists(r.lists);
+    seen();
   };
   const sweep = async () => {
     onClose();

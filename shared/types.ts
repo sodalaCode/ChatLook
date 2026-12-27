@@ -109,6 +109,8 @@ export interface MessageSummary {
   flagDue: string | null;
   /** Number of messages in the conversation, within the listed scope. */
   threadCount: number; threadUnread: number;
+  /** The messages this line stands for: those of the conversation that are part of the list and in the same folder. */
+  threadIds?: number[];
   ai: Pick<AiInfo, 'status' | 'priority' | 'summary' | 'topic' | 'confidence'> | null;
 }
 
@@ -129,7 +131,7 @@ export type Suggestion = { id: number; messageId: number } & (
 /** An open matter from a message the user sent. */
 export interface FollowUp { id: number; kind: 'waiting' | 'promise'; text: string; person: string; subject: string; sentAt: number; due: number | null; messageId: number | null }
 
-export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threadUnread' | 'ai'> {
+export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threadIds' | 'threadUnread' | 'ai'> {
   cc: Address[]; bcc: Address[]; replyTo: Address[]; folderRole: FolderRole; folderName: string;
   html: string | null; text: string; hasRemoteImages: boolean;
   attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null; suggestions: Suggestion[];

@@ -33,11 +33,11 @@ export type MessageQuery = {
 };
 
 /**
- * Whether a message belongs to the less important half of the inbox. What the user decided about the sender counts first,
+ * Whether a message belongs to the less important half of the inbox. What the user decided about the sender counts first (the address before its domain),
  * then the judgement of the AI, then whether it was sent automatically. Everything it needs is on this computer.
  */
-export const OTHER = `(CASE WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list = 'focused') THEN 0 WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list = 'other') THEN 1
-  WHEN m.flagged THEN 0 ELSE COALESCE((SELECT CASE WHEN ai.priority = 'high' OR ai.status = 'ready' THEN 0 WHEN ai.priority = 'low' THEN 1 END FROM ai WHERE ai.message_id = m.id), m.bulk, 0) END)`;
+export const OTHER = `(CASE COALESCE((SELECT s.list FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list IN ('focused', 'other') ORDER BY s.address LIKE '@%' LIMIT 1), '') WHEN 'focused' THEN 0 WHEN 'other' THEN 1
+  ELSE CASE WHEN m.flagged THEN 0 ELSE COALESCE((SELECT CASE WHEN ai.priority = 'high' OR ai.status = 'ready' THEN 0 WHEN ai.priority = 'low' THEN 1 END FROM ai WHERE ai.message_id = m.id), m.bulk, 0) END END)`;
 const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
 const TYPES: Record<string, string> = { pdf: '%.pdf', word: '%.doc%|%.odt|%.rtf', table: '%.xls%|%.csv|%.ods', slides: '%.ppt%|%.odp', image: '%.png|%.jp%g|%.gif|%.webp|%.heic|%.svg|%.tif%' };
 
@@ -108,9 +108,11 @@ export class MailStore {
       SELECT thread_id FROM messages WHERE account_id = ? AND message_id IN (${marks(refs)})
       UNION ALL SELECT thread_id FROM messages WHERE account_id = ? AND in_reply_to <> '' AND in_reply_to = ?`,
       accountId, ...refs, accountId, m.messageId).map((r) => r.thread_id as string))] : [];
+    // Of an ignored conversation nothing may be left here but its identifiers.
+    if (!threads.length && refs.length) threads.push(...this.#db.all(`SELECT thread_id FROM ignored_mails WHERE account_id = ? AND message_id IN (${marks(refs)}) LIMIT 1`, accountId, ...refs).map((r) => r.thread_id as string));
     const [first = randomUUID(), ...others] = threads;
     // A late arriving message can connect two so far separate conversations.
-    for (const t of others) this.#db.run('UPDATE messages SET thread_id = ? WHERE account_id = ? AND thread_id = ?', first, accountId, t);
+    for (const t of others) for (const table of ['messages', 'ignored_threads', 'ignored_mails']) this.#db.run(`UPDATE OR IGNORE ${table} SET thread_id = ? WHERE account_id = ? AND thread_id = ?`, first, accountId, t);
     return first;
   }
 
@@ -222,15 +224,15 @@ export class MailStore {
     const rows = this.#db.all(`
       WITH hits AS (
         SELECT m.id, m.date${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
-          COUNT(*) OVER (PARTITION BY ${group}) AS thread_count,
+          COUNT(*) OVER (PARTITION BY ${group}) AS thread_count, GROUP_CONCAT(m.id) OVER (PARTITION BY ${group}, m.folder_id) AS thread_ids,
           SUM(m.seen = 0) OVER (PARTITION BY ${group}) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY ${group}) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
-      ) SELECT id, thread_count, thread_unread, thread_pinned FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[sort]} LIMIT ?`,
+      ) SELECT id, thread_count, thread_ids, thread_unread, thread_pinned FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[sort]} LIMIT ?`,
       ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000)).map(({ id, ...thread }) => ({ ...this.#db.get(`SELECT ${SUMMARY} FROM messages WHERE id = ?`, id)!, ...thread }) as Row);
     return rows.map((r) => {
       const ai = this.ai(r.id);
       return {
-        ...this.#base(r), threadCount: r.thread_count, threadUnread: r.thread_unread,
+        ...this.#base(r), threadCount: r.thread_count, threadIds: String(r.thread_ids).split(',').map(Number), threadUnread: r.thread_unread,
         ai: ai && { status: ai.status, priority: ai.priority, summary: ai.summary, topic: ai.topic, confidence: ai.confidence },
       };
     });
@@ -266,8 +268,11 @@ export class MailStore {
     };
   }
   isOther(id: number): boolean { return !!this.#db.get(`SELECT ${OTHER} AS n FROM messages m WHERE m.id = ?`, id)?.n; }
-  /** Lists with this address or its whole domain. */
-  lists(address: string): SenderList[] { return this.#db.all('SELECT DISTINCT list FROM senders WHERE address IN (?, ?)', address, `@${address.split('@').at(-1)}`).map((r) => r.list as SenderList); }
+  /** Lists with this address or its whole domain. For the half of the inbox, the address counts before the domain. */
+  lists(address: string): SenderList[] {
+    const all = this.#db.all(`SELECT list FROM senders WHERE address IN (?, ?) ORDER BY address LIKE '@%'`, address, `@${address.split('@').at(-1)}`).map((r) => r.list as SenderList), half = all.find((l) => l === 'focused' || l === 'other');
+    return [...new Set(all)].filter((l) => l === half || (l !== 'focused' && l !== 'other'));
+  }
   /** Flagged messages with a day that has come. */
   dueFlags(until: string): MessageSummary[] {
     return this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.flagged = 1 AND m.flag_due <= ? AND f.role IS NOT 'trash' ORDER BY m.flag_due, m.date LIMIT 200`, until)
@@ -359,7 +364,7 @@ export function parseSearch(input: string): SearchTerms {
 }
 
 export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
-  const t = parseSearch(input), out: { sql: string; args: (string | number)[] }[] = [];
+  const t = parseSearch(input.replaceAll('\0', ' ')), out: { sql: string; args: (string | number)[] }[] = [];
   if (t.attachments) out.push({ sql: 'm.has_attachments = 1', args: [] });
   if (t.seen !== undefined) out.push({ sql: 'm.seen = ?', args: [Number(t.seen)] });
   if (t.flagged) out.push({ sql: 'm.flagged = 1', args: [] });

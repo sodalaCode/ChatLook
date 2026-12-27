@@ -89,15 +89,14 @@ export function MailPage() {
   const current = rows.find((r) => r.id === open);
   const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : current ? [current] : [];
 
-  const reading = useRef<ReturnType<typeof setTimeout>>(undefined);
   const openRow = (r: MessageSummary) => {
     setMarked(new Set()); setOpen(r.id);
-    clearTimeout(reading.current);
-    if (!r.threadUnread || boot.settings.markRead === 'never') return;
-    // Whoever only looks in and moves on has not read it.
-    if (boot.settings.markRead === 'delay') reading.current = setTimeout(() => void act([r], { type: 'read' }), 4000); else void act([r], { type: 'read' });
+    if (r.threadUnread && boot.settings.markRead === 'now') void act([r], { type: 'read' });
   };
-  useEffect(() => () => clearTimeout(reading.current), [open]);
+  // Whoever only looks in and moves on has not read it.
+  const read = useRef(() => {});
+  read.current = () => { if (current?.threadUnread) void act([current], { type: 'read' }); };
+  useEffect(() => { if (!open || boot.settings.markRead !== 'delay') return; const timer = setTimeout(() => read.current(), 4000); return () => clearTimeout(timer); }, [open, boot.settings.markRead]);
   // Without a reading pane the message covers the list; on the way back the focus returns to its row.
   const back = () => { setOpen(null); requestAnimationFrame(() => document.getElementById(`m${open}`)?.focus()); };
   const reply = async (mode: 'reply' | 'replyAll' | 'forward') => {
@@ -148,7 +147,11 @@ export function MailPage() {
   // The rows only get what stays the same between two drawings; otherwise every key press would draw all of them again.
   const onRow = { act, drag: (r: MessageSummary, e: DragEvent) => e.dataTransfer.setData('application/x-chatlook', JSON.stringify(marked.has(r.id) ? [...marked] : [r.id])),
     open: (r: MessageSummary, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
-      if (e.ctrlKey || e.metaKey) setMarked((s) => { const n = new Set(s.size ? s : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id); return n; });
+      if (e.ctrlKey || e.metaKey) {
+        const n = new Set(marked.size ? marked : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id);
+        // With one left there is no pile any more: what is chosen and what is shown have to be the same message.
+        if (n.size === 1 && open) { setOpen([...n][0]!); setMarked(new Set()); } else setMarked(n);
+      }
       else if (e.shiftKey && open) { const a = rows.findIndex((x) => x.id === open), b = rows.findIndex((x) => x.id === r.id); setMarked(new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))); } else openRow(r);
     } };
   const hand = useRef(onRow);
