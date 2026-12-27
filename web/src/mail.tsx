@@ -13,7 +13,7 @@ import { Digest } from './notes.tsx';
 import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, offerRule, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Marked, Menu, Slide, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Marked, Menu, Slide, useUi, type UiState } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'pin' | 'unpin' | 'archive' | 'junk' | 'unsnooze' } | { type: 'delete'; forever?: boolean } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { q: string } | { local: 'drafts' | 'outbox' };
@@ -22,8 +22,8 @@ type Sort = 'newest' | 'oldest' | 'important' | 'from' | 'subject';
 type Filter = '' | 'unread' | 'flagged' | 'attachments' | 'ai';
 const PAGE = 60, MOST = 2000;
 /** From the trash, or without one, a message goes for good, so the question comes first. Null if it is to stay. */
-const certain = (rows: MessageSummary[], action: Action, folders: Folder[]): Action | null => action.type !== 'delete' || !rows.some((r) => folders.find((f) => f.id === r.folderId)?.role === 'trash' || !folders.some((f) => f.accountId === r.accountId && f.role === 'trash')) ? action
-  : confirm(t('Delete for good? This cannot be undone.')) ? { ...action, forever: true } : null;
+const certain = async (ui: UiState, rows: MessageSummary[], action: Action, folders: Folder[]): Promise<Action | null> => action.type !== 'delete' || !rows.some((r) => folders.find((f) => f.id === r.folderId)?.role === 'trash' || !folders.some((f) => f.accountId === r.accountId && f.role === 'trash')) ? action
+  : await ui.ask(t('Delete for good? This cannot be undone.'), t('Delete')) ? { ...action, forever: true } : null;
 const LEAVES: Action['type'][] = ['archive', 'junk', 'delete', 'move', 'snooze'];
 
 /** Like `RANK` in the store. */
@@ -99,7 +99,7 @@ export function MailPage() {
   latest.current = goOn;
   useEffect(() => { const channel = new BroadcastChannel('left'); channel.onmessage = (e: MessageEvent<Left>) => { if (e.data.ids) latest.current(e.data.ids); }; return () => channel.close(); }, []);
   const act = async (targets: MessageSummary[], wish: Action, done?: string) => {
-    const action = targets.length ? certain(targets, wish, boot.folders) : null;
+    const action = targets.length ? await certain(ui, targets, wish, boot.folders) : null;
     if (!action) return;
     if (LEAVES.includes(action.type)) { goOn(targets.map((x) => x.id)); setMarked(new Set()); }
     const ok = await change(ui, idsOf(targets), action, done);
@@ -248,7 +248,7 @@ export function MailWindow({ id }: { id: number }) {
   const mail = useGet<MessageFull[]>('thread', `/messages/${id}/thread`).data?.find((m) => m.id === id), subject = mail?.subject;
   useEffect(() => { document.title = subject || 'ChatLook'; }, [subject]);
   const act = async (rows: MessageSummary[], wish: Action, done?: string) => {
-    const action = certain(rows, wish, boot.folders);
+    const action = await certain(ui, rows, wish, boot.folders);
     if (!action) return;
     if (!LEAVES.includes(action.type)) return void await change(ui, idsOf(rows), action, done);
     const r = await ui.attempt(api<{ undo: number | null; error?: string }>('POST', '/messages/actions', { ids: idsOf(rows), action }));
@@ -400,7 +400,7 @@ function FolderPane({ place, onChoose, open, onClose, folded, onFold, onDropMail
       </aside>
       {edit && (
         <Dialog title={edit.folder ? t('Edit folder') : t('New folder')} onClose={() => setEdit(null)} footer={<>
-          {edit.folder && <Button kind="danger" onClick={async () => { if (confirm(t('Delete “{folder}” and all messages in it?', { folder: edit.folder!.name }))) { await ui.attempt(api('POST', '/folders', { type: 'delete', id: edit.folder!.id }), t('Folder deleted')); setEdit(null); } }}>{t('Delete folder')}</Button>}
+          {edit.folder && <Button kind="danger" onClick={async () => { if (await ui.ask(t('Delete “{folder}” and all messages in it?', { folder: edit.folder!.name }), t('Delete folder'))) { await ui.attempt(api('POST', '/folders', { type: 'delete', id: edit.folder!.id }), t('Folder deleted')); setEdit(null); } }}>{t('Delete folder')}</Button>}
           <Button kind="main" disabled={!edit.name.trim()} onClick={async () => {
             const ok = await ui.attempt(api('POST', '/folders', edit.folder ? { type: 'rename', id: edit.folder.id, name: edit.name.trim() } : { type: 'create', accountId: edit.accountId, parentId: null, name: edit.name.trim() }));
             if (ok) setEdit(null);
@@ -527,7 +527,7 @@ function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
       <div className={`row-3${i.status === 'failed' || i.status === 'uncertain' ? ' error' : ''}`}>{status(i)}{i.error ? `: ${i.error}` : ''}</div>
       <div className="row-buttons">
         <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload, null, true); }}>{t('Edit')}</Button>
-        {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm(t('The message may already have been sent. Send it once more anyway?'))) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
+        {i.status !== 'sending' && <Button onClick={async () => { if (i.status !== 'uncertain' || await ui.ask(t('The message may already have been sent. Send it once more anyway?'), t('Send now'), false)) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
       </div>
       </div>
     </div>

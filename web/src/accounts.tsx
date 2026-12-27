@@ -185,7 +185,7 @@ export function DavForm({ account, onClose }: { account: Account; onClose: () =>
             <Field label={t('Password')} hint={t('Leave empty if it is the same as for the mail')}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" placeholder={account.dav ? t('Unchanged') : ''} /></Field>
           </div>
           <div className="buttons"><Button type="submit" kind="main" disabled={busy || !(v.calendarUrl.trim() || v.contactsUrl.trim())}>{busy ? t('Checking the connection …') : t('Connect')}</Button>
-            {account.dav && <Button kind="danger" disabled={busy} onClick={() => { if (confirm(t('Disconnect the calendar and contacts? Everything stays on the server.'))) void save({ calendarUrl: '', contactsUrl: '', username: '' }); }}>{t('Disconnect')}</Button>}</div>
+            {account.dav && <Button kind="danger" disabled={busy} onClick={async () => { if (await ui.ask(t('Disconnect the calendar and contacts? Everything stays on the server.'), t('Disconnect'), false)) void save({ calendarUrl: '', contactsUrl: '', username: '' }); }}>{t('Disconnect')}</Button>}</div>
         </form>)}
     </Dialog>
   );

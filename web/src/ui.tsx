@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts';
-import { AlertTriangle, ChevronDown, X, Paperclip } from 'lucide-react';
+import { AlertTriangle, ChevronDown, CircleQuestionMark, X, Paperclip } from 'lucide-react';
 import { Component, createContext, createRef, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
@@ -11,13 +11,18 @@ export function IconButton({ label, children, on, ...rest }: { label: string; on
 }
 
 export interface Toast { id: number; text: string; error?: boolean; action?: { label: string; run: () => void } }
-export interface UiState { toast: (text: string, more?: Partial<Omit<Toast, 'id' | 'text'>> & { ms?: number }) => void; attempt: <T>(job: Promise<T>, done?: string) => Promise<T | undefined> }
+interface Question { text: string; yes: string; danger: boolean; answer: (yes: boolean) => void }
+export interface UiState {
+  /** Asks before something that cannot be taken back. `yes` names what happens then; with `danger`, something is lost. */
+  ask: (text: string, yes: string, danger?: boolean) => Promise<boolean>;
+  toast: (text: string, more?: Partial<Omit<Toast, 'id' | 'text'>> & { ms?: number }) => void; attempt: <T>(job: Promise<T>, done?: string) => Promise<T | undefined>;
+}
 export const UiContext = createContext<UiState>(null as never);
 export const useUi = () => useContext(UiContext);
 
 export function UiProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const next = useRef(1), box = useRef<HTMLDivElement>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]), [question, setQuestion] = useState<Question | null>(null);
+  const next = useRef(1), box = useRef<HTMLDivElement>(null), open = useRef<((yes: boolean) => void) | null>(null);
   // An open dialog lies above the whole page. Shown anew, the messages lie above the dialog.
   useEffect(() => {
     const el = box.current!;
@@ -33,6 +38,11 @@ export function UiProvider({ children }: { children: ReactNode }) {
     };
     return {
       toast,
+      ask: (text, yes, danger = true) => new Promise((resolve) => {
+        open.current?.(false); // there is only ever one question
+        const answer = (r: boolean) => { open.current = null; setQuestion(null); resolve(r); };
+        open.current = answer; setQuestion({ text, yes, danger, answer });
+      }),
       attempt: async (job, done) => {
         try { const r = await job; if (done) toast(done); return r; } catch (e) { toast((e as Error).message, { error: true }); return undefined; }
       },
@@ -41,6 +51,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   return (
     <UiContext.Provider value={ui}>
       {children}
+      {question && <Ask key={question.text} {...question} />}
       <div className="toasts" role="status" popover="manual" ref={box}>
         {toasts.map((item) => (
           <div key={item.id} className={`toast${item.error ? ' error' : ''}`}>
@@ -51,6 +62,21 @@ export function UiProvider({ children }: { children: ReactNode }) {
         ))}
       </div>
     </UiContext.Provider>
+  );
+}
+
+function Ask({ text, yes, danger, answer }: Question) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current!.showModal(); ref.current!.querySelector<HTMLElement>('footer .btn:last-child')!.focus(); }, []);
+  useLayoutEffect(() => { const d = ref.current!; return () => d.close(); }, []);
+  // The question itself stands out, what follows explains it.
+  const [, head = text, more] = /^(.*?[?？؟][”"»“」]?)\s*(\S.*)$/s.exec(text) ?? [];
+  return (
+    <dialog ref={ref} className="dialog ask" role="alertdialog" aria-labelledby="asked" aria-describedby={more ? 'asked-more' : undefined} onCancel={(e) => { e.preventDefault(); answer(false); }} onKeyDown={(e) => e.stopPropagation()}>
+      <i className={danger ? 'danger' : ''} aria-hidden>{danger ? <AlertTriangle size={22} /> : <CircleQuestionMark size={22} />}</i>
+      <div><h2 id="asked" dir="auto">{head}</h2>{more && <p id="asked-more" dir="auto">{more}</p>}</div>
+      <footer><Button onClick={() => answer(false)}>{t('Cancel')}</Button><Button kind="main" className={danger ? 'lose' : ''} onClick={() => answer(true)}>{yes}</Button></footer>
+    </dialog>
   );
 }
 
