@@ -264,3 +264,4 @@ input[type='color'] { width: 36px; height: 30px; padding: 2px; border: 1px solid
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; } }
 @media print { .rail, .folders, .list-pane, .reader-head, .dock, .compose, .toasts { display: none !important; } .app, .mail, .reader, .read-pane, .reader-scroll, html, body, #root { display: block; height: auto; overflow: visible; background: #fff; border: 0; } }
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; } .command { display: flex; align-items: center; gap: 4px; margin-top: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); } .command code { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; user-select: all; }

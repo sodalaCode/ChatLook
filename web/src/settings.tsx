@@ -1,6 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm } from './accounts.tsx';
@@ -113,12 +113,22 @@ function Ai() {
     </>
   );
 }
+const WINDOWS = navigator.userAgent.includes('Windows');
+const INSTALL_CLAUDE = WINDOWS ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash';
+
 function Provider({ id, c, chosen, onChoose }: { id: AiProvider; c: AiConnection | undefined; chosen: boolean; onChoose: () => void }) {
   const { boot } = useApp();
   const ui = useUi();
   const save = useSave();
   const s = boot.settings;
   const login = async () => { await ui.attempt(api('POST', `/ai/${id}/login`)); setTimeout(() => refresh('ai'), 400); };
+  const check = async () => {
+    const now = await ui.attempt(api<{ connections: AiConnection[] }>('GET', '/ai/status'));
+    const state = now?.connections.find((x) => x.provider === id)?.state;
+    if (state === 'missing') ui.toast('Claude Code wurde noch nicht gefunden. Ist die Installation schon fertig?', { error: true });
+    else if (state === 'disconnected') await login();
+    refresh('ai');
+  };
   const logout = async () => {
     if (id === 'claude' && !confirm('Das meldet Claude Code auf diesem Computer ab, auch für andere Programme. Fortfahren?')) return;
     await ui.attempt(api('POST', `/ai/${id}/logout`), 'Abgemeldet'); refresh('ai');
@@ -134,8 +144,14 @@ function Provider({ id, c, chosen, onChoose }: { id: AiProvider; c: AiConnection
         {id === 'chatgpt' && <p>Entwürfe nutzen deinen ChatGPT-Plan. <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Nutzung verwalten</a></p>}
         <Button disabled={boot.demo} onClick={() => void logout()}>Abmelden</Button>
       </> : c.state === 'missing' ? <>
-        <p>Für Claude braucht ChatLook das Programm Claude Code von Anthropic. Du meldest dich dort mit deinem Claude-Konto an, ChatLook benutzt es im Hintergrund.</p>
-        <p><a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">Claude Code installieren</a></p><Button onClick={() => refresh('ai')}>Erneut prüfen</Button>
+        <p>Claude läuft über das Programm Claude Code von Anthropic. Es fehlt auf diesem Computer noch. Einmal einrichten, ohne Administratorrechte:</p>
+        <ol className="steps">
+          <li>{WINDOWS ? 'Im Startmenü „PowerShell“ öffnen' : 'Das Programm „Terminal“ öffnen'}</li>
+          <li>Diesen Befehl einfügen und mit Enter starten:<span className="command"><code>{INSTALL_CLAUDE}</code><IconButton label="Befehl kopieren" onClick={() => void ui.attempt(navigator.clipboard.writeText(INSTALL_CLAUDE), 'Befehl kopiert')}><Copy size={15} /></IconButton></span></li>
+          <li>Warten, bis die Installation fertig ist, dann hier weiter</li>
+        </ol>
+        <Button kind={chosen ? 'main' : 'plain'} onClick={() => void check()}>Fertig, weiter zur Anmeldung</Button>
+        <p><a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">Anleitung von Anthropic</a></p>
       </> : c.state === 'connecting' ? <><p>Bitte im Browser anmelden …</p><Button onClick={() => void login()}>Noch einmal öffnen</Button></> : <>
         <p>{id === 'chatgpt' ? 'Mit deinem ChatGPT-Konto, ohne API-Schlüssel. Nötig ist ein Plan wie Go, Plus, Pro oder Business; Entwürfe zählen zu dessen Nutzung.' : 'Mit deinem Claude-Konto über Claude Code, ohne API-Schlüssel. Entwürfe zählen zur Nutzung deines Plans.'}</p>
         <Button kind={chosen ? 'main' : 'plain'} disabled={boot.demo} onClick={() => void login()}>{id === 'chatgpt' ? 'Weiter mit ChatGPT' : 'In Claude Code anmelden'}</Button>

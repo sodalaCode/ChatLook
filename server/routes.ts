@@ -297,7 +297,13 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/ai/status', async () => ({ connections: await ai.connections(), pauseReason: ai.pauseReason }));
   app.post('/api/ai/:provider/login', (req) => {
     if (s.demo) throw new Error('In der Demo ist keine Anmeldung möglich.');
-    ai.engines[provider.parse(req.params).provider].login().then(() => ai.resume(), (e: unknown) => console.error('KI-Anmeldung:', (e as Error).message)).finally(() => bus.emit({ type: 'settings' }));
+    const chosen = provider.parse(req.params).provider;
+    ai.engines[chosen].login().then(async () => {
+      // Whoever signs in wants to use it, unless the other service is already in use.
+      const current = settings.get().aiProvider;
+      if (current !== chosen && (await ai.engines[current].connection()).state !== 'connected') settings.update({ aiProvider: chosen });
+      ai.resume();
+    }).catch((e: unknown) => console.error('KI-Anmeldung:', (e as Error).message)).finally(() => bus.emit({ type: 'settings' }));
     return ok;
   });
   app.post('/api/ai/:provider/logout', async (req) => { await ai.engines[provider.parse(req.params).provider].logout(); bus.emit({ type: 'settings' }); return ok; });

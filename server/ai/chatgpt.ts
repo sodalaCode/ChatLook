@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import OpenAI from 'openai';
 import type { AiConnection, AiSource } from '../../shared/types.ts';
 import type { SettingsStore } from '../settings.ts';
+import { escapeHtml } from '../mail/html.ts';
 import { AiError, parseAnswer, type AiEngine, type AiRequest, type AiResult } from './engine.ts';
 
 // "Sign in with ChatGPT" for apps that run on the user's own machine: OAuth with PKCE and a
@@ -25,6 +26,15 @@ export interface ChatGptOptions { openExternal: (url: string) => void; issuer?: 
 
 const b64 = (b: Buffer) => b.toString('base64url');
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+
+/** What OpenAI answered instead of a sign-in, with the original code so that a report can be understood. */
+function loginProblem(answer: URLSearchParams): string {
+  const code = (answer.get('error') ?? '').slice(0, 80), detail = (answer.get('error_description') ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const text = code === 'access_denied' ? 'OpenAI hat die Freigabe nicht erteilt. Entweder wurde die Zustimmung abgebrochen, oder dein Konto oder Arbeitsbereich lässt sie nicht zu.'
+    : ['temporarily_unavailable', 'server_error'].includes(code) ? 'Die Anmeldung bei OpenAI ist gerade gestört. Bitte später noch einmal versuchen.'
+      : 'OpenAI hat die Anmeldung abgelehnt.';
+  return `${text} (Meldung von OpenAI: ${code}${detail ? `, „${detail}“` : ''})`;
+}
 
 export class ChatGptEngine implements AiEngine {
   #settings: SettingsStore; #opts: ChatGptOptions;
@@ -78,6 +88,7 @@ export class ChatGptEngine implements AiEngine {
 
   async #authorize(signal: AbortSignal) {
     const before = this.#session();
+    this.#store(before); // the id of this installation has to stay the same across attempts
     const { authorization_endpoint } = await this.#discover();
     const state = b64(randomBytes(32)), nonce = b64(randomBytes(32)), verifier = b64(randomBytes(32));
     const server = createServer();
@@ -88,8 +99,11 @@ export class ChatGptEngine implements AiEngine {
         res.setHeader('cache-control', 'no-store').setHeader('referrer-policy', 'no-referrer');
         if (req.method !== 'GET' || url.pathname !== '/auth/callback') return void res.writeHead(404).end();
         if (!same(url.searchParams.get('state') ?? '', state)) return void res.writeHead(400).end('Ungültige Anmeldung.');
+        const [title, text] = url.searchParams.has('error')
+          ? ['Anmeldung nicht abgeschlossen', `${loginProblem(url.searchParams)} Du kannst dieses Fenster schließen und es in ChatLook noch einmal versuchen.`]
+          : ['Zurück zu ChatLook', 'ChatLook schließt die Anmeldung jetzt ab. Du kannst dieses Fenster schließen.'];
         res.setHeader('content-type', 'text/html; charset=utf-8')
-          .end('<!doctype html><meta charset="utf-8"><title>ChatLook</title><body style="font:17px system-ui;margin:18vh auto;max-width:30rem"><h1>Anmeldung abgeschlossen</h1><p>Du kannst dieses Fenster schließen und zu ChatLook zurückkehren.</p>');
+          .end(`<!doctype html><meta charset="utf-8"><title>ChatLook</title><body style="font:17px system-ui;margin:18vh auto;max-width:30rem"><h1>${title}</h1><p>${escapeHtml(text)}</p>`);
         resolve(url.searchParams);
       });
     });
@@ -107,7 +121,14 @@ export class ChatGptEngine implements AiEngine {
       }).toString();
       this.#opts.openExternal(url.href);
       const answer = await callback;
-      if (answer.has('error')) throw new AiError('login', 'Die Anmeldung bei ChatGPT wurde nicht abgeschlossen.');
+      if (answer.has('error')) {
+        const code = answer.get('error')!;
+        // After a refusal the next attempt has to ask again. A registration OpenAI no longer accepts is replaced; stale hints are dropped.
+        if (code === 'access_denied') { if (before.clientId) this.#store({ ...before, askAgain: true }); }
+        else if (['invalid_client', 'unauthorized_client'].includes(code)) this.#store({ hostId: before.hostId });
+        else this.#store({ ...before, idToken: undefined, email: undefined });
+        throw new AiError('login', loginProblem(answer));
+      }
       const code = answer.get('code'), clientId = answer.get('client_id') ?? before.clientId;
       if (before.clientId && clientId !== before.clientId) throw new AiError('login', 'Die Anmeldung gehört zu einer anderen App-Registrierung. Bitte erneut versuchen.');
       if (!code || !clientId || clientId === 'dynamic_agent_client') throw new AiError('login', 'ChatGPT hat die Registrierung der App nicht abgeschlossen. Bitte erneut versuchen.');

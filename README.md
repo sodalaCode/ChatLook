@@ -33,7 +33,7 @@ Unter **Einstellungen › KI**. Bevor du sie einschaltest: Neue Mails, der bishe
 
 **ChatGPT:** „Weiter mit ChatGPT“ öffnet den Browser. Nötig ist ein Plan, der die Nutzung in anderen Apps erlaubt (Go, Plus, Pro oder Business). OpenAI bietet diesen Weg ohne Antrag für quelloffene Apps an, die auf dem eigenen Computer laufen. Wer ChatLook kommerziell anbieten will, braucht eine Freigabe von OpenAI. ([Bedingungen](https://developers.openai.com/siwc/token-sharing-open-source), [Hilfe](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites))
 
-**Claude:** Anthropic erlaubt fremden Apps keine eigene Anmeldung mit einem Claude-Konto. ChatLook benutzt deshalb das unveränderte Programm [Claude Code](https://code.claude.com/docs/en/setup), in dem du dich selbst anmeldest. ChatLook sieht keine Zugangsdaten. ([Bedingungen](https://code.claude.com/docs/en/legal-and-compliance))
+**Claude:** Anthropic erlaubt fremden Apps keine eigene Anmeldung mit einem Claude-Konto. ChatLook benutzt deshalb das unveränderte Programm [Claude Code](https://code.claude.com/docs/en/setup), in dem du dich selbst anmeldest. Fehlt es, zeigt ChatLook unter **Einstellungen → KI** den Installationsbefehl; Administratorrechte sind nicht nötig. ChatLook sieht keine Zugangsdaten. ([Bedingungen](https://code.claude.com/docs/en/legal-and-compliance))
 
 **Wissen:** Eigene GPTs, ChatGPT-Projekte und Claude-Projekte sind für andere Programme nicht erreichbar. Lade die Dokumente stattdessen unter **Wissen** hoch oder verbinde die Quelle als MCP-Server. Gib nur Werkzeuge frei, die lesen: Eine fremde Mail könnte sonst versuchen, über die KI etwas auszulösen.
 

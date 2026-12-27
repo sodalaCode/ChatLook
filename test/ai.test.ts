@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { app, until } from './support/app.ts';
 import { fakeOpenAi } from './support/openai.ts';
+import { findClaude } from '../server/ai/claude.ts';
 
 const triage = { needsReply: true, priority: 'high', topic: 'Lieferung', summary: 'Fragt nach der Lieferzeit.', reason: 'Frage', searchQueries: ['Lieferzeiten Fjord'] };
 const draft = { reply: 'Guten Tag,\n\n6 bis 8 Wochen.', confidence: 'high', openQuestions: [], usedSources: ['Q1'] };
@@ -17,18 +18,19 @@ const isTriage = (b: { instructions: string }) => /sortierst eingehende/.test(b.
 
 async function demo(answer: Parameters<typeof fakeOpenAi>[0]) {
   const ai = await fakeOpenAi(answer);
+  const pages: string[] = [];
   // The "browser": follows the sign-in to the app's own loopback address.
   // Signing in is off in the demo, so only its mailbox is used.
   const filled = await app({ demo: true });
   await filled.close();
-  const a = await app({ dataDir: filled.dataDir, chatgpt: { issuer: ai.base, apiBase: `${ai.base}/v1` }, openExternal: (url) => void fetch(url) });
+  const a = await app({ dataDir: filled.dataDir, chatgpt: { issuer: ai.base, apiBase: `${ai.base}/v1` }, openExternal: (url) => void fetch(url).then(async (r) => { pages.push(await r.text()); }) });
   const login = async () => {
     await a.api('POST', '/ai/chatgpt/login');
     return until('Anmeldung', async () => (await a.api('GET', '/ai/status')).connections.find((c: any) => c.provider === 'chatgpt' && c.state === 'connected'));
   };
   const mail = (await a.api('GET', '/messages?view=inbox')).find((m: any) => /2417/.test(m.subject));
   const ready = (id = mail.id) => until('Entwurf', async () => { const m = await a.api('GET', `/messages/${id}`); return !m.ai?.isExample && ['ready', 'error'].includes(m.ai?.status) && m.ai; });
-  return { ...a, ai, login, mail, ready, stop: async () => { await a.stop(); ai.close(); } };
+  return { ...a, ai, pages, login, mail, ready, stop: async () => { await a.stop(); ai.close(); } };
 }
 
 test('ChatGPT: Anmeldung, Entwurf mit Quelle, Nachbesserung, abgelaufenes Token', async () => {
@@ -94,6 +96,43 @@ test('ChatGPT: abgelehnte Plan-Nutzung lässt sich später freigeben', async () 
     assert.deepEqual([first!.get('client_id'), first!.get('prompt')], ['dynamic_agent_client', null]);
     assert.deepEqual([second!.get('client_id'), second!.get('prompt'), second!.get('agent_name_hint')], ['app_issued', 'consent', null]);
   } finally { await t.stop(); }
+});
+
+test('ChatGPT: eine Ablehnung nennt den Grund, der nächste Versuch gelingt', async () => {
+  const t = await demo(() => ({ json: triage }));
+  const cli = join(mkdtempSync(join(tmpdir(), 'cl-cli-')), 'claude'), before = process.env.CHATLOOK_CLAUDE_PATH;
+  writeFileSync(cli, '#!/bin/sh\necho \'{"loggedIn":false}\'\n'); chmodSync(cli, 0o755);
+  process.env.CHATLOOK_CLAUDE_PATH = cli;
+  const chatgpt = async () => (await t.api('GET', '/ai/status')).connections.find((x: any) => x.provider === 'chatgpt');
+  try {
+    await t.api('PATCH', '/settings', { aiProvider: 'claude' });
+    t.ai.refuse({ error: 'access_denied', error_description: 'Workspace <b>policy</b>' });
+    await t.api('POST', '/ai/chatgpt/login');
+    const c = await until('Hinweis', async () => { const x = await chatgpt(); return x.error && x; });
+    assert.match(c.error, /access_denied, „Workspace <b>policy<\/b>“/);
+    await until('Seite', async () => t.pages.length);
+    assert.match(t.pages[0]!, /Anmeldung nicht abgeschlossen/);
+    assert.match(t.pages[0]!, /&lt;b&gt;policy/);
+    t.ai.refuse(null);
+    await t.login();
+    const [first, second] = t.ai.authorize;
+    assert.equal(first!.get('ext_agent_host_id'), second!.get('ext_agent_host_id'));
+    // Claude is not signed in here, so the service that now works is used.
+    await until('Auswahl', async () => (await t.api('GET', '/bootstrap')).settings.aiProvider === 'chatgpt');
+  } finally {
+    if (before === undefined) delete process.env.CHATLOOK_CLAUDE_PATH; else process.env.CHATLOOK_CLAUDE_PATH = before;
+    await t.stop();
+  }
+});
+
+test('Claude Code wird unter Windows auch bei npm und WinGet gefunden', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cl-win-'));
+  const npm = join(dir, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin'), winget = join(dir, 'Microsoft', 'WinGet', 'Links');
+  for (const [folder, env] of [[npm, { APPDATA: dir }], [winget, { LOCALAPPDATA: dir }], [npm, { PATH: join(dir, 'npm') }]] as const) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'claude.exe'), '');
+    assert.equal(findClaude(env, true), join(folder, 'claude.exe'));
+  }
 });
 
 test('Ausgeschlossene Absender gehen nie an die KI', async () => {
