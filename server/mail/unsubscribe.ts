@@ -9,7 +9,7 @@ const PRIVATE = new BlockList();
 for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(net, bits);
 for (const [net, bits] of [['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) PRIVATE.addSubnet(net, bits, 'ipv6');
 export const isPrivate = (address: string) => { const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1] ?? address; return PRIVATE.check(v4, isIP(v4) === 6 ? 'ipv6' : 'ipv4'); };
-const publicOnly: LookupFunction = (host, options, done) => lookup(host, { ...options, all: true }, (e, found) => {
+export const publicOnly: LookupFunction = (host, options, done) => lookup(host, { ...options, all: true }, (e, found) => {
   if (e) return done(e, '', 0);
   if (!found.length || found.some((f) => isPrivate(f.address))) return done(new Error('Private address'), '', 0);
   if ((options as { all?: boolean }).all) (done as unknown as (e: null, list: typeof found) => void)(null, found); else done(null, found[0]!.address, found[0]!.family);

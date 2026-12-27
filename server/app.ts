@@ -18,8 +18,10 @@ import { Helper } from './ai/helper.ts';
 import { Knowledge } from './ai/knowledge.ts';
 import { Mailbox } from './ai/mailbox.ts';
 import { AiPipeline } from './ai/pipeline.ts';
+import { Planner } from './ai/planning.ts';
 import { Suggestions } from './ai/suggestions.ts';
 import { DayView } from './ai/today.ts';
+import type { FeedOptions } from './calendar/feed.ts';
 import { Reading } from './ai/reading.ts';
 import { Topics } from './ai/topics.ts';
 import { Writing } from './ai/writing.ts';
@@ -57,6 +59,7 @@ export interface StartOptions {
   updates?: UpdateOptions;
   /** For tests. */
   chatgpt?: { issuer: string; apiBase: string };
+  feeds?: FeedOptions;
 }
 
 /** Error texts are written for the user; programming errors and system messages are not. */
@@ -104,6 +107,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   automation.topics = (m, list) => topics.judge(m, list);
   ai.topics = { wanted: () => automation.wantedTopics(), found: async (id, list, hits) => { topics.remember(id, list, hits); await automation.recognized(id, hits); } };
   const certificates = new Certificates(db, box, mail);
+  if (opts.feeds) calendar.feeds = opts.feeds;
+  calendar.birthdays = () => settings.get().showBirthdays;
+  const planner = new Planner(mail, calendar, pim, settings, followUps, mailbox, knowledge, ai);
   ai.busy = (from, to) => calendar.busy(from, to);
   outbox.protection = (p, sender) => certificates.protection(p, sender);
   outbox.unsealed = async (m) => (await certificates.open(m.id)).inner;
@@ -166,7 +172,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, reading, writing, certificates, claude, automation, tools, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, planner, reading, writing, certificates, claude, automation, tools, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
@@ -182,7 +188,8 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const tick = () => {
     try {
       for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: t('Snoozed message'), body: m.subject || t('(No subject)'), messageId: m.id });
-      calendar.checkReminders();
+      calendar.checkReminders(); pim.checkReminders();
+      if (!opts.demo) calendar.checkFeeds();
       followUps.check();
     } catch (e) { console.error('Reminders:', (e as Error).message); }
   };
