@@ -136,7 +136,7 @@ const about = (c: Contact) => [c.jobTitle, c.company !== c.name && c.company].fi
 export function PersonDialog({ person, onClose }: { person: Address; onClose: () => void }) {
   const { boot, compose } = useApp();
   const all = useGet<Contact[]>('contacts', '/contacts').data, c = all?.find((x) => x.email.toLowerCase() === person.address.toLowerCase());
-  const [edit, setEdit] = useState<Edited | null>(null), account = boot.accounts[0]!;
+  const [edit, setEdit] = useState<Edited | null>(null), account = mainAccount(boot);
   if (edit) return <ContactDialog value={edit} onClose={() => setEdit(null)} />;
   return <Dialog title={nameOf(person)} onClose={onClose} footer={<>{all && <Button onClick={() => setEdit(c ?? { ...EMPTY, accountId: boot.accounts.find((a) => a.capabilities.contacts)?.id ?? null, name: person.name, email: person.address, id: null })}>{c ? t('Edit contact') : t('Add to contacts')}</Button>}<Button kind="main" icon={<Mail size={16} />} onClick={() => { onClose(); compose({ ...emptyMail(account.id, account.signature), to: [person] }); }}>{t('Write email')}</Button></>}>
     <div className="card-view plain" onClick={(e) => { if ((e.target as Element).closest('.shared button, .refs button')) onClose(); }}>
