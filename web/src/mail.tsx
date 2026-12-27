@@ -42,7 +42,7 @@ export function MailPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [drawer, setDrawer] = useState(false);
-  const [width, setWidth] = useState(() => clampList(Number(localStorage.getItem('list-width')) || LIST.normal));
+  const [width, setWidth] = useState(() => lastSize(LIST)), [height, setHeight] = useState(() => lastSize(ROWS)), pane = boot.settings.readingPane;
   const listRef = useRef<HTMLDivElement>(null);
   const wish = useWish();
 
@@ -91,12 +91,19 @@ export function MailPage() {
     setMarked(new Set()); setOpen(r.id);
     if (r.threadUnread) void act([r], { type: 'read' });
   };
+  // Without a reading pane the message covers the list; on the way back the focus returns to its row.
+  const back = () => { setOpen(null); requestAnimationFrame(() => document.getElementById(`m${open}`)?.focus()); };
   const reply = async (mode: 'reply' | 'replyAll' | 'forward') => {
     if (!current) return;
     const m = await ui.attempt(api<MessageFull>('GET', `/messages/${current.id}`));
     if (m) compose(answer(m, mode, boot));
   };
   const step = (by: number) => {
+    if (pane === 'off' && !open) {
+      const at = rows.findIndex((r) => r.id === focused()), next = rows[Math.min(Math.max(at + by, 0), rows.length - 1)];
+      document.getElementById(`m${next?.id}`)?.focus();
+      return;
+    }
     const i = rows.findIndex((r) => r.id === open), next = rows[Math.min(Math.max(i + by, 0), rows.length - 1)];
     if (next) { openRow(next); document.getElementById(`m${next.id}`)?.scrollIntoView({ block: 'nearest' }); }
   };
@@ -115,11 +122,13 @@ export function MailPage() {
       if (mod || e.altKey) return;
       if (e.key === 'ArrowDown') return run(() => step(1));
       if (e.key === 'ArrowUp') return run(() => step(-1));
-      if (e.key === 'Delete') return run(() => act(selection, { type: 'delete' }, t('Deleted')));
-      if (key === 'e') return run(() => act(selection, { type: 'archive' }, t('Archived')));
-      if (key === 'u') return run(() => act(selection, { type: 'unread' }));
-      if (key === 'm') return run(() => act(selection, { type: current?.flagged ? 'unflag' : 'flag' }));
-      if (e.key === 'Escape') { setMarked(new Set()); setOpen(null); }
+      const at = selection.length ? -1 : rows.findIndex((r) => r.id === focused()), chosen = at < 0 ? selection : [rows[at]!];
+      const leave = (a: Action, done: string) => { if (at >= 0) document.getElementById(`m${(rows[at + 1] ?? rows[at - 1])?.id}`)?.focus(); return act(chosen, a, done); };
+      if (e.key === 'Delete') return run(() => leave({ type: 'delete' }, t('Deleted')));
+      if (key === 'e') return run(() => leave({ type: 'archive' }, t('Archived')));
+      if (key === 'u') return run(() => act(chosen, { type: 'unread' }));
+      if (key === 'm') return run(() => act(chosen, { type: chosen[0]?.flagged ? 'unflag' : 'flag' }));
+      if (e.key === 'Escape') { setMarked(new Set()); if (open) back(); }
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -139,7 +148,7 @@ export function MailPage() {
   let group = '';
   const folder = 'folderId' in place && !search ? boot.folders.find((f) => f.id === place.folderId) : undefined, stored = 'q' in place && !search ? boot.searches.find((s) => s.query === place.q) : undefined;
   return (
-    <main className={`mail${open ? ' reading' : ''}`} style={{ '--list': `${width}px` } as CSSProperties}>
+    <main className={`mail pane-${pane}${open ? ' reading' : ''}${boot.settings.compactList ? ' compact' : ''}`} style={{ '--list': `${width}px`, '--rows': `${height}px` } as CSSProperties}>
       <FolderPane place={search ? null : place} onChoose={choose} editing={editing} onEdited={() => setEditing(null)} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
       <section className="list-pane" aria-label={t('Messages')}>
         {marked.size > 1 ? (
@@ -183,9 +192,9 @@ export function MailPage() {
           {rows.length >= MOST && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
         </div>
       </section>
-      <Splitter width={width} onChange={setWidth} />
+      {pane === 'bottom' ? <Splitter key="rows" size={height} range={ROWS} onChange={setHeight} flat /> : <Splitter key="list" size={width} range={LIST} onChange={setWidth} />}
       <section className="read-pane" aria-label={t('Reading pane')}>
-        {marked.size > 1 ? <Chosen rows={selection} act={act} onClear={() => setMarked(new Set())} /> : open ? <Reader id={open} key={open} act={act} summary={current} onBack={() => setOpen(null)} actions={(m) => <RowActions full={m} onGone={() => setOpen(null)} rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
+        {marked.size > 1 ? <Chosen rows={selection} act={act} onClear={() => setMarked(new Set())} /> : open ? <Reader id={open} key={open} act={act} summary={current} onBack={back} actions={(m) => <RowActions full={m} onGone={() => setOpen(null)} rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
           : <Overview onOpen={setOpen} onDrafts={() => choose({ view: 'ai' })} />}
       </section>
       {counting && <TopSenders onClose={() => setCounting(false)} />}
@@ -223,21 +232,25 @@ function ServerSearch({ q }: { q: string }) {
   );
 }
 
-const LIST = { min: 290, normal: 390, max: 620 };
-const clampList = (n: number) => Math.round(Math.min(Math.max(n, LIST.min), LIST.max));
+interface Range { min: number; normal: number; max: number; key: string }
+const LIST: Range = { min: 290, normal: 390, max: 620, key: 'list-width' }, ROWS: Range = { min: 150, normal: 320, max: 900, key: 'list-height' };
+const within = (n: number, r: Range) => Math.round(Math.min(Math.max(n, r.min), r.max));
+const lastSize = (r: Range) => within(Number(localStorage.getItem(r.key)) || r.normal, r);
+/** The message whose row has the focus. */
+const focused = () => Number(document.activeElement?.id.match(/^m(\d+)$/)?.[1]) || null;
 
-/** Between list and message: drag, arrow keys, or double-click for the normal width. */
-function Splitter({ width, onChange }: { width: number; onChange: (n: number) => void }) {
-  const from = useRef<{ x: number; width: number } | null>(null);
-  const set = (n: number) => { const next = clampList(n); onChange(next); localStorage.setItem('list-width', String(next)); };
-  const sign = () => (isRtl() ? -1 : 1);
+/** Between list and message: drag, arrow keys, or double-click for the normal size. Flat: the list is above. */
+function Splitter({ size, range, onChange, flat = false }: { size: number; range: Range; onChange: (n: number) => void; flat?: boolean }) {
+  const from = useRef<{ at: number; size: number } | null>(null);
+  const set = (n: number) => { const next = within(n, range); onChange(next); localStorage.setItem(range.key, String(next)); };
+  const sign = () => (!flat && isRtl() ? -1 : 1), at = (e: { clientX: number; clientY: number }) => (flat ? e.clientY : e.clientX);
   return (
-    <div className="splitter" role="separator" aria-orientation="vertical" aria-label={t('Messages')} aria-valuemin={LIST.min} aria-valuemax={LIST.max} aria-valuenow={width} tabIndex={0}
-      onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); from.current = { x: e.clientX, width: e.currentTarget.previousElementSibling!.getBoundingClientRect().width }; }}
-      onPointerMove={(e) => { if (from.current) set(from.current.width + (e.clientX - from.current.x) * sign()); }}
+    <div className={`splitter${flat ? ' flat' : ''}`} role="separator" aria-orientation={flat ? 'horizontal' : 'vertical'} aria-label={t('Messages')} aria-valuemin={range.min} aria-valuemax={range.max} aria-valuenow={size} tabIndex={0}
+      onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.previousElementSibling!.getBoundingClientRect(); from.current = { at: at(e), size: flat ? r.height : r.width }; }}
+      onPointerMove={(e) => { if (from.current) set(from.current.size + (at(e) - from.current.at) * sign()); }}
       onLostPointerCapture={() => { from.current = null; }}
-      onDoubleClick={() => set(LIST.normal)}
-      onKeyDown={(e) => { const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (by) { e.preventDefault(); set(width + by * sign()); } }} />
+      onDoubleClick={() => set(range.normal)}
+      onKeyDown={(e) => { const by = (flat ? { ArrowUp: -16, ArrowDown: 16 } : { ArrowLeft: -16, ArrowRight: 16 } as Record<string, number>)[e.key as 'ArrowUp']; if (by) { e.preventDefault(); e.stopPropagation(); set(size + by * sign()); } }} />
   );
 }
 
