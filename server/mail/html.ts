@@ -70,7 +70,7 @@ export function replaceTag(html: string, tag: RegExp, by: string): string {
 
 /** Small HTML to text conversion for bodies the user typed in the editor. */
 export function htmlToText(html: string): string {
-  const lines = replaceTag(dropElements(html, ['style', 'script', 'head']).replace(/\r?\n/g, ' ').replace(/<br\s{0,20}\/?>/gi, '\n'), /<li[^>]*>/gi, '\n- ')
+  const lines = replaceTag(dropElements(html, ['style', 'script', 'head']).replace(/\r?\n/g, ' ').replace(/<br(?:[\s/][^<>]{0,200})?>/gi, '\n'), /<li[^>]*>/gi, '\n- ')
     .replace(/<\/(p|div|h[1-6]|tr|ul|ol|blockquote)>/gi, '\n');
   return replaceTag(lines, /<[^>]+>/g, '')
     .replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e: string) => {
