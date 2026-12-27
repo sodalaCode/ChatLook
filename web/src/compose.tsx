@@ -206,7 +206,7 @@ export function People({ label, value, onChange, autoFocus, placeholder }: { lab
           else if (e.key === 'Backspace' && !text && value.length) onChange(value.slice(0, -1));
           else if (e.key === 'Escape' && list.length) { e.preventDefault(); e.stopPropagation(); setText(''); }
         }} />
-      {list.length > 0 && <div className="suggestions">{list.map(({ key, group, people: [a, ...more] }, i) => <button key={key} type="button" className={i === active ? 'on' : ''} onPointerDown={(e) => { e.preventDefault(); add([a!, ...more]); }}>{group ? <><span className="avatar"><Users size={15} /></span><b>{group}</b><span>{[a!, ...more].map(nameOf).join(', ')}</span></> : <><Avatar {...a!} /><b>{a!.name || a!.address}</b>{a!.name && <span>{a!.address}</span>}</>}</button>)}</div>}
+      {list.length > 0 && <div className="suggestions">{list.map(({ key, group, people: [a, ...more] }, i) => <button key={key} type="button" className={i === active ? 'on' : ''} onPointerDown={(e) => { e.preventDefault(); add([a!, ...more]); }}>{group ? <><span className="avatar many"><Users /></span><b>{group}</b><span>{[a!, ...more].map(nameOf).join(', ')}</span></> : <><Avatar {...a!} /><b>{a!.name || a!.address}</b>{a!.name && <span>{a!.address}</span>}</>}</button>)}</div>}
     </div>
   );
 }

@@ -523,8 +523,8 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
   .month-more { padding: 0; font-size: 0; line-height: 7px; } .month-more::after { content: '+'; font-size: 13px; font-weight: 650; }
 }
 /* In a long conversation the subject moves into the bar once it has scrolled away. */
-.running { flex: 1 1 0; min-width: 0; margin-inline: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font-weight: 620; opacity: 0; translate: 0 6px; pointer-events: none; transition: opacity .16s, translate .16s var(--out); } .past .running { opacity: 1; translate: 0; pointer-events: auto; }
-.reader-head { border-bottom: 1px solid transparent; transition: border-color .16s; } .past .reader-head { border-color: var(--line); } @container (max-width: 560px) { .running { visibility: hidden; margin: 0; } }
+.bar-title { flex: 1 1 0; min-width: 0; margin-inline: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font-weight: 620; opacity: 0; translate: 0 6px; pointer-events: none; transition: opacity .16s, translate .16s var(--out); } .past .bar-title { opacity: 1; translate: 0; pointer-events: auto; }
+.reader-head { border-bottom: 1px solid transparent; transition: border-color .16s; } .past .reader-head { border-color: var(--line); } @container (max-width: 560px) { .bar-title { visibility: hidden; margin: 0; } }
 /* Rows out of sight are not laid out; that keeps long lists quick. */
 .list > [role=presentation] { content-visibility: auto; contain-intrinsic-size: auto 82px; } .list .row:focus-visible { outline-offset: -2px; }
 /* agenda, birthdays, steps, plan of the day */
@@ -579,3 +579,5 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .senders li { display: flex; align-items: center; gap: 12px; padding-block: 8px; } .senders li div { flex: 1; min-width: 0; } .senders small { display: block; color: var(--soft); }
 .dock.slim { flex-wrap: wrap; } .dock.slim > span:not(.pulse) { flex: 1 1 160px; min-width: 0; } .dock .short .btn { margin: 0; } .dock .short { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
 .menu-title { display: block; padding: 6px 10px 3px; font-size: 12.5px; font-weight: 600; color: var(--soft); } .menu-list > label.menu-form { padding: 6px 10px 8px; }
+@media (min-width: 761px) { .agenda-list { gap: 0; padding: 6px 24px 30px; max-width: 980px; } .agenda-list > .block { display: grid; grid-template-columns: 190px minmax(0, 1fr); padding: 14px 0; margin: 0; } .agenda-list > .block + .block { border-top: 1px solid var(--line); } .agenda-list > .block > h2 { margin: 0; padding-top: 8px; } }
+.avatar.many { background: var(--tint); color: var(--plum); } .avatar.many svg { width: 50%; height: 50%; }
