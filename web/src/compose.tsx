@@ -32,8 +32,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   });
 
   // Every change is kept; a crash or a closed window loses nothing.
-  const save = useCallback((payload: ComposePayload) => {
-    saving.current = saving.current.then(async () => { if (closed.current) return; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload }); draftId.current = r.id; touched.current = false; }).catch(() => {});
+  const save = useCallback((payload: ComposePayload, done = false) => {
+    saving.current = saving.current.then(async () => { if (closed.current) return; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload, done }); draftId.current = r.id; touched.current = false; }).catch(() => {});
     return saving.current;
   }, []);
   useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p), 1200); return () => clearTimeout(timer); }, [p, save]);
@@ -61,7 +61,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (await send({ ...p, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
     else { closed.current = false; setBusy(false); }
   };
-  const close = async () => { if (touched.current) await save({ ...p, html: editor?.getHTML() ?? p.html }); refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved under “Drafts”')); };
+  const close = async () => { if (touched.current || draftId.current) await save(touched.current ? { ...p, html: editor?.getHTML() ?? p.html } : p, true); refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved as a draft')); };
   const discard = async () => {
     if (touched.current || draftId.current) { if (!confirm(t('Discard this message?'))) return; }
     await saving.current; closed.current = true;
@@ -72,7 +72,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (!editor || !ai.prompt.trim()) return;
     setAi({ ...ai, busy: true, note: '' });
     const signature = boot.accounts.find((a) => a.id === p.accountId)?.signature ?? '';
-    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId }));
+    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc].map((a) => a.address) }));
     if (r) { editor.commands.setContent(textToHtml(r.reply) + signature, { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: r.openQuestions.length ? t('Still open: {questions}', { questions: r.openQuestions.join(' ') }) : t('Inserted. Ctrl+Z brings back the previous text.') }); }
     else setAi((x) => ({ ...x, busy: false }));
   };

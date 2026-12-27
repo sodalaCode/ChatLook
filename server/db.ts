@@ -98,6 +98,20 @@ const MIGRATIONS = [
   CREATE VIRTUAL TABLE chunks_fts USING fts5 (name, text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
   CREATE TRIGGER chunks_fts_delete AFTER DELETE ON chunks BEGIN DELETE FROM chunks_fts WHERE rowid = old.id; END;
   `,
+  // 0.2: attachments and the whole mailbox for the AI, drafts on the server
+  `
+  ALTER TABLE messages ADD COLUMN no_ai INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE attachment_texts (attachment_id INTEGER PRIMARY KEY REFERENCES attachments ON DELETE CASCADE, text TEXT NOT NULL, error TEXT);
+  ALTER TABLE drafts ADD COLUMN message_id TEXT;
+  ALTER TABLE drafts ADD COLUMN remote_id TEXT;
+  ALTER TABLE drafts ADD COLUMN pushed_at INTEGER;
+  ALTER TABLE drafts ADD COLUMN remote_hash TEXT;
+  CREATE TABLE chat_turns (
+    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+    refs TEXT NOT NULL DEFAULT '[]', model TEXT, created_at INTEGER NOT NULL
+  );
+  CREATE INDEX chat_turns_chat ON chat_turns (chat_id, id);
+  `,
 ];
 
 export type Row = Record<string, any>;

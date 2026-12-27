@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { isRtl, LANGUAGES, language, region, t, type Language } from '../shared/i18n.ts';
-import type { Bootstrap, ComposePayload, MessageFull, Settings } from '../shared/types.ts';
+import type { Bootstrap, MessageFull, Settings } from '../shared/types.ts';
+import type { Assistant } from './ai/assistant.ts';
 import type { ClaudeEngine } from './ai/claude.ts';
 import type { Knowledge } from './ai/knowledge.ts';
 import { checkMcpUrl, listMcpTools } from './ai/mcp.ts';
@@ -11,6 +12,7 @@ import type { Db } from './db.ts';
 import { discover } from './discovery.ts';
 import type { EventBus } from './events.ts';
 import type { Automation } from './mail/automation.ts';
+import type { Drafts } from './mail/drafts.ts';
 import { textToHtml } from './mail/html.ts';
 import type { Outbox } from './mail/outbox.ts';
 import type { AccountInput, MailService } from './mail/service.ts';
@@ -21,8 +23,8 @@ import type { SettingsStore } from './settings.ts';
 import type { Updater } from './update.ts';
 
 export interface Services {
-  db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; calendar: CalendarService; pim: Pim;
-  knowledge: Knowledge; ai: AiPipeline; claude: ClaudeEngine; automation: Automation; updater: Updater;
+  db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; drafts: Drafts; calendar: CalendarService; pim: Pim;
+  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; claude: ClaudeEngine; automation: Automation; updater: Updater;
   applyLanguage: () => Promise<void>; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
@@ -64,7 +66,7 @@ const ruleShape = z.object({
 const settingsShape = z.object({
   aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
   claudeTools: z.array(line), mcpServers: z.array(z.object({ id: z.string().regex(/^[a-z0-9]{1,20}$/), label: line, url: line, enabled: z.boolean(), allowedTools: z.array(line) })),
-  aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
+  aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
@@ -75,7 +77,7 @@ const autoReplyShape = z.object({ enabled: z.boolean(), from: z.number().nullabl
 const INLINE = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i;
 
 export function registerRoutes(app: FastifyInstance, s: Services) {
-  const { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai } = s;
+  const { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant } = s;
   const full = (messageId: number): MessageFull => {
     const row = mail.store.row(messageId);
     if (!row) throw new Error(t('The message no longer exists.'));
@@ -111,6 +113,11 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
       .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8');
     return `<!doctype html><html><head><meta charset="utf-8"><style>html{overflow:hidden}body{margin:0;padding:2px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b1b1b;overflow-wrap:break-word}img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${m.html ?? textToHtml(m.text)}</body></html>`;
   });
+  app.post('/api/search', async (req) => {
+    const b = z.object({ q: line.min(1), folderId: nullableId }).parse(req.body);
+    const r = await mail.searchServer(b.q, b.folderId);
+    return { found: r.ids.length, complete: r.complete };
+  });
   app.post('/api/messages/actions', async (req) => {
     const { ids, action } = z.object({ ids: z.array(id).max(1000), action: actionShape }).parse(req.body);
     await mail.act(ids, action);
@@ -142,21 +149,19 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.post('/api/send', (req) => {
     const b = z.object({ payload: composeShape, sendAt: z.number().nullable(), draftId: nullableId }).parse(req.body);
     const out = outbox.enqueue(b.payload, b.sendAt ?? Date.now() + settings.get().undoSeconds * 1000);
-    if (b.draftId) db.run('DELETE FROM drafts WHERE id = ?', b.draftId);
+    if (b.draftId) drafts.remove(b.draftId);
     bus.emit({ type: 'mail' });
     return { id: out };
   });
   app.post('/api/outbox/:id/cancel', (req) => ({ payload: outbox.cancel(params.parse(req.params).id) }));
   app.post('/api/outbox/:id/retry', (req) => { outbox.retry(params.parse(req.params).id); return ok; });
-  app.get('/api/drafts', () => db.all('SELECT * FROM drafts ORDER BY updated_at DESC').map((r) => ({ id: r.id, updatedAt: r.updated_at, payload: JSON.parse(r.payload) as ComposePayload })));
+  app.get('/api/drafts', () => drafts.list());
   app.post('/api/drafts', (req) => {
-    const b = z.object({ id: nullableId, payload: composeShape }).parse(req.body);
-    const known = b.id && db.run('UPDATE drafts SET payload = ?, account_id = ?, updated_at = ? WHERE id = ?', JSON.stringify(b.payload), b.payload.accountId, Date.now(), b.id).changes;
-    const draftId = known ? b.id : db.run('INSERT INTO drafts (account_id, payload, updated_at) VALUES (?, ?, ?)', b.payload.accountId, JSON.stringify(b.payload), Date.now()).id;
-    if (!known) bus.emit({ type: 'mail' });
-    return { id: draftId };
+    const b = z.object({ id: nullableId, payload: composeShape, done: z.boolean().default(false) }).parse(req.body);
+    return { id: drafts.save(b.id, b.payload, b.done) };
   });
-  app.delete('/api/drafts/:id', (req) => { db.run('DELETE FROM drafts WHERE id = ?', params.parse(req.params).id); bus.emit({ type: 'mail' }); return ok; });
+  app.delete('/api/drafts/:id', (req) => { drafts.remove(params.parse(req.params).id); return ok; });
+  app.post('/api/messages/:id/draft', (req) => drafts.open(params.parse(req.params).id));
 
   // ---- categories and rules ----
   app.post('/api/categories', (req) => {
@@ -331,9 +336,13 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.patch('/api/messages/:id/ai', (req) => { ai.edit(params.parse(req.params).id, z.object({ draft: text }).parse(req.body).draft); return ok; });
   app.delete('/api/messages/:id/ai', (req) => { ai.discard(params.parse(req.params).id); return ok; });
   app.post('/api/ai/compose', (req) => {
-    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId }).parse(req.body);
-    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId);
+    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(50).default([]) }).parse(req.body);
+    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients);
   });
+  app.get('/api/ask', () => assistant.chats());
+  app.get('/api/ask/:id', (req) => assistant.turns(params.parse(req.params).id));
+  app.delete('/api/ask/:id', (req) => { assistant.remove(params.parse(req.params).id); return ok; });
+  app.post('/api/ask', (req) => { const b = z.object({ question: z.string().trim().min(1).max(4_000), chatId: nullableId }).parse(req.body); return assistant.ask(b.question, b.chatId); });
   app.get('/api/knowledge', () => knowledge.docs());
   app.post('/api/knowledge', async (req) => { const b = z.object({ name: line.min(1), contentBase64: z.string() }).parse(req.body); await knowledge.add(b.name, Buffer.from(b.contentBase64, 'base64')); return knowledge.docs(); });
   app.delete('/api/knowledge/:id', (req) => { knowledge.remove(params.parse(req.params).id); return knowledge.docs(); });

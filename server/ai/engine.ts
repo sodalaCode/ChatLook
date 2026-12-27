@@ -2,14 +2,15 @@ import type { z } from 'zod';
 import { t } from '../../shared/i18n.ts';
 import type { AiConnection, AiSource } from '../../shared/types.ts';
 
-/** A read-only function the model may call while drafting. */
+/** A read-only function the model may call while working. */
 export interface AiTool {
   name: string; description: string; schema: Record<string, unknown>;
   run(input: Record<string, unknown>): Promise<{ text: string; sources: AiSource[] }>;
 }
 
 export interface AiRequest<T> {
-  purpose: 'triage' | 'draft';
+  /** triage: small and fast. draft: may also ask the online sources. ask: sees the whole mailbox, so nothing may lead out of it. */
+  purpose: 'triage' | 'draft' | 'ask';
   system: string; user: string;
   /** JSON Schema of the answer; the reply is additionally checked with `validate`. */
   schema: Record<string, unknown>;

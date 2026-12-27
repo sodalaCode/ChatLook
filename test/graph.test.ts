@@ -189,7 +189,18 @@ class MockGraph {
       if (!f) return fail(404, 'ErrorItemNotFound');
       if (parts[4] === 'delta') return this.delta(f.id, r);
       if (parts[3] === 'messages') {
-        const [, from, to] = /receivedDateTime ge (\S+) and receivedDateTime le (\S+)/.exec(r.params.get('$filter')!)!;
+        const search = r.params.get('$search');
+        if (search) {
+          if (r.params.has('$filter') || r.params.has('$orderby')) return fail(400, 'SearchWithFilter');
+          const parts = /^"([^"]*)"$/.exec(search)![1]!.split(' AND ');
+          return this.paged([...this.messages.values()].filter((m) => m.parentFolderId === f.id && parts.every((p) => {
+            const day = /^received([<>])=(\S+)$/.exec(p);
+            if (day) return day[1] === '>' ? m.receivedDateTime.slice(0, 10) >= day[2]! : m.receivedDateTime.slice(0, 10) <= day[2]!;
+            const [, field, word] = /^(?:(\w+):)?\(?(.*?)\)?$/.exec(p)!;
+            return (field === 'subject' ? m.subject : `${m.subject} ${m.body.content}`).toLowerCase().includes(word!.toLowerCase());
+          })).sort((a, b) => b.receivedDateTime.localeCompare(a.receivedDateTime)).map((m) => this.view(m, r)), r);
+        }
+        const [, from, to] = /receivedDateTime ge (\S+) and receivedDateTime l[et] (\S+)/.exec(r.params.get('$filter')!)!;
         return this.paged([...this.messages.values()].filter((m) => m.parentFolderId === f.id && m.receivedDateTime >= from! && m.receivedDateTime <= to!)
           .sort((a, b) => b.receivedDateTime.localeCompare(a.receivedDateTime)).map((m) => this.view(m, r)), r);
       }
@@ -358,6 +369,20 @@ test('first sync: newest first in resumable pages, then only changes', async () 
   assert.deepEqual([...store.messages.keys()].sort(), ['M1', 'M2', 'M4', 'M5', 'new']);
   assert.deepEqual(store.batches[0]!.upserts!.map((u) => u.remoteId), ['new']); // flags did not cause full downloads
   assert.deepEqual(store.batches[0]!.deletes, ['M3']);
+});
+
+test('search on the server: query and dates, mail that is already here is left out', async () => {
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  for (const [i, days] of [400, 300, 200].entries()) mock.add({ id: `old${i}`, subject: `Rent ${i}`, receivedDateTime: at(days), body: { contentType: 'html', content: `<p>harbour ${i}</p>` }, isRead: i === 2 });
+  mock.add({ id: 'other', receivedDateTime: at(400) });
+  const search = async (t: object, known: string[] = [], limit = 10) => (await provider.search!('F-in', { words: [], ...t }, new Set(known), limit)).map((m) => m.subject);
+  const rent = { field: 'subject' as const, text: 'rent', exact: false }, harbour = { field: null, text: 'harbour', exact: false };
+  assert.deepEqual((await search({ words: [rent, harbour] })).sort(), ['Rent 0', 'Rent 1', 'Rent 2']);
+  assert.deepEqual(await search({ words: [rent] }, ['old2'], 1), ['Rent 1']);
+  assert.deepEqual((await search({ words: [rent], before: Date.parse(at(250)) })).sort(), ['Rent 0', 'Rent 1']);
+  assert.deepEqual(await search({ words: [rent], seen: false, after: Date.parse(at(350)) }), ['Rent 1']);
+  assert.deepEqual((await search({ after: Date.parse(at(350)) })).sort(), ['Rent 1', 'Rent 2']);
+  assert.deepEqual(await search({ words: [{ ...harbour, text: 'x" OR "harbour', exact: true }] }), []);
 });
 
 test('an expired delta token resets the folder', async () => {

@@ -1,14 +1,15 @@
 import { ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
-import type { AiInfo, AttendeeStatus, MessageFull, MessageSummary } from '../../shared/types.ts';
-import { answer, api, emptyMail, longDate, nameOf, refresh, size, textToHtml, time, useGet, when } from './api.ts';
+import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
+import { answer, api, emptyMail, longDate, nameOf, refresh, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import type { Action } from './mail.tsx';
 import { Button, IconButton, Menu, useUi } from './ui.tsx';
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
   const { boot, compose } = useApp();
+  const ui = useUi();
   const { data: thread, error } = useGet<MessageFull[]>('thread', `/messages/${id}/thread`);
   const [shown, setShown] = useState<Set<number>>(new Set([id]));
   const scroll = useRef<HTMLDivElement>(null);
@@ -29,7 +30,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
       <header className="reader-head">
         <span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span>
         <div className="reply-buttons">
-          {draft ? <Button kind="main" icon={<Pencil size={16} />} onClick={() => compose({ ...emptyMail(m.accountId), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html ?? textToHtml(m.text), relatedMessageId: m.id, forwardAttachmentIds: m.attachments.filter((a) => !a.inline).map((a) => a.id) })}>{t('Continue editing')}</Button> : <>
+          {draft ? <Button kind="main" icon={<Pencil size={16} />} onClick={async () => { const d = await ui.attempt(api<LocalDraft>('POST', `/messages/${m.id}/draft`)); if (d) compose(d.payload, d.id); }}>{t('Continue editing')}</Button> : <>
             <Button icon={<Reply size={16} />} onClick={() => compose(answer(m, 'reply', boot))}>{t('Reply')}</Button>
             {others && <IconButton label={t('Reply all')} onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
             <IconButton label={t('Forward')} onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}

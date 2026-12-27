@@ -3,7 +3,7 @@ import { t } from '../../../shared/i18n.ts';
 import type { Address } from '../../../shared/types.ts';
 import { attachmentFromMime, buildMime, parseMime, type ParsedContent } from '../../mail/mime.ts';
 import {
-  AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type RemoteMessage, type SyncBatch, type SyncContext,
+  AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type RemoteMessage, type SearchTerms, type SyncBatch, type SyncContext,
 } from '../types.ts';
 import { EwsError, isTransient, TransportError } from './errors.ts';
 import { htmlToText } from './html.ts';
@@ -226,6 +226,33 @@ export class EwsMail {
       if (!items.length || root?.attrs.IncludesLastItemInRange !== 'false') return;
       offset = Number(root.attrs.IndexedPagingOffset) || offset + items.length;
     }
+  }
+
+  /** The query language knows dates only in the format of the mailbox's own region, so those are checked here. */
+  async search(folder: string, t: SearchTerms, known: Set<string>, limit: number): Promise<RemoteMessage[]> {
+    const name = { from: 'from', to: 'to', subject: 'subject', body: 'body' } as const;
+    const words = t.words.map((w) => `${w.field ? `${name[w.field]}:` : ''}"${w.text.replace(/["\\]/g, ' ').trim()}"`);
+    if (t.attachments) words.push('hasattachment:true');
+    const states: State[] = [];
+    for (let offset = 0; states.length < limit && offset < 2_000;) {
+      const root = find(await this.#client.one(el('m:FindItem', { Traversal: 'Shallow' },
+        itemShape({ props: STATE_PROPS }),
+        el('m:IndexedPageItemView', { MaxEntriesReturned: FIND_PAGE, Offset: offset, BasePoint: 'Beginning' }),
+        // A filter and a query exclude each other.
+        words.length ? null : el('m:Restriction', null, el('t:IsGreaterThanOrEqualTo', null, field('item:DateTimeReceived'),
+          el('t:FieldURIOrConstant', null, el('t:Constant', { Value: formatDate(t.after ?? 0) })))),
+        el('m:SortOrder', null, el('t:FieldOrder', { Order: 'Descending' }, field('item:DateTimeReceived'))),
+        el('m:ParentFolderIds', null, folderId(folder)),
+        words.length ? el('m:QueryString', null, words.join(' AND ')) : null), { idempotent: true }), 'RootFolder');
+      const items = (find(root, 'Items')?.children ?? []).map(readState);
+      states.push(...items.filter((s) => s.isMail && !known.has(s.id) && s.received < (t.before ?? Infinity) && s.received >= (t.after ?? 0)
+        && (t.seen === undefined || s.seen === t.seen) && (!t.flagged || s.flagged)));
+      if (!items.length || root?.attrs.IncludesLastItemInRange !== 'false' || items.at(-1)!.received < (t.after ?? 0)) break;
+      offset = Number(root.attrs.IndexedPagingOffset) || offset + items.length;
+    }
+    const out: RemoteMessage[] = [];
+    for await (const b of this.#deliver(states.slice(0, limit), new Set())) out.push(...b.upserts ?? []);
+    return out;
   }
 
   async #changes(folder: string, syncState: string, max: number) {

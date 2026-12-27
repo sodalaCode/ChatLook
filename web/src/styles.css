@@ -274,3 +274,19 @@ input[type='color'] { width: 36px; height: 30px; padding: 2px; border: 1px solid
 [dir=rtl] :is(.row-2, .row-3) { text-align: right; }
 .hours span { white-space: nowrap; }
 @media (max-width: 1180px) { [dir=rtl] .folders:not(.open) { translate: 110% 0; } }
+/* questions to the mailbox */
+.ask { display: grid; grid-template-columns: 250px minmax(0, 1fr); overflow: hidden; }
+.chats { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; border-inline-end: 1px solid var(--line); }
+.chats ul { overflow: auto; } .chats li { display: flex; align-items: center; } .chats li > .icon-btn { width: 26px; height: 26px; opacity: 0; } .chats li:hover > .icon-btn, .chats li > .icon-btn:focus-visible { opacity: 1; }
+.chats li > button:first-child { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 10px; border-radius: 7px; font-size: 14px; } .chats li > button:first-child:hover { background: color-mix(in oklab, var(--tint) 60%, transparent); } .chats li > button[aria-current] { background: var(--tint); }
+.chats span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chats time { font-size: 12.5px; color: var(--soft); }
+.page .talk { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; gap: 0; background: var(--paper); }
+.turns { overflow: auto; padding: 28px max(24px, calc((100% - 720px) / 2)); }
+.turns article { display: grid; gap: 10px; padding-bottom: 28px; } .turns article h2 { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { white-space: pre-wrap; line-height: 1.6; overflow-wrap: anywhere; }
+.cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin: 0 1px; padding: 0 5px; border-radius: 5px; background: var(--tint); color: var(--plum); font-size: 12px; font-weight: 650; vertical-align: 2px; line-height: 1; } .cite:hover { background: var(--plum); color: var(--on-plum); }
+.cited { display: grid; gap: 1px; } .cited button { display: flex; align-items: baseline; gap: 9px; width: 100%; padding: 5px 8px; border-radius: 6px; font-size: 14px; } .cited button:hover { background: var(--tint); } .cited b { color: var(--plum); font-size: 12.5px; min-width: 12px; } .cited span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cited time { margin-inline-start: auto; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.start { display: grid; justify-items: start; gap: 12px; padding-top: 9vh; } .start > svg { color: var(--plum); } .start p { color: var(--soft); max-width: 60ch; } .start div { display: grid; gap: 6px; } .start button { padding: 8px 13px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--pane); font-size: 14.5px; } .start button:hover { background: var(--tint); }
+.talk form { display: flex; align-items: end; gap: 8px; padding: 12px max(24px, calc((100% - 720px) / 2)) 18px; } .talk textarea { flex: 1; }
+.more-hint p { margin: 0; }
+@media (max-width: 760px) { .ask { grid-template-columns: minmax(0, 1fr); } .chats { display: none; } }

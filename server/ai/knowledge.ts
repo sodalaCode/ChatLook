@@ -61,6 +61,12 @@ export function chunk(text: string): string[] {
 
 const STOP = new Set('aber alle als am an auch auf aus bei bin bis bitte da dann das dass dem den der des die dies diese dieser doch ein eine einem einen einer eines er es für haben hallo hat ich ihr ihre ihnen im in ist ja kann können mein mit nach nicht noch nur oder sehr sich sie sind so über um und uns unser unsere vom von vor war was wenn wer wie wir wird zu zum zur the and for with that this you your our are have has from will can please'.split(' '));
 
+/** Any of the words, for a full text index; null if nothing is left to look for. Prefixes instead of stemming: "Lieferzeiten" also finds "Lieferzeit". */
+export function anyWord(q: string): string | null {
+  const words = [...new Set((q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((w) => !STOP.has(w)))].slice(0, 24);
+  return words.map((w) => (w.length > 5 ? `"${w.slice(0, Math.max(5, w.length - 2))}"*` : `"${w}"`)).join(' OR ') || null;
+}
+
 export class Knowledge {
   #db: Db;
   constructor(db: Db) { this.#db = db; }
@@ -87,10 +93,8 @@ export class Knowledge {
   search(queries: string[], limit = 8): (AiSource & { text: string })[] {
     const best = new Map<number, { score: number; name: string; text: string }>();
     for (const q of queries) {
-      const words = [...new Set((q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((w) => !STOP.has(w)))].slice(0, 24);
-      if (!words.length) continue;
-      // Prefixes instead of stemming: "Lieferzeiten" also finds "Lieferzeit".
-      const match = words.map((w) => (w.length > 5 ? `"${w.slice(0, Math.max(5, w.length - 2))}"*` : `"${w}"`)).join(' OR ');
+      const match = anyWord(q);
+      if (!match) continue;
       const rows = this.#db.all(`SELECT c.id, c.text, d.name, bm25(chunks_fts, 2.0, 1.0) AS rank FROM chunks_fts
         JOIN chunks c ON c.id = chunks_fts.rowid JOIN docs d ON d.id = c.doc_id WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?`, match, limit);
       rows.forEach((r, i) => { // reciprocal rank fusion across the queries

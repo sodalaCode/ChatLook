@@ -11,13 +11,17 @@ import pkg from '../package.json' with { type: 'json' };
 import { ChatGptEngine } from './ai/chatgpt.ts';
 import { ClaudeEngine } from './ai/claude.ts';
 import type { AiEngine } from './ai/engine.ts';
+import { Assistant } from './ai/assistant.ts';
+import { AttachmentReader } from './ai/attachments.ts';
 import { Knowledge } from './ai/knowledge.ts';
+import { Mailbox } from './ai/mailbox.ts';
 import { AiPipeline } from './ai/pipeline.ts';
 import { CalendarService } from './calendar/service.ts';
 import { Db } from './db.ts';
 import { fillDemo } from './demo.ts';
 import { EventBus } from './events.ts';
 import { Automation } from './mail/automation.ts';
+import { Drafts } from './mail/drafts.ts';
 import { Outbox } from './mail/outbox.ts';
 import { MailService } from './mail/service.ts';
 import { MailStore } from './mail/store.ts';
@@ -65,13 +69,17 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const store = new MailStore(db);
   const mail = new MailService(db, box, settings, bus, store);
   const outbox = new Outbox(db, mail, bus);
+  const drafts = new Drafts(db, mail, outbox, bus);
   const calendar = new CalendarService(db, mail, outbox, bus);
   const pim = new Pim(db, mail, bus);
   const automation = new Automation(db, mail, outbox);
   const knowledge = new Knowledge(db);
   const claude = new ClaudeEngine(settings, opts.dataDir);
   const engines: Record<'chatgpt' | 'claude', AiEngine> = { chatgpt: new ChatGptEngine(settings, { openExternal, ...opts.chatgpt }), claude };
-  const ai = new AiPipeline(db, mail, settings, bus, knowledge, engines);
+  const files = new AttachmentReader(db, mail);
+  const mailbox = new Mailbox(db, mail, calendar, pim, settings, files, knowledge);
+  const ai = new AiPipeline(db, mail, settings, bus, knowledge, files, mailbox, engines);
+  const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
   ai.busy = (from, to) => calendar.busy(from, to);
 
   const updater = new Updater(VERSION, opts.dataDir, settings, bus, { ...opts.updates, auto: !!opts.updates?.auto && !opts.demo });
@@ -121,7 +129,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
@@ -133,7 +141,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   port = (app.server.address() as AddressInfo).port;
 
   if (opts.demo) fillDemo(db, store, settings);
-  mail.start(); outbox.start(); ai.start(); updater.start();
+  mail.start(); outbox.start(); drafts.start(); ai.start(); updater.start();
   const tick = () => {
     try {
       for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: t('Snoozed message'), body: m.subject || t('(No subject)'), messageId: m.id });
@@ -153,6 +161,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
       await app.close();
       await updater.stop();
       await outbox.stop();
+      await drafts.stop();
       await mail.stop();
       db.close();
     })()),

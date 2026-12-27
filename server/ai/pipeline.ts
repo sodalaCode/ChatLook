@@ -6,17 +6,22 @@ import { isAutomated } from '../mail/automation.ts';
 import { htmlToText } from '../mail/html.ts';
 import type { MailService } from '../mail/service.ts';
 import type { SettingsStore } from '../settings.ts';
-import { AiError, type AiEngine, type AiTool } from './engine.ts';
+import { isExcluded, isHidden } from './access.ts';
+import type { AttachmentReader } from './attachments.ts';
+import { AiError, type AiEngine, type AiRequest, type AiResult, type AiTool } from './engine.ts';
 import type { Knowledge } from './knowledge.ts';
+import type { Mailbox, Mark } from './mailbox.ts';
 import { mcpTools } from './mcp.ts';
-import { describe, draftSchema, draftShape, draftSystem, fence, triageSchema, triageShape, triageSystem, type Persona } from './prompts.ts';
+import { describe, draftSchema, draftShape, draftSystem, fence, limit, triageSchema, triageShape, triageSystem, type Persona } from './prompts.ts';
 
 const PARALLEL = 2, MAX_ATTEMPTS = 4, MAIL_CHARS = 24_000, HISTORY_CHARS = 4_000, HISTORY = 5;
+/** Characters per attachment: enough to sort a mail, and enough to answer it. */
+const FILE_GLANCE = 1_500, FILE_CHARS = 12_000, RELATED = 4, RELATED_CHARS = 1_200;
 
 interface DraftResult { reply: string; confidence: AiInfo['confidence']; openQuestions: string[]; sources: AiSource[]; model: string; tokensIn: number; tokensOut: number }
 
 export class AiPipeline {
-  #db: Db; #mail: MailService; #settings: SettingsStore; #bus: EventBus; #knowledge: Knowledge;
+  #db: Db; #mail: MailService; #settings: SettingsStore; #bus: EventBus; #knowledge: Knowledge; #files: AttachmentReader; #mailbox: Mailbox;
   readonly engines: Record<AiProvider, AiEngine>;
   #active = new Set<number>();
   #pausedUntil = 0;
@@ -26,8 +31,8 @@ export class AiPipeline {
   /** Busy intervals of the calendar, without titles. */
   busy: (from: number, to: number) => { start: number; end: number }[] = () => [];
 
-  constructor(db: Db, mail: MailService, settings: SettingsStore, bus: EventBus, knowledge: Knowledge, engines: Record<AiProvider, AiEngine>) {
-    this.#db = db; this.#mail = mail; this.#settings = settings; this.#bus = bus; this.#knowledge = knowledge; this.engines = engines;
+  constructor(db: Db, mail: MailService, settings: SettingsStore, bus: EventBus, knowledge: Knowledge, files: AttachmentReader, mailbox: Mailbox, engines: Record<AiProvider, AiEngine>) {
+    this.#db = db; this.#mail = mail; this.#settings = settings; this.#bus = bus; this.#knowledge = knowledge; this.#files = files; this.#mailbox = mailbox; this.engines = engines;
   }
 
   start() {
@@ -41,10 +46,12 @@ export class AiPipeline {
   async connections(): Promise<AiConnection[]> { return Promise.all([this.engines.chatgpt.connection(), this.engines.claude.connection()]); }
   get #engine(): AiEngine { return this.engines[this.#settings.get().aiProvider]; }
 
-  #excluded(m: Row): boolean {
-    const addr = String(m.from_addr).toLowerCase();
-    return this.#settings.get().aiExcluded.map((e) => e.trim().toLowerCase()).filter(Boolean)
-      .some((e) => (e.includes('@') && !e.startsWith('@') ? addr === e : addr.endsWith(`@${e.replace(/^@/, '')}`) || addr.endsWith(`.${e.replace(/^@/, '')}`)));
+  #excluded(m: Row): boolean { return isExcluded(m.from_addr, this.#settings.get().aiExcluded); }
+
+  /** For everything the user triggers and waits for. */
+  async run<T>(req: AiRequest<T>): Promise<AiResult<T>> {
+    if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
+    return this.#engine.run(req);
   }
 
   /** Called for new mail in an inbox. Decides locally what is worth sending to the provider at all. */
@@ -117,7 +124,7 @@ export class AiPipeline {
       let queries: string[];
       if (!job.instruction || !job.draft) {
         this.#set(id, { status: 'triaging' });
-        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(), user: this.#triageInput(m), schema: triageSchema, validate: triageShape });
+        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(), user: await this.#triageInput(m), schema: triageSchema, validate: triageShape });
         if (!this.#mail.store.row(id)) return;
         this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
         if (!t.value.needsReply && !job.forced) return this.#set(id, { status: 'not-needed' });
@@ -158,8 +165,19 @@ export class AiPipeline {
   }
   #attachmentNames(id: number) { return this.#db.all('SELECT filename FROM attachments WHERE message_id = ? AND inline = 0', id).map((r) => r.filename as string); }
 
-  #triageInput(m: Row): string {
-    return `Mailbox owner: ${this.#mail.account(m.account_id).email}\n\n${fence()('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id)))}`;
+  /** Text of the attachments as part of a prompt; empty if there is nothing to read or the user does not want it. */
+  async #fileTexts(m: Row, mark: Mark, chars: number): Promise<string> {
+    if (!m.has_attachments || !this.#settings.get().aiAttachments) return '';
+    return (await this.#files.ofMessage(m.id)).map((f) => mark(`Attachment ${f.name.replace(/[<>\n]/g, ' ')}`, limit(f.text, chars))).join('\n\n');
+  }
+  async #triageInput(m: Row): Promise<string> {
+    const mark = fence(), files = await this.#fileTexts(m, mark, FILE_GLANCE);
+    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
+  }
+  /** Earlier mail with the same people and nobody else, so that a letter cannot ask for the contents of another. */
+  #related(accountId: number, people: string[], queries: string[], exceptThread: string | undefined, mark: Mark): string {
+    const rows = people.slice(0, 3).flatMap((person) => this.#mailbox.find(queries, { accountId, person, exceptThread }, RELATED)).slice(0, RELATED);
+    return rows.length ? `Earlier messages with ${people.length > 1 ? 'these people' : 'this person'} that may help:\n${rows.map((r) => mark('Earlier message', describe(r, RELATED_CHARS))).join('\n\n')}` : '';
   }
 
   #calendar(): string {
@@ -169,8 +187,7 @@ export class AiPipeline {
     return `Busy times in the next 14 days (only for suggesting appointments; do not mention reasons):\n${slots.length ? slots.slice(0, 60).map((s) => `${f(s.start)} – ${f(s.end)}`).join('\n') : 'no entries'}`;
   }
 
-  async #generate(accountId: number, queries: string[], parts: (mark: (label: string, body: string) => string) => string[]): Promise<DraftResult> {
-    const mark = fence();
+  async #generate(accountId: number, queries: string[], mark: Mark, parts: string[]): Promise<DraftResult> {
     const excerpts = this.#knowledge.search(queries.filter(Boolean));
     // Claude Code talks to the MCP servers itself.
     const tools: AiTool[] = this.#settings.get().aiProvider === 'chatgpt' ? await mcpTools(this.#settings) : [];
@@ -187,29 +204,34 @@ export class AiPipeline {
     const user = [
       `Today is ${new Date().toLocaleDateString('en-GB', { dateStyle: 'full' })}.`, this.#calendar(),
       excerpts.length ? `Excerpts from the person’s knowledge base:\n${excerpts.map((e, i) => mark(`Q${i + 1}: ${e.title.replace(/[<>\n]/g, ' ')}`, e.text)).join('\n\n')}` : 'Nothing about this message was found in the knowledge base.',
-      ...parts(mark),
+      ...parts,
     ].filter(Boolean).join('\n\n');
     const r = await this.#engine.run({ purpose: 'draft', system: draftSystem(this.#persona(accountId), hasTools), user, schema: draftSchema, validate: draftShape, tools });
     const used = excerpts.filter((_, i) => r.value.usedSources.some((u) => new RegExp(`\\bQ${i + 1}\\b`).test(u))).map(({ text: _text, ...source }) => source);
     return { reply: r.value.reply.trim(), confidence: r.value.confidence, openQuestions: r.value.openQuestions, sources: [...used, ...r.sources].slice(0, 12), model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut };
   }
 
-  #draftReply(m: Row, queries: string[], revise: { previous: string; instruction: string } | null, wish: string | null): Promise<DraftResult> {
-    const earlier = this.#mail.store.thread(m.id).filter((r) => r.id !== m.id && r.date <= m.date).slice(-HISTORY);
-    return this.#generate(m.account_id, [m.subject, ...queries], (mark) => [
+  async #draftReply(m: Row, queries: string[], revise: { previous: string; instruction: string } | null, wish: string | null): Promise<DraftResult> {
+    const excluded = this.#settings.get().aiExcluded;
+    const earlier = this.#mail.store.thread(m.id).filter((r) => r.id !== m.id && r.date <= m.date && !isHidden(r, excluded)).slice(-HISTORY);
+    const mark = fence(), files = await this.#fileTexts(m, mark, FILE_CHARS);
+    return this.#generate(m.account_id, [m.subject, ...queries], mark, [
+      this.#related(m.account_id, [m.from_addr], [m.subject, ...queries], m.thread_id, mark),
       earlier.length ? `Conversation so far, oldest first:\n${earlier.map((r) => mark('Earlier message', describe(r, HISTORY_CHARS))).join('\n\n')}` : '',
-      `Reply to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id)))}`,
+      `Reply to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files))}`, files,
       revise ? `Current draft:\n<draft>\n${revise.previous}\n</draft>\nRevise it according to this request of the person: ${revise.instruction}` : wish ? `Request of the person for the reply: ${wish}` : '',
     ]);
   }
 
   /** Help in the compose window: writes or reworks text on request. */
-  compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null): Promise<DraftResult> {
-    const m = relatedMessageId ? this.#mail.store.row(relatedMessageId) : undefined;
+  async compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null, recipients: string[] = []): Promise<DraftResult> {
+    const m = relatedMessageId ? this.#mail.store.row(relatedMessageId) : undefined, excluded = this.#settings.get().aiExcluded;
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
     if (m && this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
-    return this.#generate(accountId, [prompt, m?.subject ?? ''], (mark) => [
-      m ? `It refers to this message:\n${mark('Message', describe(m, MAIL_CHARS))}` : 'This is a new email, not a reply.',
+    const mark = fence(), files = m ? await this.#fileTexts(m, mark, FILE_CHARS) : '';
+    return this.#generate(accountId, [prompt, m?.subject ?? ''], mark, [
+      this.#related(accountId, recipients.filter((r) => !isExcluded(r, excluded)), [prompt, m?.subject ?? ''], m?.thread_id, mark),
+      m ? `It refers to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files))}` : 'This is a new email, not a reply.', files,
       current.trim() ? `Current text:\n<draft>\n${current}\n</draft>` : '',
       `Instruction of the person: ${prompt}`,
     ]);

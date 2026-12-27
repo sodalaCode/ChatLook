@@ -5,7 +5,7 @@ import type { SecretBox } from './secrets.ts';
 const DEFAULTS: Omit<Settings, 'hasGoogleClientSecret' | 'hasGithubToken' | 'mcpServers'> = {
   aiEnabled: false, aiAuto: true, aiProvider: 'chatgpt',
   chatgptModel: '', claudeModel: 'opus', claudeTriageModel: 'haiku', claudeTools: [],
-  aiAboutMe: '', aiStyle: '', aiExcluded: [], aiCalendarContext: true, aiDailyLimit: 100,
+  aiAboutMe: '', aiStyle: '', aiExcluded: [], aiCalendarContext: true, aiAttachments: true, aiDailyLimit: 100,
   undoSeconds: 10, syncDays: 90, loadRemoteImages: false, theme: 'system', language: 'system',
   microsoftClientId: process.env.CHATLOOK_MS_CLIENT_ID ?? '', microsoftTenant: 'common',
   googleClientId: process.env.CHATLOOK_GOOGLE_CLIENT_ID ?? '',

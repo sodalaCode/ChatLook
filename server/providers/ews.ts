@@ -30,6 +30,7 @@ export function createEwsProvider(opts: EwsOptions, tuning: Partial<Tuning> = {}
     deleteFolder: (id) => folders.remove(id),
 
     sync: (folder, ctx) => mail.sync(folder, ctx),
+    search: (folder, terms, known, limit) => mail.search(folder, terms, known, limit),
     setFlags: (_folder, ids, flags) => mail.setFlags(ids, flags),
     setCategories: (_folder, id, categories) => mail.setCategories(id, categories),
     move: (_folder, ids, target) => mail.move(ids, target),

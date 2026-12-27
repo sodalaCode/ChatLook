@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n.ts';
 import type { Account, AccountKind, AuthKind, AutoReply, FolderRole } from '../../shared/types.ts';
-import type { Db, Row } from '../db.ts';
+import { marks, type Db, type Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { createTokenSource, type OAuthClient, type OAuthTokens } from '../oauth.ts';
 import { createDemoProvider } from '../providers/demo.ts';
@@ -10,7 +10,7 @@ import { createImapProvider } from '../providers/imap.ts';
 import { AuthError, type Provider } from '../providers/types.ts';
 import type { SecretBox } from '../secrets.ts';
 import type { SettingsStore } from '../settings.ts';
-import type { MailStore } from './store.ts';
+import { parseSearch, type MailStore } from './store.ts';
 
 export interface AccountConfig {
   imapHost: string; imapPort: number; imapSecure: boolean;
@@ -35,6 +35,7 @@ interface Runtime {
 const NONE = { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false };
 const FULL_SYNC_MS = 3 * 60_000;
 const ORDER: FolderRole[] = ['inbox', 'sent', 'drafts', 'archive'];
+const SERVER_SEARCH = { perFolder: 50, total: 200, ms: 45_000 };
 const FIRST_RUN_AI = { days: 2, max: 15 };
 
 export class MailService {
@@ -247,6 +248,37 @@ export class MailService {
     if (arrived.length) await this.onArrival(arrived, false);
   }
 
+  // ---- searching on the server ----
+  /** Looks for mail that is not on this computer and stores what it finds, so that it can be opened like any other. */
+  async searchServer(q: string, folderId: number | null = null): Promise<{ ids: number[]; complete: boolean }> {
+    const terms = parseSearch(q), ids: number[] = [], stopAt = Date.now() + SERVER_SEARCH.ms;
+    if (!terms.words.length && terms.before === undefined && terms.after === undefined) throw new Error(t('Please enter a search term or a period.'));
+    let complete = true;
+    const errors: string[] = [];
+    await Promise.all(this.#db.all('SELECT id FROM accounts').map(async ({ id: accountId }) => {
+      const search = this.#live.get(accountId)?.provider.search;
+      if (!search) return;
+      const rank = (r: Row) => { const i = ORDER.indexOf(r.role); return i < 0 ? 99 : i; };
+      const folders = this.#db.all('SELECT * FROM folders WHERE account_id = ?', accountId)
+        .filter((f) => (folderId ? f.id === folderId : !['trash', 'junk', 'drafts', 'outbox'].includes(f.role))).sort((a, b) => rank(a) - rank(b));
+      const next = async (): Promise<void> => {
+        const f = folders.shift();
+        if (!f) return;
+        if (Date.now() > stopAt || ids.length >= SERVER_SEARCH.total) { complete = false; return; }
+        try {
+          const found = await search(f.remote_id, terms, this.store.knownRemoteIds(f.id), SERVER_SEARCH.perFolder);
+          if (found.length >= SERVER_SEARCH.perFolder) complete = false;
+          if (this.#db.get('SELECT 1 FROM folders WHERE id = ?', f.id)) this.#db.tx(() => { for (const m of found) { const id = this.store.upsert(accountId, f.id, m); if (id) ids.push(id); } });
+        } catch (e) { errors.push((e as Error).message); complete = false; }
+        return next();
+      };
+      await Promise.all([next(), next(), next()]);
+    }));
+    if (!ids.length && errors.length) throw new Error(t('Searching the server failed: {error}', { error: errors[0]! }));
+    if (ids.length) this.#bus.emit({ type: 'mail' });
+    return { ids: ids.sort((a, b) => this.store.row(b)!.date - this.store.row(a)!.date), complete };
+  }
+
   // ---- actions ----
   async act(ids: number[], action: MessageAction): Promise<void> {
     const groups = new Map<number, Row[]>();
@@ -265,6 +297,8 @@ export class MailService {
       await provider.setFlags(folder.remote_id, remote, { [column]: on });
       this.#db.tx(() => rows.forEach((r) => this.#db.run(`UPDATE messages SET ${column} = ? WHERE id = ?`, Number(on), r.id)));
     };
+    // Whoever deletes or files a draft does not want to find its local copy again.
+    if (folder.role === 'drafts' && ['delete', 'archive', 'junk', 'move'].includes(action.type)) this.#db.run(`DELETE FROM drafts WHERE account_id = ? AND remote_id IN (${marks(remote)})`, folder.account_id, ...remote);
     switch (action.type) {
       case 'read': return flag('seen', true);
       case 'unread': return flag('seen', false);

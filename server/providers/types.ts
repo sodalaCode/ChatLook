@@ -63,6 +63,12 @@ export interface SyncContext {
   known: () => Set<string>;
 }
 
+/** A search in the language of the search field, taken apart. All parts have to apply. */
+export interface SearchTerms {
+  words: { field: 'from' | 'to' | 'subject' | 'body' | null; text: string; exact: boolean }[];
+  attachments?: boolean; seen?: boolean; flagged?: boolean; before?: number; after?: number;
+}
+
 export interface OutgoingMail {
   from: Address; to: Address[]; cc: Address[]; bcc: Address[]; replyTo?: Address[];
   subject: string; html: string; text: string;
@@ -106,6 +112,9 @@ export interface Provider {
 
   /** Yields newest mail first on the initial sync. */
   sync(folderRemoteId: string, ctx: SyncContext): AsyncGenerator<SyncBatch>;
+
+  /** Searches one folder on the server, newest first, and returns only mail that is not in `known`. */
+  search?(folderRemoteId: string, terms: SearchTerms, known: Set<string>, limit: number): Promise<RemoteMessage[]>;
 
   setFlags(folderRemoteId: string, ids: string[], flags: { seen?: boolean; flagged?: boolean; answered?: boolean }): Promise<void>;
   setCategories?(folderRemoteId: string, id: string, categories: string[]): Promise<void>;

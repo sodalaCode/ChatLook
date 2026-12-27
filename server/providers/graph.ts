@@ -28,7 +28,7 @@ export function createGraphProvider(opts: {
     async renameFolder(id, name) { await client.send('PATCH', folder(id), { json: { displayName: name } }); },
     async deleteFolder(id) { await client.send('DELETE', folder(id)); },
 
-    sync: createMessageReader(client, opts.email),
+    ...createMessageReader(client, opts.email),
 
     // Messages are addressed by immutable id, so the folder does not matter.
     setFlags: (_folder, ids, flags) => setFlags(client, ids, flags),

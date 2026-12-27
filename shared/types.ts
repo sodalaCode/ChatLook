@@ -124,6 +124,12 @@ export interface ComposePayload {
 
 export interface LocalDraft { id: number; updatedAt: number; payload: ComposePayload }
 
+/** A mail the AI refers to in an answer. */
+export interface MailRef { id: number; from: string; subject: string; date: number; gone?: boolean }
+/** One question to the mailbox and its answer. The text marks its sources as [M12]. */
+export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; model: string | null; createdAt: number }
+export interface ChatInfo { id: number; title: string; updatedAt: number }
+
 export interface OutboxItem {
   id: number; sendAt: number; status: 'queued' | 'sending' | 'failed' | 'uncertain';
   error: string | null; subject: string; to: Address[];
@@ -219,6 +225,7 @@ export interface Settings {
   aiStyle: string;                 // tone and rules
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
+  aiAttachments: boolean;          // hand over the text of attachments
   aiDailyLimit: number;
   undoSeconds: number;
   syncDays: number;

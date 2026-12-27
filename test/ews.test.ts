@@ -40,7 +40,7 @@ const ORDER: Record<string, string[]> = {
   GetFolder: ['FolderShape', 'FolderIds'], FindFolder: ['FolderShape', 'IndexedPageFolderView', 'Restriction', 'ParentFolderIds'],
   CreateFolder: ['ParentFolderId', 'Folders'], UpdateFolder: ['FolderChanges'], DeleteFolder: ['FolderIds'], FolderChange: ['FolderId', 'Updates'],
   Folder: ['FolderId', 'ParentFolderId', 'FolderClass', 'DisplayName'],
-  FindItem: ['ItemShape', 'IndexedPageItemView', 'CalendarView', 'Restriction', 'SortOrder', 'ParentFolderIds'], GetItem: ['ItemShape', 'ItemIds'],
+  FindItem: ['ItemShape', 'IndexedPageItemView', 'CalendarView', 'Restriction', 'SortOrder', 'ParentFolderIds', 'QueryString'], GetItem: ['ItemShape', 'ItemIds'],
   SyncFolderItems: ['ItemShape', 'SyncFolderId', 'SyncState', 'Ignore', 'MaxChangesReturned', 'SyncScope'],
   CreateItem: ['SavedItemFolderId', 'Items'], UpdateItem: ['SavedItemFolderId', 'ItemChanges'], DeleteItem: ['ItemIds'], ItemChange: ['ItemId', 'Updates'],
   MoveItem: ['ToFolderId', 'ItemIds', 'ReturnNewItemIds'], GetAttachment: ['AttachmentShape', 'AttachmentIds'],
@@ -333,6 +333,14 @@ class MockExchange {
       items = items.filter((i) => this.prop(i.id, 'CalendarItemType') !== 'RecurringMaster')
         .filter((i) => Date.parse(this.prop(i.id, 'Start')) < to && Date.parse(this.prop(i.id, 'End')) > from);
       return root(items.slice(0, max), { TotalItemsInView: items.length, IncludesLastItemInRange: items.length <= max });
+    }
+    const query = find(r, 'QueryString')?.text;
+    if (query !== undefined) {
+      if (find(r, 'Restriction')) return [this.error('FindItem', 'ErrorInvalidOperation')];
+      items = items.filter((i) => query.split(' AND ').every((q) => {
+        const [, field, value] = /^(?:(\w+):)?"?(.*?)"?$/.exec(q)!, all = field === 'subject' ? this.prop(i.id, 'Subject') : Buffer.from(this.prop(i.id, 'MimeContent'), 'base64').toString();
+        return field === 'hasattachment' ? /attachment;/.test(all) : all.toLowerCase().includes(value!.toLowerCase());
+      }));
     }
     const since = Date.parse(find(r, 'Restriction', 'IsGreaterThanOrEqualTo', 'FieldURIOrConstant', 'Constant')?.attrs.Value ?? '1970-01-01T00:00:00Z');
     items = items.filter((i) => !(Date.parse(this.prop(i.id, 'DateTimeReceived')) < since))
@@ -697,6 +705,21 @@ test('First sync: newest first, time window, content and properties', async () =
   mock.log = [];
   await store.sync(provider);
   assert.deepEqual(mock.log.map((h) => h.op), ['SyncFolderItems']);
+  clean(mock);
+});
+
+test('Search on the server: query and dates, mail that is already here is left out', async () => {
+  const { mock, provider } = await setup();
+  const day = 86_400_000, ids = [400, 300, 200].map((d, i) => mock.mail('inbox', { subject: `Rent ${i}`, body: i === 1 ? 'the harbour "contract"' : 'harbour', received: NOW - d * day, read: i === 2 }));
+  mock.mail('inbox', { subject: 'Other', received: NOW - 400 * day });
+  const search = async (t: object, known: string[] = [], limit = 10) => (await provider.search!('inbox', { words: [], ...t }, new Set(known), limit)).map((m) => m.subject);
+  const rent = { field: 'subject' as const, text: 'rent', exact: false }, harbour = { field: null, text: 'harbour', exact: false };
+  assert.deepEqual(await search({ words: [rent, harbour] }), ['Rent 2', 'Rent 1', 'Rent 0']);
+  assert.deepEqual(await search({ words: [rent] }, [ids[2]!], 1), ['Rent 1']);
+  assert.deepEqual(await search({ words: [rent], before: NOW - 250 * day }), ['Rent 1', 'Rent 0']);
+  assert.deepEqual(await search({ words: [rent], seen: false, after: NOW - 350 * day }), ['Rent 1']);
+  assert.deepEqual(await search({ after: NOW - 350 * day }), ['Rent 2', 'Rent 1']);
+  assert.deepEqual(await search({ words: [{ ...harbour, text: 'the harbour" OR "x', exact: true }] }), []); // cannot break out of the quotes
   clean(mock);
 });
 

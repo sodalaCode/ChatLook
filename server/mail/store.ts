@@ -3,7 +3,7 @@ import type {
   Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary,
 } from '../../shared/types.ts';
 import { marks, type Db, type Row } from '../db.ts';
-import type { FlagUpdate, RemoteFolder, RemoteMessage } from '../providers/types.ts';
+import type { FlagUpdate, RemoteFolder, RemoteMessage, SearchTerms } from '../providers/types.ts';
 import { cleanHtml, hasRemoteImages } from './html.ts';
 
 const PALETTE = ['#c2410c', '#b45309', '#4d7c0f', '#0f766e', '#0369a1', '#4338ca', '#7e22ce', '#be185d'];
@@ -21,6 +21,9 @@ export type MessageQuery = {
   folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai'; categoryId?: number;
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
 };
+
+/** Drafts that are not (yet) in the drafts folder; the others are found there. */
+export const UNSEEN_DRAFT = 'NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = d.account_id AND m.remote_id = d.remote_id)';
 
 export class MailStore {
   #db: Db;
@@ -219,7 +222,7 @@ export class MailStore {
       flagged: n(`SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE flagged = 1 AND f.role IS NOT 'trash'`),
       snoozed: n('SELECT COUNT(*) n FROM messages WHERE snoozed_until IS NOT NULL'),
       aiReady: n(`SELECT COUNT(*) n FROM ai JOIN messages m ON m.id = ai.message_id JOIN folders f ON f.id = m.folder_id WHERE ai.status = 'ready' AND f.role IS NOT 'trash'`),
-      outbox: n('SELECT COUNT(*) n FROM outbox'), drafts: n('SELECT COUNT(*) n FROM drafts'),
+      outbox: n('SELECT COUNT(*) n FROM outbox'), drafts: n(`SELECT COUNT(*) n FROM drafts d WHERE ${UNSEEN_DRAFT}`),
     };
   }
 
@@ -242,26 +245,36 @@ export class MailStore {
 }
 
 const ftsQuote = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const COLUMN = { from: 'sender', to: 'recipients', subject: 'subject', body: 'body' } as const;
+const FIELD: Record<string, keyof typeof COLUMN> = { von: 'from', from: 'from', an: 'to', to: 'to', betreff: 'subject', subject: 'subject', text: 'body' };
 
 /** Supports from: to: subject: text: has:attachment is:unread|read|flagged before:2026-01-31 after:2026-01-01 "exact phrase", and the German names of these. */
-export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
-  const out: { sql: string; args: (string | number)[] }[] = [];
-  const fts: string[] = [];
-  const columns: Record<string, string> = { von: 'sender', from: 'sender', an: 'recipients', to: 'recipients', betreff: 'subject', subject: 'subject', text: 'body' };
+export function parseSearch(input: string): SearchTerms {
+  const out: SearchTerms = { words: [] };
   for (const [, key = '', quoted, bare] of input.matchAll(/(?:(\p{L}+):)?(?:"([^"]*)"|(\S+))/gu)) {
     const k = key.toLowerCase(), value = quoted ?? bare ?? '';
     const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`).getTime() : NaN;
-    if (['hat', 'has'].includes(k) && /^(anlage|anhang|attachment)/i.test(value)) out.push({ sql: 'm.has_attachments = 1', args: [] });
-    else if (['ist', 'is'].includes(k) && /^(un)?(gelesen|read)$/i.test(value)) out.push({ sql: 'm.seen = ?', args: [/^un/i.test(value) ? 0 : 1] });
-    else if (['ist', 'is'].includes(k) && /^(markiert|flagged)$/i.test(value)) out.push({ sql: 'm.flagged = 1', args: [] });
-    else if (['vor', 'before'].includes(k) && !Number.isNaN(day)) out.push({ sql: 'm.date < ?', args: [day] });
-    else if (['nach', 'after'].includes(k) && !Number.isNaN(day)) out.push({ sql: 'm.date >= ?', args: [day] });
+    if (['hat', 'has'].includes(k) && /^(anlage|anhang|attachment)/i.test(value)) out.attachments = true;
+    else if (['ist', 'is'].includes(k) && /^(un)?(gelesen|read)$/i.test(value)) out.seen = !/^un/i.test(value);
+    else if (['ist', 'is'].includes(k) && /^(markiert|flagged)$/i.test(value)) out.flagged = true;
+    else if (['vor', 'before'].includes(k) && !Number.isNaN(day)) out.before = day;
+    else if (['nach', 'after'].includes(k) && !Number.isNaN(day)) out.after = day;
     else {
-      const text = columns[k] || !key ? value : `${key}:${value}`;
-      if (!/[\p{L}\p{N}]/u.test(text)) continue;
-      fts.push(`${columns[k] ? `${columns[k]} : ` : ''}${ftsQuote(text)}${quoted === undefined ? '*' : ''}`);
+      const field = Object.hasOwn(FIELD, k) ? FIELD[k]! : null, text = field || !key ? value : `${key}:${value}`;
+      if (/[\p{L}\p{N}]/u.test(text)) out.words.push({ field, text, exact: quoted !== undefined });
     }
   }
+  return out;
+}
+
+export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
+  const t = parseSearch(input), out: { sql: string; args: (string | number)[] }[] = [];
+  if (t.attachments) out.push({ sql: 'm.has_attachments = 1', args: [] });
+  if (t.seen !== undefined) out.push({ sql: 'm.seen = ?', args: [Number(t.seen)] });
+  if (t.flagged) out.push({ sql: 'm.flagged = 1', args: [] });
+  if (t.before !== undefined) out.push({ sql: 'm.date < ?', args: [t.before] });
+  if (t.after !== undefined) out.push({ sql: 'm.date >= ?', args: [t.after] });
+  const fts = t.words.map((w) => `${w.field ? `${COLUMN[w.field]} : ` : ''}${ftsQuote(w.text)}${w.exact ? '' : '*'}`);
   if (fts.length) out.push({ sql: 'm.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)', args: [fts.join(' AND ')] });
   return out;
 }

@@ -48,7 +48,7 @@ export class Automation {
         const order = ['noAi', 'category', 'markRead', 'flag', 'move', 'delete'];
         for (const a of [...rule.actions].sort((x, y) => order.indexOf(x.type) - order.indexOf(y.type))) {
           try {
-            if (a.type === 'noAi') noAi.add(id);
+            if (a.type === 'noAi') { noAi.add(id); this.#db.run('UPDATE messages SET no_ai = 1 WHERE id = ?', id); }
             if (a.type === 'category') await this.#mail.act([id], { type: 'category', categoryId: this.#mail.store.categoryId(a.value) });
             if (a.type === 'markRead') await this.#mail.act([id], { type: 'read' });
             if (a.type === 'flag') await this.#mail.act([id], { type: 'flag' });

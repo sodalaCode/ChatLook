@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
+import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import type { ComposePayload, MessageSummary } from '../shared/types.ts';
 import { app, until } from './support/app.ts';
@@ -30,6 +31,13 @@ before(async () => {
   const up = (port: number) => until(`Port ${port}`, () => new Promise<boolean>((ok) => { const s = connect(port, '127.0.0.1', () => { s.destroy(); ok(true); }).on('error', () => ok(false)); }), 30_000);
   await up(IMAP); await up(SMTP);
   await send('Already there before');
+  const c = new ImapFlow({ host: '127.0.0.1', port: IMAP, secure: false, doSTARTTLS: false, auth: { user: 'anna', pass: 's3cret' }, logger: false });
+  await c.connect();
+  const old = new Date(Date.now() - 400 * 86_400_000);
+  for (const [subject, body] of [['Contract with the harbour', 'The rent is 900 euros.'], ['Something else', 'No rent here.']]) {
+    await c.append('INBOX', `From: Otto <otto@company.test>\r\nTo: anna@company.test\r\nSubject: ${subject}\r\nMessage-ID: <${subject!.length}@old>\r\nDate: ${old.toUTCString()}\r\n\r\n${body}\r\n`, [], old);
+  }
+  await c.logout();
   [anna, otto] = await Promise.all([app(), app()]);
   await Promise.all([anna, otto].map((a) => a.api('PATCH', '/settings', { undoSeconds: 0 })));
   await anna.api('POST', '/accounts', account('anna'));
@@ -115,4 +123,46 @@ test('Rules, automatic reply and meeting invitation', { skip }, async () => {
   const range = `from=${Date.UTC(2030, 4, 6)}&to=${Date.UTC(2030, 4, 7)}`;
   assert.equal((await anna.api('GET', `/calendar?${range}`))[0].myStatus, 'accepted');
   await until('acceptance at the organizer', async () => (await otto.api('GET', `/calendar?${range}`))[0].attendees[0].status === 'accepted');
+});
+
+test('IMAP: older messages are found on the server and stay, although they are outside the sync period', { skip }, async () => {
+  await anna.api('POST', '/sync');
+  assert.equal((await list(anna, 'inbox')()).some((m) => /harbour/.test(m.subject)), false);
+  await assert.rejects(anna.api('POST', '/search', { q: 'has:attachment', folderId: null }), /search term/);
+  const r = await anna.api('POST', '/search', { q: 'subject:harbour rent before:2099-01-01', folderId: null });
+  assert.deepEqual(r, { found: 1, complete: true });
+  const m = await find(anna, 'inbox', /harbour/);
+  assert.equal((await anna.api('GET', `/messages/${m.id}`)).text.trim(), 'The rent is 900 euros.');
+  await anna.api('POST', '/sync');
+  assert.ok(await find(anna, 'inbox', /harbour/));
+  assert.equal((await anna.api('POST', '/search', { q: 'harbour', folderId: null })).found, 0);
+});
+
+test('Drafts: visible on other devices, changes there win, sending removes them', { skip }, async () => {
+  const id = (await anna.boot()).accounts[0]!.id;
+  await anna.api('POST', '/folders', { type: 'create', accountId: id, parentId: null, name: 'Drafts' });
+  const payload = mail(id, { to: [{ name: '', address: 'otto@company.test' }], subject: 'Begun', html: '<p>First version</p>', attachments: [{ filename: 'plan.txt', contentType: 'text/plain', contentBase64: Buffer.from('plan').toString('base64') }] });
+  const draft = await anna.api('POST', '/drafts', { id: null, payload, done: true });
+  await find(anna, 'drafts', /Begun/);
+  await until('no second entry', async () => (await anna.api('GET', '/drafts')).length === 0);
+  await anna.api('POST', '/drafts', { id: draft.id, payload: { ...payload, html: '<p>Second version</p>' }, done: true });
+  await until('replaced', async () => { const all = (await list(anna, 'drafts')()).filter((m) => /Begun/.test(m.subject)); return all.length === 1 && /Second/.test(all[0]!.snippet); }, 5_000);
+  // Opening it here continues the same draft.
+  assert.equal((await anna.api('POST', `/messages/${(await find(anna, 'drafts', /Begun/)).id}/draft`)).id, draft.id);
+
+  const second = await app();
+  try {
+    await second.api('PATCH', '/settings', { undoSeconds: 0 });
+    await second.api('POST', '/accounts', account('anna'));
+    const there = await find(second, 'drafts', /Begun/);
+    const opened = await second.api('POST', `/messages/${there.id}/draft`);
+    assert.match(opened.payload.html, /Second version/);
+    assert.equal(Buffer.from(opened.payload.attachments[0].contentBase64, 'base64').toString(), 'plan');
+    await second.api('POST', '/drafts', { id: opened.id, payload: { ...opened.payload, html: '<p>Third version</p>' }, done: true });
+    const changed = await until('change arrives', async () => { await anna.api('POST', '/sync'); const all = (await list(anna, 'drafts')()).filter((m) => /Begun/.test(m.subject)); return all.length === 1 && /Third/.test(all[0]!.snippet) ? all[0] : null; });
+    assert.match((await anna.api('POST', `/messages/${changed.id}/draft`)).payload.html, /Third version/);
+    await second.api('POST', '/send', { payload: { ...opened.payload, accountId: (await second.boot()).accounts[0]!.id, html: '<p>Third version</p>' }, sendAt: null, draftId: opened.id });
+    await find(otto, 'inbox', /Begun/);
+    await until('gone', async () => { await anna.api('POST', '/sync'); return !(await list(anna, 'drafts')()).some((m) => /Begun/.test(m.subject)); });
+  } finally { await second.stop(); }
 });
