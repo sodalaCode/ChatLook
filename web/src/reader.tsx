@@ -1,4 +1,4 @@
-import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles, Video } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
@@ -6,6 +6,7 @@ import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FIL
 import { useApp } from './app.tsx';
 import { darken, replaceBlocked } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
+import { FileNotes, FileSummary, Notes } from './notes.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx';
@@ -24,6 +25,8 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const unseen = m && !m.seen && !summary;
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
+  // Whoever goes on to another message does not want to hear this one any longer.
+  useEffect(() => () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); }, []);
   if (error && !m) return <article className="reader"><header className="reader-head"><span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span></header><Failed error={error} refetch={refetch} /></article>;
   // The list already knows subject and sender, so they stand there at once.
   if (!thread || !m) return (
@@ -56,7 +59,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
       </header>
       <div className="reader-scroll" ref={scroll} onScroll={(e) => { const h = e.currentTarget.querySelector('h1'); setPast(!!h && e.currentTarget.scrollTop > h.offsetTop + h.offsetHeight - e.currentTarget.offsetTop); }}>
         <h1 className="subject" dir="auto">{m.subject || t('(No subject)')}</h1>
-        {withAi?.ai?.summary && <p className="summary"><Sparkles size={15} aria-label={t('Summary by the AI')} /><span dir="auto">{withAi.ai.summary}</span></p>}
+        <Notes m={m} thread={thread} short={withAi?.ai?.summary} />
         <Suggestions list={thread.flatMap((x) => x.suggestions)} onMoved={onBack} />
         {thread.map((x) => <MessageView key={x.id} m={x} open={shown.has(x.id)} single={thread.length === 1} onToggle={() => setShown((s) => { const n = new Set(s); if (!n.delete(x.id)) n.add(x.id); return n; })} />)}
       </div>
@@ -71,7 +74,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
   const fileList = files.length > 0 && <ul className="files">{files.map((a) => {
     const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
-    return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
+    return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}{m.smime !== 'sealed' && <FileSummary file={a} />}</li>;
   })}</ul>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><Avatar {...m.from} /><b>{nameOf(m.from)}</b><span dir="auto">{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
@@ -90,6 +93,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
       {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul></div></div>}
       {m.invite && <Invite m={m} />}
       {!m.smime && fileList}
+      <FileNotes files={files} />
       {m.smime ? <Smime m={m}>{(inner) => (!inner ? m.smime === 'sealed' ? null : <>{fileList}{body}</> : inner.html ? <HtmlBody key="checked" checked m={{ ...m, hasRemoteImages: inner.hasRemoteImages }} /> : <div className="text-body"><Linked text={inner.text} /></div>)}</Smime> : body}
     </section>
   );
@@ -120,7 +124,8 @@ function useDark(theme: string): boolean {
 /** HTML mail is a document of its own without scripts; the frame is only sized and its links are watched from here. */
 function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the signature was made for. */ checked?: boolean }) {
   const { boot, compose } = useApp();
-  const [images, setImages] = useState(boot.settings.loadRemoteImages);
+  const ui = useUi();
+  const [images, setImages] = useState(boot.settings.loadRemoteImages || (m.senderLists.includes('images') && !m.warnings.length));
   const [height, setHeight] = useState(120);
   const ref = useRef<HTMLIFrameElement>(null);
   const observer = useRef<ResizeObserver>(undefined);
@@ -149,7 +154,7 @@ function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the si
   };
   return (
     <>
-      {m.hasRemoteImages && !images && <p className="notice"><Image size={16} /><span>{t('External images are blocked. Loading them tells the sender that you are opening the message.')}</span><button type="button" onClick={() => setImages(true)}>{t('Load images')}</button></p>}
+      {m.hasRemoteImages && !images && <p className="notice"><Image size={16} /><span>{t('External images are blocked. Loading them tells the sender that you are opening the message.')}</span><button type="button" onClick={() => setImages(true)}>{t('Load images')}</button>{!m.warnings.length && <button type="button" onClick={() => { setImages(true); void ui.attempt(api('PUT', '/senders', { address: m.from.address, list: 'images', on: true })).then(() => refresh('thread')); }}>{t('Always for this sender')}</button>}</p>}
       <iframe key={String(dark)} ref={ref} className={`html-body${adapted ? ' dark' : ''}`} title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body?${checked ? 'checked=1&' : ''}${images ? 'images=1' : ''}`} style={{ height }} onLoad={onLoad} />
     </>
   );
@@ -167,6 +172,7 @@ function Invite({ m }: { m: MessageFull }) {
     <div className={`invite${off ? ' off' : ''}`}>
       <span className="leaf" aria-hidden><i>{day({ month: 'short' })}</i><b>{day({ day: 'numeric' })}</b></span>
       <div><b dir="auto">{i.title || t('Event')}</b><span><Clock size={14} aria-hidden />{day({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{!i.allDay && `, ${time(i.start)} – ${time(i.end)}`}{i.recurring && `, ${t('recurring')}`}</span>{i.location && <span dir="auto"><MapPin size={14} aria-hidden />{i.location}</span>}</div>
+      {i.join && i.end > Date.now() && !off && !m.warnings.length && <a className="btn plain" href={i.join} target="_blank" rel="noreferrer"><Video size={16} />{t('Join')}</a>}
       {i.method === 'REQUEST' ? <div className="invite-actions">{i.myStatus && i.myStatus !== 'needs-action' && <span className={`chip ${i.myStatus}`}>{t(STATUS[i.myStatus])}</span>}
         <Button kind={i.myStatus ? 'plain' : 'main'} disabled={busy} onClick={() => void respond('accepted')}>{t('Accept')}</Button><Button disabled={busy} onClick={() => void respond('tentative')}>{t('Maybe')}</Button><Button disabled={busy} onClick={() => void respond('declined')}>{t('Decline')}</Button></div>
         : <span className="chip">{i.method === 'CANCEL' ? t('Event cancelled') : i.method === 'REPLY' ? t('Reply to an invitation') : t('Event')}</span>}
