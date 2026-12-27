@@ -658,3 +658,6 @@ input:not(:focus) { text-overflow: ellipsis; }
 }
 .avatar.none { background: var(--fill); color: var(--soft); } .row .who.soft { color: var(--soft); } .row-3:empty { display: none; }
 .page.alone { padding: 0; margin: 0 var(--gap) var(--gap); overflow: hidden; } .alone > .read-pane { display: block; height: 100%; border-radius: 0; box-shadow: none; }
+.own-font .prose { font-family: var(--mail-font); font-size: var(--mail-size); }
+.mentions { position: fixed; inset: auto; width: 340px; margin: 0; border: 0; color: var(--ink); animation: appear .12s; } .prose a[href^='mailto:'] { text-decoration: none; }
+.mentions button { min-width: 0; } .mentions b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; } .mentions span:not(.avatar) { white-space: nowrap; }

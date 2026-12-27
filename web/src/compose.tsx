@@ -3,11 +3,13 @@ import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, M
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
+import { MAIL_FONTS } from '../../shared/mailfont.ts';
 import { replySignature, splitSignature } from '../../shared/signature.ts';
 import { AdviceMenu } from './advice.tsx';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { EXTENSIONS, insertPictures, isPicture, Toolbar } from './editor.tsx';
+import { Mentions } from './mention.tsx';
 import { MessageView, REMIND } from './reader.tsx';
 import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
 import { Avatar, Button, Check, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
@@ -54,10 +56,12 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   }, [sender, names]);
   const sign = p.sign ?? (boot.settings.smimeSign && !!ready?.own);
 
+  const mention = useRef<(e: KeyboardEvent) => boolean>(() => false);
   const editor = useEditor({
     extensions: EXTENSIONS, content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
     textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' },
       // A copied picture goes into the text. Office programs add one to copied text as well; there the text counts.
+      handleKeyDown: (_view, e) => mention.current(e),
       handlePaste: (_view, e) => { const list = [...e.clipboardData?.files ?? []]; if (!list.length || e.clipboardData!.getData('text/plain').trim()) return false; place.current(list); return true; } },
     onUpdate: ({ editor: e }) => change({ html: e.getHTML() }),
   });
@@ -144,13 +148,14 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         {copies && <><div className="line"><span>Cc</span><People label="Cc" value={p.cc} onChange={(cc) => change({ cc })} /></div><div className="line"><span>{t('Bcc')}</span><People label={t('Bcc')} value={p.bcc} onChange={(bcc) => change({ bcc })} /></div></>}
         <label className="line title"><input value={p.subject} placeholder={t('Subject')} aria-label={t('Subject')} dir="auto" onChange={(e) => change({ subject: e.target.value })} /></label>
       </div>
-      <div className="compose-scroll">
+      <div className={`compose-scroll${boot.settings.mailFont || boot.settings.mailSize ? ' own-font' : ''}`} style={{ '--mail-font': MAIL_FONTS[boot.settings.mailFont], '--mail-size': boot.settings.mailSize ? `${boot.settings.mailSize}pt` : '15px' } as React.CSSProperties}>
         {/* The empty space below the signature belongs to the text: a click there does not start behind the signature. */}
         <EditorContent editor={editor} onMouseDown={(e) => {
           const last = editor?.view.dom.lastElementChild, { text, signature } = splitSignature(editor?.getHTML() ?? '', account);
           if (e.button || !last || !signature || e.clientY <= last.getBoundingClientRect().bottom || new DOMParser().parseFromString(text, 'text/html').body.textContent?.trim()) return;
           e.preventDefault(); editor!.commands.focus('start');
         }} />
+        {editor && <Mentions editor={editor} people={[...p.to, ...p.cc]} keys={mention} onPick={(a) => { const { to, cc, bcc } = latest.current; if (![...to, ...cc, ...bcc].some((x) => x.address.toLowerCase() === a.address.toLowerCase())) change({ to: [...to, a] }); }} />}
         {pair ? <label className="check inline quote"><input type="checkbox" checked={p.includeQuote} onChange={(e) => change({ includeQuote: e.target.checked })} /><span>{t('Include the original message')}</span></label> : source && p.mode !== 'new' && <details className="quote"><summary><input type="checkbox" checked={p.includeQuote} aria-label={t('Include the original message')} onClick={(e) => e.stopPropagation()} onChange={(e) => change({ includeQuote: e.target.checked })} />{t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}</summary><div>{source.text.slice(0, 6000)}</div></details>}
       </div>
       {(p.attachments.length > 0 || forwarded.length > 0) && <ul className="files">

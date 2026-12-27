@@ -6,7 +6,7 @@ const DEFAULTS: Omit<Settings, 'hasGoogleClientSecret' | 'hasGithubToken' | 'mcp
   aiEnabled: false, aiAuto: true, aiProvider: 'chatgpt',
   chatgptModel: '', claudeModel: 'opus', claudeTriageModel: 'haiku', claudeTools: [],
   aiAboutMe: '', aiStyle: '', aiLearnedStyle: '', aiCheckSending: false, aiExcluded: [], aiCalendarContext: true, aiAttachments: true, aiSuggestions: true, aiBriefAt: '', aiFollowUps: true, aiDailyLimit: 100,
-  smimeSign: false, undoSeconds: 10, syncDays: 90, loadRemoteImages: false, theme: 'system', accent: 'plum', readingPane: 'right', compactList: false, language: 'system',
+  smimeSign: false, undoSeconds: 10, syncDays: 90, loadRemoteImages: false, theme: 'system', accent: 'plum', mailFont: '', mailSize: 0, readingPane: 'right', compactList: false, language: 'system',
   microsoftClientId: process.env.CHATLOOK_MS_CLIENT_ID ?? '', microsoftTenant: 'common',
   googleClientId: process.env.CHATLOOK_GOOGLE_CLIENT_ID ?? '',
   markRead: 'now', afterMove: 'next', defaultAccount: null, conversations: true, focusedInbox: true, showBirthdays: true, secondZone: '', notifyMail: 'all', quietFrom: '', quietUntil: '',

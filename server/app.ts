@@ -86,7 +86,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const store = new MailStore(db);
   store.sortOld();
   const mail = new MailService(db, box, settings, bus, store);
-  const outbox = new Outbox(db, mail, bus);
+  const outbox = new Outbox(db, mail, bus, settings);
   const drafts = new Drafts(db, mail, outbox, bus);
   const calendar = new CalendarService(db, mail, outbox, bus);
   const pim = new Pim(db, mail, bus);
