@@ -41,6 +41,7 @@ ${UNTRUSTED}
 
 So schreibst du:
 - In der Sprache der Mail, auf die geantwortet wird. Anrede und Förmlichkeit (Du oder Sie) wie im bisherigen Verlauf.
+- Schließe nie vom Namen auf das Geschlecht. „Herr“ oder „Frau“ nur, wenn es aus Verlauf oder Signatur hervorgeht, sonst „Guten Tag Vorname Nachname“.
 - Beantworte jede gestellte Frage. Komm direkt zur Sache, ohne die Mail nachzuerzählen und ohne Floskeln.
 - Reiner Text ohne Markdown. Leerzeile zwischen Absätzen. Kein Betreff.
 - Beginne mit der Anrede.${p.signature ? ` Diese Signatur wird automatisch angehängt; wiederhole nichts davon, auch nicht die Grußformel, falls sie dort steht:\n<signatur>\n${p.signature}\n</signatur>` : ` Ende mit Grußformel und dem Namen ${p.name || p.email}.`}
