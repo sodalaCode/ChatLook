@@ -525,3 +525,5 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 /* In a long conversation the subject moves into the bar once it has scrolled away. */
 .running { flex: 1 1 0; min-width: 0; margin-inline: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font-weight: 620; opacity: 0; translate: 0 6px; pointer-events: none; transition: opacity .16s, translate .16s var(--out); } .past .running { opacity: 1; translate: 0; pointer-events: auto; }
 .reader-head { border-bottom: 1px solid transparent; transition: border-color .16s; } .past .reader-head { border-color: var(--line); } @container (max-width: 560px) { .running { visibility: hidden; margin: 0; } }
+/* Rows out of sight are not laid out; that keeps long lists quick. */
+.list > [role=presentation] { content-visibility: auto; contain-intrinsic-size: auto 82px; } .list .row:focus-visible { outline-offset: -2px; }

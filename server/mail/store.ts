@@ -186,7 +186,7 @@ export class MailStore {
           SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
       ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY date DESC, id DESC LIMIT ?`,
-      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 200));
+      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000));
     return rows.map((r) => {
       const ai = this.ai(r.id);
       return {
