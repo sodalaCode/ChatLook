@@ -355,6 +355,8 @@ export interface Settings {
   syncDays: number;
   loadRemoteImages: boolean;
   theme: 'system' | 'light' | 'dark';
+  readingPane: 'right' | 'bottom' | 'off'; // where a message opens; off: in place of the list
+  compactList: boolean;            // one or two lines per message
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;

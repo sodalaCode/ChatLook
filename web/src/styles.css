@@ -582,3 +582,23 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 @media (min-width: 761px) { .agenda-list { gap: 0; padding: 6px 24px 30px; max-width: 980px; } .agenda-list > .block { display: grid; grid-template-columns: 190px minmax(0, 1fr); padding: 14px 0; margin: 0; } .agenda-list > .block + .block { border-top: 1px solid var(--line); } .agenda-list > .block > h2 { margin: 0; padding-top: 8px; } }
 .avatar.many { background: var(--tint); color: var(--plum); } .avatar.many svg { width: 50%; height: 50%; }
 .dock.slim > span:first-child { flex: 1 1 200px; } .dock.slim > .btn { flex: none; margin-inline: 0; } .dock.slim > .menu, .dock.slim > .icon-btn { margin-inline-start: 0; }
+/* reading pane below or off, compact list */
+.splitter.flat { cursor: row-resize; } .splitter.flat::before { inset: -3px 0; } .splitter.flat::after { inset: 2px calc(50% - 22px); }
+@media (min-width: 761px) {
+  .mail.pane-bottom { grid-template: min(var(--rows), 60%) var(--gap) minmax(0, 1fr) / 234px minmax(0, 1fr); } .pane-bottom > .folders { grid-row: 1 / 4; } .pane-bottom > :is(.list-pane, .splitter, .read-pane) { grid-column: 2; }
+  .mail.pane-off { grid-template-columns: 234px minmax(0, 1fr); } .pane-off > .splitter, .pane-off:not(.reading) > .read-pane, .pane-off.reading > .list-pane { display: none; } .pane-off .only-small { display: block; }
+}
+@media (min-width: 761px) and (max-width: 1180px) { .mail.pane-bottom, .mail.pane-off { grid-template-columns: minmax(0, 1fr); } .pane-bottom > :is(.list-pane, .splitter, .read-pane) { grid-column: 1; } }
+.mail .list { container: list / inline-size; }
+.compact .row { padding: 6px 12px 7px; } .compact .row .avatar { width: 28px; height: 28px; font-size: 12.5px; margin: 0; } .compact .row.faced { align-items: center; } .compact .row.unread::before { top: calc(50% - 3px); } .compact .row-hover { inset-block: 4px; align-items: center; }
+.compact .row-main { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; } .compact .row-1 { flex: 1 0 100%; } .compact .row-2 { flex: 1 1 0; } .compact .row-3 { display: none; } .compact .row-4 { flex: none; flex-wrap: nowrap; margin: 0; } .compact .row-4 .chip { min-height: 0; padding-block: 0; font-size: 12px; }
+.compact .list > [role=presentation] { contain-intrinsic-size: auto 54px; }
+@container list (max-width: 559px) { .compact .row-4 .chip:has(.swatch) { gap: 0; padding: 0; background: none; font-size: 0; } }
+@container list (min-width: 560px) {
+  .compact .row { padding-block: 4px; } .compact .row .avatar { width: 26px; height: 26px; font-size: 12px; } .compact .row-main { flex-wrap: nowrap; column-gap: 10px; } .compact .row-1 { display: contents; }
+  .compact .who { flex: 0 0 clamp(130px, 20%, 210px); } .compact .row-2 { flex: 0 1 auto; max-width: 48%; } .compact .row-3 { display: block; flex: 1 1 0; min-width: 0; } .compact .row-4 { order: 1; } .compact .row-1 svg { order: 2; margin-inline-start: -4px; } .compact .row-1 time { order: 3; flex: none; min-width: 66px; text-align: end; }
+}
+.preview.plan { height: 84px; } .plan > span { position: static; display: block; padding: 0; background: none; } .preview.plan { display: grid; gap: 5px; padding: 12px; background: var(--desk); } .plan.right { grid-template-columns: 38% 1fr; } .plan.bottom { grid-template-rows: 1fr 1fr; } .plan > span { overflow: hidden; border-radius: 6px; background: var(--paper); } .plan > span:first-child { display: grid; align-content: start; gap: 5px; padding: 7px; }
+.plan.off > span:last-child { display: none; } .preview.plan i { height: 4px; grid-row: auto; border-radius: 2px; background: var(--fill); } .preview.plan i:first-child { background: color-mix(in oklab, var(--plum) 45%, transparent); } .preview.plan.rows i { height: 16px; border-radius: 4px; } .preview.plan.dense i { height: 5px; } .plan > span + span { clip-path: none; }
+.preview.plan > span:first-child { grid-template: none; } @media (min-width: 761px) { .pane-bottom .dock:not(.slim) { max-height: calc(100% - 60px); } .pane-bottom .dock-scroll { min-height: 0; } }
+@media (min-width: 900px) { .mail:is(.pane-bottom, .pane-off) .parts { align-self: center; margin-top: -43px; } }
