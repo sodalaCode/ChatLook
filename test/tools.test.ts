@@ -423,3 +423,13 @@ test('people who are nearly always written to together', async () => {
     assert.deepEqual(await ask('Ann@t.example'), ['ben']); assert.deepEqual(await ask('ann@t.example', 'ben@t.example'), []); assert.deepEqual(await ask('cid@t.example'), []);
   } finally { await t.stop(); }
 });
+
+test('the most important first', async () => {
+  const t = await demo(() => ({ json: {} }));
+  try {
+    const rank = (m: MessageSummary) => (m.flagged ? 0 : m.answered ? 2 : m.importance === 'high' ? 0 : m.ai && m.ai.status !== 'skipped' ? { high: 0, normal: 1, low: 2 }[m.ai.priority ?? 'normal'] : 1);
+    const list = await t.api<MessageSummary[]>('GET', '/messages?view=inbox&sort=important'), ranks = list.map(rank);
+    assert.equal(list.length, (await t.api<MessageSummary[]>('GET', '/messages?view=inbox')).length);
+    assert.deepEqual(ranks, [...ranks].sort()); assert.ok(new Set(ranks).size > 1);
+  } finally { await t.stop(); }
+});

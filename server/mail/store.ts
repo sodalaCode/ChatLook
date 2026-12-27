@@ -27,7 +27,7 @@ export type MessageQuery = {
   folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai' | 'important'; categoryId?: number;
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
   /** One half of the inbox. */
-  part?: 'focused' | 'other'; sort?: 'newest' | 'oldest' | 'from' | 'subject';
+  part?: 'focused' | 'other'; sort?: 'newest' | 'oldest' | 'important' | 'from' | 'subject';
   /** One line per message instead of one per conversation. */
   single?: boolean;
 };
@@ -38,7 +38,9 @@ export type MessageQuery = {
  */
 export const OTHER = `(CASE COALESCE((SELECT s.list FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list IN ('focused', 'other') ORDER BY s.address LIKE '@%' LIMIT 1), '') WHEN 'focused' THEN 0 WHEN 'other' THEN 1
   ELSE CASE WHEN m.flagged THEN 0 ELSE COALESCE((SELECT CASE WHEN ai.priority = 'high' OR ai.status = 'ready' THEN 0 WHEN ai.priority = 'low' THEN 1 END FROM ai WHERE ai.message_id = m.id), m.bulk, 0) END END)`;
-const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
+/** What the AI found out while sorting the mail in, and what is marked anyway. What is answered can wait. The list says the same in `rankOf`. */
+const RANK = `CASE WHEN m.flagged = 1 THEN 0 WHEN m.answered = 1 THEN 2 WHEN m.importance = 'high' THEN 0 ELSE COALESCE((SELECT CASE ai.priority WHEN 'high' THEN 0 WHEN 'low' THEN 2 END FROM ai WHERE ai.message_id = m.id AND ai.status <> 'skipped'), 1) END`;
+const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', important: 'rank, date DESC, id DESC', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
 const TYPES: Record<string, string> = { pdf: '%.pdf', word: '%.doc%|%.odt|%.rtf', table: '%.xls%|%.csv|%.ods', slides: '%.ppt%|%.odp', image: '%.png|%.jp%g|%.gif|%.webp|%.heic|%.svg|%.tif%' };
 
 /** Drafts that are not (yet) in the drafts folder; the others are found there. */
@@ -228,7 +230,7 @@ export class MailStore {
     // The numbers of a conversation are collected for the lines that are shown only: in the first step, a long one would be put together once for each of its messages.
     const rows = this.#db.all(`
       WITH hits AS MATERIALIZED (
-        SELECT m.id, m.date, m.account_id, m.thread_id, m.folder_id${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
+        SELECT m.id, m.date, m.account_id, m.thread_id, m.folder_id${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : sort === 'important' ? `, ${RANK} AS rank` : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
           COUNT(*) OVER (PARTITION BY ${group}) AS thread_count,
           SUM(m.seen = 0) OVER (PARTITION BY ${group}) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY ${group}) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
