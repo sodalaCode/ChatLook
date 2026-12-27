@@ -92,7 +92,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
     const ids = s.db.all('SELECT id FROM messages WHERE folder_id = ? ORDER BY date', f.id).map((r) => r.id as number);
     async function* parts() {
       for (const m of ids) {
-        const row = mail.store.row(m), source = row && await mail.source(row);
+        const row = mail.store.row(m), source = row && await mail.source(row).catch(() => mail.source(row)); // a second try before the whole file fails
         if (row && source) yield toMbox(source, String(row.from_addr), row.date);
       }
     }
