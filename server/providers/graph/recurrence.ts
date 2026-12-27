@@ -1,4 +1,5 @@
 // RRULE <-> Graph patternedRecurrence. Graph knows six patterns; anything beyond them is refused, not approximated.
+import { t } from '../../../shared/i18n.ts';
 import { addDays, epochToWall, wallToEpoch } from './zones.ts';
 
 export interface GraphRecurrence {
@@ -17,7 +18,7 @@ const INDEX: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4
 const indexName = (n: number) => Object.keys(INDEX).find((k) => INDEX[k] === n);
 const code = (day: string) => CODES[DAYS.indexOf(day.toLowerCase())]!;
 
-const unsupported = () => new Error('Diese Wiederholungsregel wird von Microsoft 365 nicht unterstützt.');
+const unsupported = () => new Error(t('Microsoft 365 does not support this recurrence.'));
 
 export function toGraphRecurrence(rrule: string, start: SeriesStart): GraphRecurrence {
   const rule = new Map(rrule.replace(/^RRULE:/i, '').split(';').filter(Boolean).map((part) => {

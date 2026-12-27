@@ -1,7 +1,8 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-export const PORTABLE_FOLDER = 'ChatLook-Daten';
+/** The second name comes from versions up to 0.1.3. */
+const PORTABLE_FOLDERS = ['ChatLook-Data', 'ChatLook-Daten'];
 
 export interface PathInput {
   platform: NodeJS.Platform;
@@ -10,7 +11,7 @@ export interface PathInput {
   packaged: boolean;
 }
 
-/** Ordner, in dem die Datei liegt, die der Benutzer tatsächlich angeklickt hat. */
+/** Folder of the file that the user actually clicked. */
 export function launchFolder({ platform, env, execPath, packaged }: PathInput): string | undefined {
   if (platform === 'win32') return env.PORTABLE_EXECUTABLE_DIR || (packaged ? dirname(execPath) : undefined);
   if (platform === 'linux') return env.APPIMAGE ? dirname(env.APPIMAGE) : (packaged ? dirname(execPath) : undefined);
@@ -21,24 +22,28 @@ export function launchFolder({ platform, env, execPath, packaged }: PathInput): 
   return undefined;
 }
 
-/** Datenordner des portablen Modus, falls neben der Programmdatei ein beschreibbarer Ordner „ChatLook-Daten“ liegt. */
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Data folder of portable mode, if there is a writable folder “ChatLook-Data” next to the program file. */
 export function portableDataDir(input: PathInput): string | undefined {
   const folder = launchFolder(input);
   if (!folder) return undefined;
-  const dir = join(folder, PORTABLE_FOLDER);
-  try {
-    if (!statSync(dir).isDirectory()) return undefined;
-  } catch {
-    return undefined;
-  }
-  accessSync(dir, constants.W_OK); // schreibgeschützt: lieber ein klarer Fehler als Daten an unerwarteter Stelle
+  const dir = PORTABLE_FOLDERS.map((name) => join(folder, name)).find(isFolder);
+  if (!dir) return undefined;
+  accessSync(dir, constants.W_OK); // write-protected: better a clear error than data in an unexpected place
   return dir;
 }
 
 export interface Flags {
   demo: boolean;
   smokeTest?: string;
-  /** Nur zusammen mit smokeTest: Adresse, die beim Prüfen der Update-Funktion GitHub ersetzt. */
+  /** Only together with smokeTest: address that replaces GitHub when testing the update function. */
   smokeUpdate?: string;
   dataDir?: string;
   hidden: boolean;

@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
+import { t } from '../shared/i18n.ts';
 const MIGRATIONS = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -111,7 +112,7 @@ export class Db {
     this.raw = new DatabaseSync(file);
     this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA recursive_triggers = ON;');
     const { user_version } = this.get('PRAGMA user_version')!;
-    if (user_version > MIGRATIONS.length) throw new Error('Die Datenbank stammt von einer neueren ChatLook-Version.');
+    if (user_version > MIGRATIONS.length) throw new Error(t('The database comes from a newer version of ChatLook.'));
     for (let v = user_version; v < MIGRATIONS.length; v++) {
       this.tx(() => { this.raw.exec(MIGRATIONS[v]!); this.raw.exec(`PRAGMA user_version = ${v + 1}`); });
     }

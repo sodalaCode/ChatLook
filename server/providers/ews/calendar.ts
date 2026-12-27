@@ -1,3 +1,4 @@
+import { t } from '../../../shared/i18n.ts';
 import type { Address, Attendee, AttendeeStatus, EventInput, EventScope } from '../../../shared/types.ts';
 import type { RemoteEvent } from '../types.ts';
 import { EwsError, isTransient } from './errors.ts';
@@ -73,7 +74,7 @@ function timesOf(e: EventInput): { start: string; end: string; startUtc: number;
   let end = e.allDay ? e.end.slice(0, 10) : e.end;
   if (e.allDay && end <= start) end = addDays(start, 1);
   const startUtc = wallToUtc(start, e.tz), endUtc = wallToUtc(end, e.tz);
-  if (endUtc < startUtc) throw new Error('Das Ende des Termins liegt vor dem Beginn.');
+  if (endUtc < startUtc) throw new Error(t('The event ends before it starts.'));
   return { start, end, startUtc, endUtc, zone: windowsZone(e.tz) };
 }
 
@@ -249,7 +250,7 @@ export class EwsCalendar {
 
   async respond(inviteId: string, answer: 'accepted' | 'tentative' | 'declined', comment: string): Promise<void> {
     const invite = itemOf(await this.#client.one(getItem([itemId(inviteId)], {}), { idempotent: true }));
-    if (invite?.name !== 'MeetingRequest') throw new Error('Diese Nachricht enthält keine Einladung, die beantwortet werden kann.');
+    if (invite?.name !== 'MeetingRequest') throw new Error(t('This message contains no invitation that can be answered.'));
     const element = { accepted: 'AcceptItem', tentative: 'TentativelyAcceptItem', declined: 'DeclineItem' }[answer];
     await this.#client.one(el('m:CreateItem', { MessageDisposition: 'SendAndSaveCopy' },
       el('m:SavedItemFolderId', null, wellKnown('sentitems')),

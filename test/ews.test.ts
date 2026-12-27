@@ -68,19 +68,19 @@ function checkSchema(node: XmlNode, parent?: XmlNode): void {
   // The text of an automatic reply is called Message as well.
   const order = parent?.name.endsWith('Reply') ? undefined : ORDER[node.name];
   if (order) {
-    assert.equal(node.text.trim(), '', `Schema: Text in <${node.name}>`);
+    assert.equal(node.text.trim(), '', `Schema: text in <${node.name}>`);
     let at = 0;
     for (const c of node.children) {
       const i = order.indexOf(c.name, at);
-      assert.ok(i >= 0, `Schema: <${c.name}> an falscher Stelle in <${node.name}>`);
+      assert.ok(i >= 0, `Schema: <${c.name}> in the wrong place in <${node.name}>`);
       at = i;
     }
   }
-  for (const a of REQUIRED[node.name] ?? []) assert.ok(node.attrs[a], `Schema: ${node.name}@${a} fehlt`);
+  for (const a of REQUIRED[node.name] ?? []) assert.ok(node.attrs[a], `Schema: ${node.name}@${a} is missing`);
   if (node.name === 'SetItemField') {
     const [uri, item, ...rest] = node.children;
-    assert.ok(uri && item && !rest.length && item.children.length === 1, 'Schema: SetItemField setzt genau eine Eigenschaft');
-    assert.equal(item.children[0]!.name, nameOf(uri), 'Schema: FieldURI passt nicht zur Eigenschaft');
+    assert.ok(uri && item && !rest.length && item.children.length === 1, 'Schema: SetItemField sets exactly one property');
+    assert.equal(item.children[0]!.name, nameOf(uri), 'Schema: FieldURI does not fit the property');
   }
   for (const c of node.children) checkSchema(c, node);
 }
@@ -95,7 +95,7 @@ interface Item { id: string; folder: string; type: string; props: XmlNode[]; ver
 interface Handled { op: string; request: XmlNode; timeZone?: string }
 type Interceptor = (h: Handled, res: ServerResponse, req: IncomingMessage) => boolean | void;
 
-const PASSWORD = 'geheim';
+const PASSWORD = 's3cret';
 const NOW = Date.parse('2026-12-27T12:00:00Z');
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z/, 'Z');
 
@@ -109,7 +109,7 @@ class MockExchange {
   streams = new Set<ServerResponse>();
   oof = branch('OofSettings', leaf('OofState', 'Disabled'), leaf('ExternalAudience', 'Known'),
     branch('Duration', leaf('StartTime', '2026-12-01T00:00:00'), leaf('EndTime', '2026-12-02T00:00:00')),
-    branch('InternalReply', leaf('Message', '<p>Alt</p>')), branch('ExternalReply', leaf('Message', '<p>Alt extern</p>')));
+    branch('InternalReply', leaf('Message', '<p>Old</p>')), branch('ExternalReply', leaf('Message', '<p>Old external</p>')));
   intercept: Interceptor | null = null;
   /** First sync state this server still accepts. */
   oldestState = 0;
@@ -134,11 +134,11 @@ class MockExchange {
   errors: Error[] = [];
 
   constructor() {
-    this.folder('root', '', 'Oberste Ebene', 'IPF', 'msgfolderroot');
+    this.folder('root', '', 'Top of Information Store', 'IPF', 'msgfolderroot');
     for (const [id, name, cls, known] of [
-      ['inbox', 'Posteingang', 'IPF.Note', 'inbox'], ['sent', 'Gesendete Elemente', 'IPF.Note', 'sentitems'], ['drafts', 'Entwürfe', 'IPF.Note', 'drafts'],
-      ['trash', 'Gelöschte Elemente', 'IPF.Note', 'deleteditems'], ['junk', 'Junk-E-Mail', 'IPF.Note', 'junkemail'],
-      ['calendar', 'Kalender', 'IPF.Appointment', 'calendar'], ['contacts', 'Kontakte', 'IPF.Contact', 'contacts'], ['tasks', 'Aufgaben', 'IPF.Task', 'tasks'],
+      ['inbox', 'Inbox', 'IPF.Note', 'inbox'], ['sent', 'Sent Items', 'IPF.Note', 'sentitems'], ['drafts', 'Drafts', 'IPF.Note', 'drafts'],
+      ['trash', 'Deleted Items', 'IPF.Note', 'deleteditems'], ['junk', 'Junk Email', 'IPF.Note', 'junkemail'],
+      ['calendar', 'Calendar', 'IPF.Appointment', 'calendar'], ['contacts', 'Contacts', 'IPF.Contact', 'contacts'], ['tasks', 'Tasks', 'IPF.Task', 'tasks'],
     ] as const) this.folder(id, 'root', name, cls, known);
   }
   folder(id: string, parent: string, name: string, cls = 'IPF.Note', wellKnown?: string, hidden = false) {
@@ -149,9 +149,9 @@ class MockExchange {
 
   mail(folder: string, o: { subject?: string; received?: number; read?: boolean; type?: string; cls?: string; body?: string; extra?: XmlNode[]; broken?: string } = {}): string {
     const received = o.received ?? NOW;
-    const mime = `From: Bob <bob@extern.de>\r\nTo: anna@firma.de\r\nSubject: ${o.subject ?? 'Test'}\r\nMessage-ID: <${this.#next}@extern.de>\r\n`
-      + `Date: ${new Date(received).toUTCString()}\r\nList-Id: <liste>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n`
-      + `--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${o.body ?? 'Hallo'}\r\n--b\r\nContent-Type: application/pdf; name=a.pdf\r\n`
+    const mime = `From: Bob <bob@extern.example>\r\nTo: anna@company.example\r\nSubject: ${o.subject ?? 'Test'}\r\nMessage-ID: <${this.#next}@extern.example>\r\n`
+      + `Date: ${new Date(received).toUTCString()}\r\nList-Id: <list>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n`
+      + `--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${o.body ?? 'Hello'}\r\n--b\r\nContent-Type: application/pdf; name=a.pdf\r\n`
       + `Content-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nUERG\r\n--b--\r\n`;
     return this.add(folder, o.type ?? 'Message', [
       leaf('MimeContent', Buffer.from(mime).toString('base64'), { CharacterSet: 'UTF-8' }), leaf('ItemClass', o.cls ?? 'IPM.Note'), leaf('Subject', o.subject ?? 'Test'),
@@ -183,10 +183,10 @@ class MockExchange {
 
   #login(req: IncomingMessage, res: ServerResponse, body: string): boolean {
     const offer = this.auth === 'both' ? ['Negotiate', 'NTLM', 'Basic realm="x"'] : this.auth === 'ntlm' ? ['NTLM'] : ['Basic realm="x"'];
-    const deny = (challenge: string | string[] = offer) => { res.writeHead(401, { 'WWW-Authenticate': challenge }).end('nein'); return false; };
+    const deny = (challenge: string | string[] = offer) => { res.writeHead(401, { 'WWW-Authenticate': challenge }).end('no'); return false; };
     const [scheme, token = ''] = (req.headers.authorization ?? '').split(' ');
     if (scheme === 'Basic' && this.auth !== 'ntlm') {
-      if (Buffer.from(token, 'base64').toString() === `FIRMA\\anna:${PASSWORD}`) return true;
+      if (Buffer.from(token, 'base64').toString() === `COMPANY\\anna:${PASSWORD}`) return true;
       this.loginFailures++;
       return deny();
     }
@@ -194,9 +194,9 @@ class MockExchange {
     if (!scheme) return this.authenticated.has(req.socket) || deny();
     const message = Buffer.from(token, 'base64');
     if (message.readUInt32LE(8) === 1) {
-      assert.equal(body, '', 'Die Mail darf nicht schon mit der ersten NTLM-Nachricht verschickt werden');
+      assert.equal(body, '', 'The request body must not be sent with the first NTLM message');
       const av = (id: number, value: Buffer) => { const h = Buffer.alloc(4); h.writeUInt16LE(id); h.writeUInt16LE(value.length, 2); return Buffer.concat([h, value]); };
-      const info = Buffer.concat([av(2, Buffer.from('FIRMA', 'utf16le')), av(7, Buffer.from('0090d336b734c301', 'hex')), av(0, Buffer.alloc(0))]);
+      const info = Buffer.concat([av(2, Buffer.from('COMPANY', 'utf16le')), av(7, Buffer.from('0090d336b734c301', 'hex')), av(0, Buffer.alloc(0))]);
       const challenge = Buffer.alloc(56);
       challenge.write('NTLMSSP\0', 'latin1');
       challenge.writeUInt32LE(2, 8);
@@ -239,7 +239,7 @@ class MockExchange {
     this.log.push(handled);
     if (this.intercept?.(handled, res, req)) return;
     const handler = (this as unknown as Record<string, (r: XmlNode, res: ServerResponse) => Xml[] | null>)[`on${request.name}`];
-    assert.ok(handler, `Nicht nachgebildet: ${request.name}`);
+    assert.ok(handler, `Not imitated: ${request.name}`);
     const messages = handler.call(this, request, res);
     if (messages) this.reply(res, request.name, messages);
   }
@@ -260,12 +260,12 @@ class MockExchange {
   }
   fault(res: ServerResponse, code: string, extra?: Xml) {
     res.writeHead(500, { 'Content-Type': 'text/xml; charset=utf-8' }).end(this.envelope(el('s:Fault', null,
-      el('faultcode', null, `a:${code}`), el('faultstring', null, 'geheimer Betreff'),
+      el('faultcode', null, `a:${code}`), el('faultstring', null, 'secret subject'),
       el('detail', null, el('e:ResponseCode', { 'xmlns:e': 'http://schemas.microsoft.com/exchange/services/2006/errors' }, code), extra))));
   }
   ok(op: string, ...content: (Xml | null)[]) { return el(`m:${op}ResponseMessage`, { ResponseClass: 'Success' }, el('m:ResponseCode', null, 'NoError'), content); }
   error(op: string, code: string, ...content: Xml[]) {
-    return el(`m:${op}ResponseMessage`, { ResponseClass: 'Error' }, el('m:MessageText', null, 'geheimer Betreff'), el('m:ResponseCode', null, code), content);
+    return el(`m:${op}ResponseMessage`, { ResponseClass: 'Error' }, el('m:MessageText', null, 'secret subject'), el('m:ResponseCode', null, code), content);
   }
 
   #folderOf(node: XmlNode | undefined): string {
@@ -275,7 +275,7 @@ class MockExchange {
   }
   #render(item: Item, shape: XmlNode | undefined, finding = false): Xml {
     const wanted = find(shape, 'AdditionalProperties')?.children ?? [];
-    for (const w of wanted) assert.ok(!finding || !NOT_FINDABLE.test(w.attrs.FieldURI ?? ''), `FindItem liefert ${w.attrs.FieldURI} nicht`);
+    for (const w of wanted) assert.ok(!finding || !NOT_FINDABLE.test(w.attrs.FieldURI ?? ''), `FindItem does not return ${w.attrs.FieldURI}`);
     const names = new Set(wanted.map(nameOf));
     if (textAt(shape, 'IncludeMimeContent') === 'true') names.add('MimeContent');
     const props = [...(this.items.get(item.master ?? '')?.props ?? []).filter((p) => !item.props.some((q) => q.name === p.name)), ...item.props]
@@ -402,7 +402,7 @@ class MockExchange {
       const meeting = !!find(item, 'RequiredAttendees');
       const uid = `uid-${this.#next}`;
       props.push(leaf('UID', uid), leaf('IsMeeting', String(meeting)), leaf('MyResponseType', 'Organizer'), leaf('CalendarItemType', find(item, 'Recurrence') ? 'RecurringMaster' : 'Single'),
-        branch('Organizer', branch('Mailbox', leaf('Name', 'Anna'), leaf('EmailAddress', 'anna@firma.de'))));
+        branch('Organizer', branch('Mailbox', leaf('Name', 'Anna'), leaf('EmailAddress', 'anna@company.example'))));
     }
     const id = this.add(folder, item.name, props);
     if (find(item, 'Recurrence')) this.#expand(id);
@@ -495,7 +495,7 @@ class MockExchange {
         : el(`t:${name}`, null, el('t:Watermark', null, 'AQ=='), el('t:TimeStamp', null, iso(NOW)), el('t:ItemId', { Id: 'x', ChangeKey: 'y' }), el('t:ParentFolderId', { Id: 'inbox' })))));
   }
   onGetUserOofSettingsRequest(r: XmlNode, res: ServerResponse) {
-    assert.equal(textAt(r, 'Mailbox', 'Address'), 'anna@firma.de');
+    assert.equal(textAt(r, 'Mailbox', 'Address'), 'anna@company.example');
     res.writeHead(200).end(this.envelope(el('m:GetUserOofSettingsResponse', NS,
       el('m:ResponseMessage', { ResponseClass: 'Success' }, el('m:ResponseCode', null, 'NoError')), toXml(this.oof), el('m:AllowExternalOof', null, 'All'))));
     return null;
@@ -520,7 +520,7 @@ async function setup(options: Partial<EwsOptions> = {}, tuning: Partial<Tuning> 
   mock.auth = auth;
   await new Promise<void>((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
   const provider = createEwsProvider({
-    url: `http://127.0.0.1:${port(mock)}/EWS/Exchange.asmx`, username: 'FIRMA\\anna', password: PASSWORD, email: 'anna@firma.de', ...options,
+    url: `http://127.0.0.1:${port(mock)}/EWS/Exchange.asmx`, username: 'COMPANY\\anna', password: PASSWORD, email: 'anna@company.example', ...options,
   }, { timeoutMs: 3000, backoffMs: 20, maxBackoffMs: 50, ...tuning });
   cleanup.push(() => { void provider.close(); mock.server.closeAllConnections(); mock.server.close(); });
   return { mock, provider };
@@ -548,34 +548,34 @@ class Store {
 }
 
 const outgoing = (o: Partial<OutgoingMail> = {}): OutgoingMail => ({
-  from: { name: 'Anna', address: 'anna@firma.de' }, to: [{ name: 'Bob', address: 'bob@extern.de' }], cc: [], bcc: [], subject: 'Grüße', html: '<p>Hallo</p>', text: 'Hallo',
-  messageId: '<neu@firma.de>', inReplyTo: '', references: [], importance: 'normal', requestReadReceipt: false, attachments: [], ...o,
+  from: { name: 'Anna', address: 'anna@company.example' }, to: [{ name: 'Bob', address: 'bob@extern.example' }], cc: [], bcc: [], subject: 'Regards, Müller', html: '<p>Hello</p>', text: 'Hello',
+  messageId: '<new@company.example>', inReplyTo: '', references: [], importance: 'normal', requestReadReceipt: false, attachments: [], ...o,
 });
 const until = async (condition: () => boolean) => {
   for (let i = 0; i < 300 && !condition(); i++) await new Promise((r) => setTimeout(r, 10));
-  assert.ok(condition(), 'Zeitüberschreitung beim Warten');
+  assert.ok(condition(), 'Timed out while waiting');
 };
 const clean = (mock: MockExchange) => assert.deepEqual(mock.errors, []);
 
 // --- login and transport ---
 
-test('Basic-Anmeldung, falsches Kennwort', async () => {
+test('Basic sign-in, wrong password', async () => {
   const { mock, provider } = await setup();
   await provider.test();
-  const wrong = createEwsProvider({ url: `http://127.0.0.1:${port(mock)}/x`, username: 'FIRMA\\anna', password: 'falsch', email: 'anna@firma.de' });
-  await assert.rejects(wrong.test(), (e: Error) => e instanceof AuthError && !e.message.includes('falsch'));
+  const wrong = createEwsProvider({ url: `http://127.0.0.1:${port(mock)}/x`, username: 'COMPANY\\anna', password: 'wrong', email: 'anna@company.example' });
+  await assert.rejects(wrong.test(), (e: Error) => e instanceof AuthError && !e.message.includes('wrong'));
   assert.equal(mock.loginFailures, 1);
   await wrong.close();
   clean(mock);
 });
 
-test('NTLM: eine Anmeldung je Verbindung, auch bei parallelen Anfragen', async () => {
+test('NTLM: one sign-in per connection, also with parallel requests', async () => {
   const { mock, provider } = await setup({}, {}, 'ntlm');
   await provider.test();
   await provider.test();
   assert.equal(mock.handshakes, 1);
   await Promise.all(Array.from({ length: 12 }, () => provider.test()));
-  assert.ok(mock.handshakes <= 4, `${mock.handshakes} Anmeldungen`);
+  assert.ok(mock.handshakes <= 4, `${mock.handshakes} sign-ins`);
   mock.server.closeIdleConnections(); // the server drops connections; the next request has to log in again
   await new Promise((r) => setTimeout(r, 20));
   await provider.test();
@@ -583,40 +583,40 @@ test('NTLM: eine Anmeldung je Verbindung, auch bei parallelen Anfragen', async (
   clean(mock);
 });
 
-test('NTLM wird Basic vorgezogen; Basic hilft nur, wenn NTLM abgelehnt wird', async () => {
+test('NTLM is preferred over Basic; Basic only helps if NTLM is refused', async () => {
   const { mock, provider } = await setup({}, {}, 'both');
   await provider.test();
   assert.equal(mock.handshakes, 1);
-  const wrong = await setup({ password: 'falsch' }, {}, 'both');
+  const wrong = await setup({ password: 'wrong' }, {}, 'both');
   await assert.rejects(wrong.provider.test(), AuthError);
   assert.equal(wrong.mock.loginFailures, 2);
 });
 
-test('Zugangsdaten gehen nie über unverschlüsseltes HTTP', async () => {
-  const provider = createEwsProvider({ url: 'http://mail.firma.de/EWS/Exchange.asmx', username: 'a', password: 'b', email: 'a@firma.de' });
+test('Credentials never go over unencrypted HTTP', async () => {
+  const provider = createEwsProvider({ url: 'http://mail.company.example/EWS/Exchange.asmx', username: 'a', password: 'b', email: 'a@company.example' });
   await assert.rejects(provider.test(), /https/);
   await assert.rejects(provider.send(outgoing()), (e: Error) => e instanceof NotSentError && /https/.test(e.message));
 });
 
-test('Fehler sind deutsch und enthalten keine Servertexte', async () => {
+test('Errors are readable messages of the app and contain no server texts', async () => {
   const { mock, provider } = await setup();
   const cases: [Interceptor, RegExp][] = [
-    [(_h, res) => (mock.fault(res, 'ErrorAccessDenied'), true), /Rechte/],
-    [(_h, res) => (mock.reply(res, 'GetFolder', [mock.error('GetFolder', 'ErrorSeltsam')]), true), /ErrorSeltsam/],
-    [(_h, res) => (res.writeHead(404).end('<html>'), true), /EWS-Adresse prüfen/],
-    [(_h, res) => (res.writeHead(302, { Location: 'https://woanders.de' }).end(), true), /leitet/],
-    [(_h, res) => (res.writeHead(200).end('<html><body>Login</body></html>'), true), /keine gültige Exchange-Antwort/],
-    [(_h, res) => (res.writeHead(200).end('<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'), true), /keine gültige Exchange-Antwort/],
+    [(_h, res) => (mock.fault(res, 'ErrorAccessDenied'), true), /permissions/],
+    [(_h, res) => (mock.reply(res, 'GetFolder', [mock.error('GetFolder', 'ErrorStrange')]), true), /ErrorStrange/],
+    [(_h, res) => (res.writeHead(404).end('<html>'), true), /check the EWS address/],
+    [(_h, res) => (res.writeHead(302, { Location: 'https://elsewhere.example' }).end(), true), /redirects/],
+    [(_h, res) => (res.writeHead(200).end('<html><body>Login</body></html>'), true), /not return a valid Exchange answer/],
+    [(_h, res) => (res.writeHead(200).end('<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'), true), /not return a valid Exchange answer/],
   ];
   for (const [intercept, message] of cases) {
     mock.intercept = intercept;
-    await assert.rejects(provider.test(), (e: Error) => message.test(e.message) && !e.message.includes('geheimer Betreff'));
+    await assert.rejects(provider.test(), (e: Error) => message.test(e.message) && !e.message.includes('secret subject'));
   }
-  const offline = createEwsProvider({ url: 'http://127.0.0.1:1/x', username: 'a', password: 'b', email: 'a@firma.de' });
-  await assert.rejects(offline.test(), /keine Verbindung/);
+  const offline = createEwsProvider({ url: 'http://127.0.0.1:1/x', username: 'a', password: 'b', email: 'a@company.example' });
+  await assert.rejects(offline.test(), /refuses the connection/);
 });
 
-test('Ausgelasteter Server: Wiederholung nur bei wiederholbaren Anfragen und mit Obergrenze', async () => {
+test('Busy server: only repeatable requests are repeated, and with a limit', async () => {
   const { mock, provider } = await setup();
   const busy = (wait: number) => el('t:MessageXml', NS, el('t:Value', { Name: 'BackOffMilliseconds' }, wait));
   let left = 2;
@@ -626,43 +626,43 @@ test('Ausgelasteter Server: Wiederholung nur bei wiederholbaren Anfragen und mit
 
   left = 100;
   mock.log = [];
-  await assert.rejects(provider.test(), /ausgelastet/);
+  await assert.rejects(provider.test(), /is busy/);
   assert.equal(mock.log.length, 3);
   mock.log = [];
-  await assert.rejects(provider.createFolder(null, 'X'), /ausgelastet/);
+  await assert.rejects(provider.createFolder(null, 'X'), /is busy/);
   assert.equal(mock.log.length, 1);
   mock.log = [];
   mock.intercept = (_h, res) => (mock.fault(res, 'ErrorServerBusy', busy(300_000)), true);
-  await assert.rejects(provider.test(), /ausgelastet/);
+  await assert.rejects(provider.test(), /is busy/);
   assert.equal(mock.log.length, 1);
 });
 
 // --- folders ---
 
-test('Ordner: Rollen, Pfade, nur Mailordner, Anlegen/Umbenennen/Löschen', async () => {
+test('Folders: roles, paths, mail folders only, create/rename/delete', async () => {
   const { mock, provider } = await setup();
-  mock.folder('p1', 'inbox', 'Projekte');
-  mock.folder('p2', 'p1', 'Größe & <Mehr>');
-  mock.folder('imap', 'root', 'Importiert', 'IPF.Imap');
-  mock.folder('bare', 'calendar', 'Ohne Klasse', '');
-  mock.folder('arch', 'root', 'Archiv');
+  mock.folder('p1', 'inbox', 'Projects');
+  mock.folder('p2', 'p1', 'Müller & <More>');
+  mock.folder('imap', 'root', 'Imported', 'IPF.Imap');
+  mock.folder('bare', 'calendar', 'No class', '');
+  mock.folder('arch', 'root', 'Archive');
   mock.folder('cfg', 'root', 'QuickSteps', 'IPF.Configuration');
-  mock.folder('hid', 'root', 'Versteckt', 'IPF.Note', undefined, true);
+  mock.folder('hid', 'root', 'Hidden', 'IPF.Note', undefined, true);
   const folders = await provider.listFolders(); // there is no outbox in this mailbox
   assert.deepEqual(folders.map((f) => [f.remoteId, f.role, f.path]), [
-    ['inbox', 'inbox', 'Posteingang'], ['sent', 'sent', 'Gesendete Elemente'], ['drafts', 'drafts', 'Entwürfe'], ['trash', 'trash', 'Gelöschte Elemente'],
-    ['junk', 'junk', 'Junk-E-Mail'], ['p1', null, 'Posteingang/Projekte'], ['p2', null, 'Posteingang/Projekte/Größe & <Mehr>'],
-    ['imap', null, 'Importiert'], ['bare', null, 'Ohne Klasse'], ['arch', 'archive', 'Archiv'],
+    ['inbox', 'inbox', 'Inbox'], ['sent', 'sent', 'Sent Items'], ['drafts', 'drafts', 'Drafts'], ['trash', 'trash', 'Deleted Items'],
+    ['junk', 'junk', 'Junk Email'], ['p1', null, 'Inbox/Projects'], ['p2', null, 'Inbox/Projects/Müller & <More>'],
+    ['imap', null, 'Imported'], ['bare', null, 'No class'], ['arch', 'archive', 'Archive'],
   ]);
   assert.equal(folders.find((f) => f.remoteId === 'p2')!.parentRemoteId, 'p1');
   assert.equal(folders.find((f) => f.remoteId === 'inbox')!.parentRemoteId, null);
 
-  await provider.createFolder('p1', 'Neu');
-  const created = (await provider.listFolders()).find((f) => f.name === 'Neu')!;
-  assert.equal(created.path, 'Posteingang/Projekte/Neu');
-  await provider.renameFolder(created.remoteId, 'Alt');
+  await provider.createFolder('p1', 'New');
+  const created = (await provider.listFolders()).find((f) => f.name === 'New')!;
+  assert.equal(created.path, 'Inbox/Projects/New');
+  await provider.renameFolder(created.remoteId, 'Old');
   await provider.deleteFolder(created.remoteId);
-  assert.equal((await provider.listFolders()).find((f) => f.name === 'Alt')!.path, 'Gelöschte Elemente/Alt');
+  assert.equal((await provider.listFolders()).find((f) => f.name === 'Old')!.path, 'Deleted Items/Old');
   await provider.deleteFolder(created.remoteId);
   assert.ok(!mock.folders.has(created.remoteId));
   clean(mock);
@@ -670,14 +670,14 @@ test('Ordner: Rollen, Pfade, nur Mailordner, Anlegen/Umbenennen/Löschen', async
 
 // --- sync ---
 
-test('Erster Abgleich: Neuestes zuerst, Zeitfenster, Inhalt und Eigenschaften', async () => {
+test('First sync: newest first, time window, content and properties', async () => {
   const { mock, provider } = await setup();
   const day = 86_400_000;
-  mock.mail('inbox', { subject: 'uralt', received: NOW - 90 * day });
+  mock.mail('inbox', { subject: 'ancient', received: NOW - 90 * day });
   for (let i = 0; i < 45; i++) mock.mail('inbox', { subject: `m${String(i).padStart(2, '0')}`, received: NOW - (45 - i) * 3_600_000 });
   const special = mock.mail('inbox', {
-    subject: 'Besonders', received: NOW, read: true, extra: [
-      branch('Categories', leaf('String', 'Rot'), leaf('String', 'Blau')), branch('Flag', leaf('FlagStatus', 'Flagged')),
+    subject: 'Special', received: NOW, read: true, extra: [
+      branch('Categories', leaf('String', 'Red'), leaf('String', 'Blue')), branch('Flag', leaf('FlagStatus', 'Flagged')),
       branch('ExtendedProperty', leaf('ExtendedFieldURI', '', { PropertyTag: '0x1081', PropertyType: 'Integer' }), leaf('Value', '103')),
     ].filter((p) => p.name !== 'Flag'),
   });
@@ -685,12 +685,12 @@ test('Erster Abgleich: Neuestes zuerst, Zeitfenster, Inhalt und Eigenschaften', 
   const store = new Store();
   await store.sync(provider);
   assert.equal(store.messages.size, 46);
-  assert.deepEqual(store.order.slice(0, 3), ['Besonders', 'm44', 'm43']);
-  assert.ok(store.batches.length > 3 && store.batches.slice(0, -1).every((b) => !b.syncState), 'Status erst am Ende');
+  assert.deepEqual(store.order.slice(0, 3), ['Special', 'm44', 'm43']);
+  assert.ok(store.batches.length > 3 && store.batches.slice(0, -1).every((b) => !b.syncState), 'state only at the end');
   assert.ok(store.state);
   const m = store.batches[0]!.upserts![0]!;
-  assert.deepEqual([m.seen, m.flagged, m.answered, m.isDraft, m.categories, m.date], [true, true, true, false, ['Rot', 'Blau'], NOW]);
-  assert.deepEqual([m.from.address, m.text.trim(), m.headers['list-id'], m.attachments[0]!.filename], ['bob@extern.de', 'Hallo', '<liste>', 'a.pdf']);
+  assert.deepEqual([m.seen, m.flagged, m.answered, m.isDraft, m.categories, m.date], [true, true, true, false, ['Red', 'Blue'], NOW]);
+  assert.deepEqual([m.from.address, m.text.trim(), m.headers['list-id'], m.attachments[0]!.filename], ['bob@extern.example', 'Hello', '<list>', 'a.pdf']);
   assert.equal((await provider.getAttachment('inbox', special, m.attachments[0]!.remoteId)).toString(), 'PDF');
 
   // Nothing changed: one cheap request.
@@ -700,7 +700,7 @@ test('Erster Abgleich: Neuestes zuerst, Zeitfenster, Inhalt und Eigenschaften', 
   clean(mock);
 });
 
-test('Erster Abgleich: Änderungen währenddessen gehen nicht verloren', async () => {
+test('First sync: changes made meanwhile are not lost', async () => {
   const { mock, provider } = await setup();
   const ids = Array.from({ length: 10 }, (_, i) => mock.mail('inbox', { subject: `m${i}`, received: NOW - i * 1000 }));
   let done = false;
@@ -708,18 +708,18 @@ test('Erster Abgleich: Änderungen währenddessen gehen nicht verloren', async (
   mock.intercept = (h) => {
     if (h.op !== 'SyncFolderItems' || done) return;
     done = true;
-    mock.mail('inbox', { subject: 'dazwischen', received: NOW + 1000 });
+    mock.mail('inbox', { subject: 'between', received: NOW + 1000 });
     mock.set(ids[3]!, leaf('IsRead', 'true'), 'ReadFlagChange');
     mock.remove(ids[5]!);
   };
   const store = new Store();
   await store.sync(provider);
-  assert.deepEqual(store.subjects(), ['dazwischen', 'm0', 'm1', 'm2', 'm3', 'm4', 'm6', 'm7', 'm8', 'm9']);
+  assert.deepEqual(store.subjects(), ['between', 'm0', 'm1', 'm2', 'm3', 'm4', 'm6', 'm7', 'm8', 'm9']);
   assert.equal(store.messages.get(ids[3]!)!.seen, true);
   clean(mock);
 });
 
-test('Abgebrochener erster Abgleich lädt Vorhandenes nicht erneut und entfernt Gelöschtes', async () => {
+test('An interrupted first sync does not load existing mail again and removes deleted mail', async () => {
   const { mock, provider } = await setup();
   const ids = Array.from({ length: 30 }, (_, i) => mock.mail('inbox', { subject: `m${i}`, received: NOW - i * 1000 }));
   const store = new Store();
@@ -735,9 +735,9 @@ test('Abgebrochener erster Abgleich lädt Vorhandenes nicht erneut und entfernt 
   clean(mock);
 });
 
-test('Folgeabgleich: neu, gelesen, markiert, gelöscht, alte Mail, Entwurf', async () => {
+test('Later sync: new, read, flagged, deleted, old mail, draft', async () => {
   const { mock, provider } = await setup();
-  const old = mock.mail('inbox', { subject: 'uralt', received: NOW - 90 * 86_400_000 });
+  const old = mock.mail('inbox', { subject: 'ancient', received: NOW - 90 * 86_400_000 });
   const [a, b, c] = ['a', 'b', 'c'].map((subject) => mock.mail('inbox', { subject }));
   const store = new Store();
   await store.sync(provider);
@@ -746,14 +746,14 @@ test('Folgeabgleich: neu, gelesen, markiert, gelöscht, alte Mail, Entwurf', asy
   mock.set(b!, branch('Flag', leaf('FlagStatus', 'Flagged')));
   mock.remove(c!);
   mock.set(old, leaf('IsRead', 'true'), 'ReadFlagChange');
-  for (let i = 0; i < 12; i++) mock.mail('inbox', { subject: `neu${i}` });
+  for (let i = 0; i < 12; i++) mock.mail('inbox', { subject: `new${i}` });
   mock.log = [];
   await store.sync(provider);
   assert.equal(store.messages.size, 14);
   assert.deepEqual([store.messages.get(a!)!.seen, store.messages.get(b!)!.flagged], [true, true]);
-  assert.ok(!store.messages.has(old), 'Änderung an alter Mail holt sie nicht in die App');
+  assert.ok(!store.messages.has(old), 'a change to old mail does not bring it into the app');
   const withMime = mock.ops('GetItem').filter((h) => find(h.request, 'ItemShape', 'IncludeMimeContent')).flatMap((h) => find(h.request, 'ItemIds')!.children);
-  assert.equal(withMime.length, 12, 'Gelesen/Markiert lädt keinen Inhalt');
+  assert.equal(withMime.length, 12, 'read/flagged loads no content');
 
   const drafts = new Store();
   const draft = mock.mail('drafts', { subject: 'v1' });
@@ -764,12 +764,12 @@ test('Folgeabgleich: neu, gelesen, markiert, gelöscht, alte Mail, Entwurf', asy
   clean(mock);
 });
 
-test('Ungültiger Sync-Status: zurücksetzen und neu laden', async () => {
+test('Invalid sync state: reset and load again', async () => {
   const { mock, provider } = await setup();
   mock.mail('inbox', { subject: 'a' });
   const store = new Store();
-  store.messages.set('verwaist', { subject: 'weg', seen: true, flagged: false, answered: false });
-  store.state = 'kaputt';
+  store.messages.set('orphaned', { subject: 'gone', seen: true, flagged: false, answered: false });
+  store.state = 'broken';
   await store.sync(provider);
   assert.equal(store.batches[0]!.reset, true);
   assert.deepEqual(store.subjects(), ['a']);
@@ -777,68 +777,68 @@ test('Ungültiger Sync-Status: zurücksetzen und neu laden', async () => {
   clean(mock);
 });
 
-test('Defekte und fremde Elemente halten den Abgleich nicht auf', async () => {
+test('Broken and foreign items do not hold up the sync', async () => {
   const { mock, provider } = await setup();
-  mock.mail('inbox', { subject: 'heil' });
-  mock.mail('inbox', { subject: 'Bericht', cls: 'REPORT.IPM.Note.NDR' });
-  mock.mail('inbox', { subject: 'Einladung', type: 'MeetingRequest', cls: 'IPM.Schedule.Meeting.Request' });
-  mock.mail('inbox', { subject: 'Kontakt', type: 'Contact', cls: 'IPM.Contact' });
+  mock.mail('inbox', { subject: 'intact' });
+  mock.mail('inbox', { subject: 'Report', cls: 'REPORT.IPM.Note.NDR' });
+  mock.mail('inbox', { subject: 'Invitation', type: 'MeetingRequest', cls: 'IPM.Schedule.Meeting.Request' });
+  mock.mail('inbox', { subject: 'Contact', type: 'Contact', cls: 'IPM.Contact' });
   const box = (name: string, address: string) => branch('Mailbox', leaf('Name', name), leaf('EmailAddress', address));
   const broken = mock.mail('inbox', {
-    subject: 'ohne MIME', broken: 'mime', extra: [
-      leaf('Body', '<p>Text &amp; mehr</p>', { BodyType: 'HTML' }), branch('From', box('Bob', 'bob@extern.de')), branch('ToRecipients', box('Anna', 'anna@firma.de')),
+    subject: 'no MIME', broken: 'mime', extra: [
+      leaf('Body', '<p>Text &amp; more</p>', { BodyType: 'HTML' }), branch('From', box('Bob', 'bob@extern.example')), branch('ToRecipients', box('Anna', 'anna@company.example')),
       branch('Attachments', branch('FileAttachment', leaf('AttachmentId', '', { Id: 'att1' }), leaf('Name', 'b.pdf'), leaf('ContentType', 'application/pdf'), leaf('Size', '3'), leaf('IsInline', 'false'))),
       branch('InternetMessageHeaders', leaf('InternetMessageHeader', '<mailto:x>', { HeaderName: 'List-Unsubscribe' })),
     ],
   });
-  mock.mail('inbox', { subject: 'ganz kaputt', broken: 'all' });
+  mock.mail('inbox', { subject: 'completely broken', broken: 'all' });
   const store = new Store();
   await store.sync(provider);
-  assert.deepEqual(store.subjects(), ['(Nachricht nicht lesbar)', 'Bericht', 'Einladung', 'heil', 'ohne MIME']);
+  assert.deepEqual(store.subjects(), ['(Message not readable)', 'Invitation', 'Report', 'intact', 'no MIME']);
   const m = store.batches.flatMap((b) => b.upserts ?? []).find((u) => u.remoteId === broken)!;
-  assert.deepEqual([m.html, m.text, m.from.name, m.to[0]!.address, m.headers['list-unsubscribe']], ['<p>Text &amp; mehr</p>', 'Text & mehr', 'Bob', 'anna@firma.de', '<mailto:x>']);
+  assert.deepEqual([m.html, m.text, m.from.name, m.to[0]!.address, m.headers['list-unsubscribe']], ['<p>Text &amp; more</p>', 'Text & more', 'Bob', 'anna@company.example', '<mailto:x>']);
   assert.equal((await provider.getAttachment('inbox', broken, m.attachments[0]!.remoteId)).toString(), 'PDF');
 
   // Trouble of the server is something else: no state may be stored, or the message would be lost.
-  mock.mail('inbox', { subject: 'spaeter' });
+  mock.mail('inbox', { subject: 'later' });
   mock.intercept = (h, res) => {
     if (h.op !== 'GetItem' || !find(h.request, 'ItemShape', 'IncludeMimeContent')) return false;
     mock.reply(res, 'GetItem', [mock.error('GetItem', 'ErrorMailboxStoreUnavailable', el('m:Items', null))]);
     return true;
   };
-  await assert.rejects(store.sync(provider), /Postfachdatenbank/);
+  await assert.rejects(store.sync(provider), /mailbox database/);
   mock.intercept = null;
   await store.sync(provider);
-  assert.ok(store.subjects().includes('spaeter'));
+  assert.ok(store.subjects().includes('later'));
   clean(mock);
 });
 
 // --- changes ---
 
-test('Markierungen, Kategorien, Verschieben und Löschen', async () => {
+test('Flags, categories, moving and deleting', async () => {
   const { mock, provider } = await setup();
   const [a, b] = [mock.mail('inbox', { subject: 'a' }), mock.mail('inbox', { subject: 'b' })];
   assert.equal(a.toLowerCase(), b.toLowerCase()); // differ in case only
-  await provider.setFlags('inbox', [a, 'fehlt'], { seen: true, flagged: true, answered: true });
+  await provider.setFlags('inbox', [a, 'missing'], { seen: true, flagged: true, answered: true });
   assert.equal(mock.ops('UpdateItem')[0]!.request.attrs.SuppressReadReceipts, 'true');
-  await provider.setCategories!('inbox', a, ['Müller & Söhne']);
+  await provider.setCategories!('inbox', a, ['Müller & Sons']);
   const store = new Store();
   await store.sync(provider);
   const { seen, flagged, answered, categories } = store.messages.get(a)!;
-  assert.deepEqual({ seen, flagged, answered, categories }, { seen: true, flagged: true, answered: true, categories: ['Müller & Söhne'] });
+  assert.deepEqual({ seen, flagged, answered, categories }, { seen: true, flagged: true, answered: true, categories: ['Müller & Sons'] });
   assert.equal(store.messages.get(b)!.seen, false);
   await provider.setFlags('inbox', [a], { flagged: false, answered: false });
   await provider.setCategories!('inbox', a, []);
   await store.sync(provider);
   assert.deepEqual([store.messages.get(a)!.flagged, store.messages.get(a)!.answered, store.messages.get(a)!.categories], [false, false, []]);
 
-  const moved = await provider.move('inbox', [a, 'fehlt', b], 'trash');
-  assert.equal(moved.get('fehlt'), null);
+  const moved = await provider.move('inbox', [a, 'missing', b], 'trash');
+  assert.equal(moved.get('missing'), null);
   assert.equal(mock.prop(moved.get(a)!, 'Subject'), 'a');
   assert.equal(mock.prop(moved.get(b)!, 'Subject'), 'b');
   await store.sync(provider);
   assert.equal(store.messages.size, 0);
-  await provider.remove('trash', [moved.get(a)!, 'fehlt']);
+  await provider.remove('trash', [moved.get(a)!, 'missing']);
   assert.equal(mock.ops('DeleteItem')[0]!.request.attrs.DeleteType, 'HardDelete');
   assert.ok(!mock.items.has(moved.get(a)!));
   clean(mock);
@@ -846,20 +846,20 @@ test('Markierungen, Kategorien, Verschieben und Löschen', async () => {
 
 // --- sending ---
 
-test('Senden: Bcc wird zugestellt und nicht verraten', async () => {
+test('Sending: Bcc is delivered and not revealed', async () => {
   const { mock, provider } = await setup({}, {}, 'ntlm');
-  await provider.send(outgoing({ bcc: [{ name: '', address: 'chef@firma.de' }], attachments: [{ filename: 'a.txt', contentType: 'text/plain', content: Buffer.from('x') }] }));
+  await provider.send(outgoing({ bcc: [{ name: '', address: 'boss@company.example' }], attachments: [{ filename: 'a.txt', contentType: 'text/plain', content: Buffer.from('x') }] }));
   const [mail] = mock.delivered;
-  assert.deepEqual(mail!.to.sort(), ['bob@extern.de', 'chef@firma.de']);
-  assert.ok(!/bcc|chef@firma\.de/i.test(mail!.mime));
-  assert.match(mail!.mime, /Message-ID: <neu@firma\.de>/i);
+  assert.deepEqual(mail!.to.sort(), ['bob@extern.example', 'boss@company.example']);
+  assert.ok(!/bcc|boss@company\.example/i.test(mail!.mime));
+  assert.match(mail!.mime, /Message-ID: <new@company\.example>/i);
   const { request } = mock.ops('CreateItem')[0]!;
   assert.equal(request.attrs.MessageDisposition, 'SendAndSaveCopy');
   assert.equal(find(request, 'SavedItemFolderId', 'DistinguishedFolderId')!.attrs.Id, 'sentitems');
   clean(mock);
 });
 
-test('Senden: sicher nicht gesendet', async () => {
+test('Sending: certainly not sent', async () => {
   const { mock, provider } = await setup();
   const notSent = (permanent: boolean) => (e: Error) => e instanceof NotSentError && e.permanent === permanent;
   mock.intercept = (_h, res) => (mock.reply(res, 'CreateItem', [mock.error('CreateItem', 'ErrorSendAsDenied')]), true);
@@ -870,14 +870,14 @@ test('Senden: sicher nicht gesendet', async () => {
   assert.equal(mock.log.length, 1);
   mock.intercept = (_h, res) => (res.writeHead(503).end(), true);
   await assert.rejects(provider.send(outgoing()), notSent(false));
-  const wrong = await setup({ password: 'falsch' }, {}, 'ntlm');
+  const wrong = await setup({ password: 'wrong' }, {}, 'ntlm');
   await assert.rejects(wrong.provider.send(outgoing()), notSent(true));
-  const offline = createEwsProvider({ url: 'http://127.0.0.1:1/x', username: 'a', password: 'b', email: 'a@firma.de' });
+  const offline = createEwsProvider({ url: 'http://127.0.0.1:1/x', username: 'a', password: 'b', email: 'a@company.example' });
   await assert.rejects(offline.send(outgoing()), notSent(false));
   assert.equal(mock.delivered.length, 0);
 });
 
-test('Senden: unklarer Ausgang ist kein NotSentError und wird nicht wiederholt', async () => {
+test('Sending: an unclear outcome is no NotSentError and is not repeated', async () => {
   const { mock, provider } = await setup({}, { timeoutMs: 200 });
   await provider.test(); // leaves an idle connection behind
   const outcomes: Interceptor[] = [
@@ -890,24 +890,24 @@ test('Senden: unklarer Ausgang ist kein NotSentError und wird nicht wiederholt',
   for (const [i, intercept] of outcomes.entries()) {
     mock.log = [];
     mock.intercept = intercept;
-    await assert.rejects(provider.send(outgoing()), (e) => e instanceof Error && !(e instanceof NotSentError), `Fall ${i}`);
-    assert.equal(mock.log.length, 1, `Fall ${i}`);
+    await assert.rejects(provider.send(outgoing()), (e) => e instanceof Error && !(e instanceof NotSentError), `case ${i}`);
+    assert.equal(mock.log.length, 1, `case ${i}`);
   }
 });
 
-test('Entwurf ersetzt den vorigen', async () => {
+test('A draft replaces the previous one', async () => {
   const { mock, provider } = await setup();
-  const first = await provider.saveDraft('drafts', outgoing({ subject: 'v1', bcc: [{ name: 'Chef', address: 'chef@firma.de' }] }), null);
+  const first = await provider.saveDraft('drafts', outgoing({ subject: 'v1', bcc: [{ name: 'Boss', address: 'boss@company.example' }] }), null);
   const second = await provider.saveDraft('drafts', outgoing({ subject: 'v2' }), first);
   assert.ok(first && second && !mock.items.has(first) && mock.items.has(second));
   assert.equal(mock.delivered.length, 0);
-  assert.equal(await provider.saveDraft('drafts', outgoing(), 'fehlt') !== null, true);
+  assert.equal(await provider.saveDraft('drafts', outgoing(), 'missing') !== null, true);
   clean(mock);
 });
 
 // --- push ---
 
-test('Push: Ereignisse, geteilte Pakete, Neuverbindung, sauberes Ende', async () => {
+test('Push: events, split packets, reconnection, clean end', async () => {
   const { mock, provider } = await setup({}, {}, 'ntlm');
   let changes = 0;
   const states: (Error | null)[] = [];
@@ -945,7 +945,7 @@ test('Push: Ereignisse, geteilte Pakete, Neuverbindung, sauberes Ende', async ()
   clean(mock);
 });
 
-test('Push: Ausfall wird gemeldet und überwunden, stiller Strom erneuert, falsches Kennwort beendet', async () => {
+test('Push: an outage is reported and overcome, a silent stream is renewed, a wrong password ends it', async () => {
   const { mock, provider } = await setup({}, { streamIdleMs: 150 });
   let down = 2, changes = 0;
   const states: (Error | null)[] = [];
@@ -957,7 +957,7 @@ test('Push: Ausfall wird gemeldet und überwunden, stiller Strom erneuert, falsc
   await until(() => changes === 2); // no heartbeat, so the stream counts as dead
   stop();
 
-  const wrong = await setup({ password: 'falsch' });
+  const wrong = await setup({ password: 'wrong' });
   const errors: (Error | null)[] = [];
   wrong.provider.watch(() => assert.fail(), (e) => errors.push(e));
   await until(() => errors.length === 1);
@@ -970,12 +970,12 @@ test('Push: Ausfall wird gemeldet und überwunden, stiller Strom erneuert, falsc
 // --- calendar ---
 
 const event = (o: Partial<EventInput> = {}): EventInput => ({
-  accountId: 1, title: 'Besprechung', location: 'Raum 1', description: 'Zeile 1\nZeile 2', start: '2026-12-29T10:00', end: '2026-12-29T11:00', tz: 'Europe/Berlin',
+  accountId: 1, title: 'Meeting', location: 'Room 1', description: 'Line 1\nLine 2', start: '2026-12-29T10:00', end: '2026-12-29T11:00', tz: 'Europe/Berlin',
   allDay: false, rrule: null, reminderMinutes: 15, showAs: 'busy', attendees: [], ...o,
 });
 const FROM = Date.parse('2026-12-01T00:00:00Z'), TO = Date.parse('2027-06-01T00:00:00Z');
 
-test('Kalender: Termin anlegen, lesen, ändern, löschen', async () => {
+test('Calendar: create, read, change and delete an event', async () => {
   const { mock, provider } = await setup();
   const cal = provider.calendar!;
   await cal.create(event());
@@ -985,15 +985,15 @@ test('Kalender: Termin anlegen, lesen, ändern, löschen', async () => {
   const { remoteId, uid, organizer, ...rest } = e!;
   assert.ok(remoteId && uid && organizer);
   assert.deepEqual(rest, {
-    seriesRemoteId: null, title: 'Besprechung', location: 'Raum 1', description: 'Zeile 1\nZeile 2', start: Date.parse('2026-12-29T09:00Z'), end: Date.parse('2026-12-29T10:00Z'),
+    seriesRemoteId: null, title: 'Meeting', location: 'Room 1', description: 'Line 1\nLine 2', start: Date.parse('2026-12-29T09:00Z'), end: Date.parse('2026-12-29T10:00Z'),
     allDay: false, tz: 'Europe/Berlin', rrule: null, reminderMinutes: 15, showAs: 'busy', attendees: [], isOrganizer: true, myStatus: null,
   });
 
   await cal.update(remoteId, event(), 'occurrence');
-  assert.equal(mock.ops('UpdateItem').length, 0, 'Ohne Änderung keine Anfrage');
-  await cal.update(remoteId, event({ title: 'Neu', start: '2026-12-29T14:00', end: '2026-12-29T15:00', reminderMinutes: null, showAs: 'oof' }), 'occurrence');
+  assert.equal(mock.ops('UpdateItem').length, 0, 'no request without a change');
+  await cal.update(remoteId, event({ title: 'New', start: '2026-12-29T14:00', end: '2026-12-29T15:00', reminderMinutes: null, showAs: 'oof' }), 'occurrence');
   const [changed] = await cal.list(FROM, TO);
-  assert.deepEqual([changed!.title, changed!.start, changed!.reminderMinutes, changed!.showAs], ['Neu', Date.parse('2026-12-29T13:00Z'), null, 'oof']);
+  assert.deepEqual([changed!.title, changed!.start, changed!.reminderMinutes, changed!.showAs], ['New', Date.parse('2026-12-29T13:00Z'), null, 'oof']);
   const fields = find(mock.ops('UpdateItem')[0]!.request, 'ItemChanges', 'ItemChange', 'Updates')!.children.map((u) => u.children[0]!.attrs.FieldURI);
   assert.ok(!fields.includes('item:Body') && !fields.includes('calendar:Location'));
   await cal.remove(remoteId, 'occurrence');
@@ -1001,7 +1001,7 @@ test('Kalender: Termin anlegen, lesen, ändern, löschen', async () => {
   clean(mock);
 });
 
-test('Kalender: ganztägig ist Mitternacht der eigenen Zeitzone', async () => {
+test('Calendar: all-day is midnight of the own time zone', async () => {
   const { mock, provider } = await setup();
   for (const tz of ['Europe/Berlin', 'America/New_York', 'Pacific/Auckland']) await provider.calendar!.create(event({ allDay: true, start: '2026-12-29', end: '2026-12-31', tz }));
   assert.equal(mock.prop([...mock.items.keys()][0]!, 'Start'), '2026-12-28T23:00:00Z');
@@ -1011,10 +1011,10 @@ test('Kalender: ganztägig ist Mitternacht der eigenen Zeitzone', async () => {
   clean(mock);
 });
 
-test('Kalender: Serie mit Teilnehmern, einzelner Termin und ganze Serie', async () => {
+test('Calendar: series with attendees, single occurrence and whole series', async () => {
   const { mock, provider } = await setup();
   const cal = provider.calendar!;
-  const bob = { name: 'Bob', address: 'bob@extern.de' };
+  const bob = { name: 'Bob', address: 'bob@extern.example' };
   const input = event({ rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=4', attendees: [bob] });
   await cal.create(input);
   assert.equal(mock.ops('CreateItem')[0]!.request.attrs.SendMeetingInvitations, 'SendToAllAndSaveCopy');
@@ -1029,12 +1029,12 @@ test('Kalender: Serie mit Teilnehmern, einzelner Termin und ganze Serie', async 
   assert.ok(list[0]!.seriesRemoteId);
 
   // Only the second occurrence.
-  const moved = { ...input, title: 'Verlegt', start: '2027-01-06T10:00', end: '2027-01-06T11:00' };
+  const moved = { ...input, title: 'Moved', start: '2027-01-06T10:00', end: '2027-01-06T11:00' };
   await cal.update(list[1]!.remoteId, moved, 'occurrence');
   assert.equal(mock.ops('UpdateItem')[0]!.request.attrs.SendMeetingInvitationsOrCancellations, 'SendToAllAndSaveCopy');
   list = await cal.list(FROM, TO);
-  assert.deepEqual(list.map((e) => e.title).sort(), ['Besprechung', 'Besprechung', 'Besprechung', 'Verlegt']);
-  assert.equal(list.find((e) => e.title === 'Verlegt')!.rrule, input.rrule);
+  assert.deepEqual(list.map((e) => e.title).sort(), ['Meeting', 'Meeting', 'Meeting', 'Moved']);
+  assert.equal(list.find((e) => e.title === 'Moved')!.rrule, input.rrule);
 
   // The whole series, opened through the third occurrence: the start of the series must stay in December.
   const third = list.find((e) => e.start === Date.parse('2027-01-12T09:00Z'))!;
@@ -1044,7 +1044,7 @@ test('Kalender: Serie mit Teilnehmern, einzelner Termin und ganze Serie', async 
 
   // A new title alone must not rewrite the pattern.
   mock.log = [];
-  await cal.update(list[2]!.remoteId, { ...input, title: 'Jour fixe', start: '2027-01-12T15:00', end: '2027-01-12T16:30' }, 'series');
+  await cal.update(list[2]!.remoteId, { ...input, title: 'Status meeting', start: '2027-01-12T15:00', end: '2027-01-12T16:30' }, 'series');
   const updates = find(mock.ops('UpdateItem')[0]!.request, 'ItemChanges', 'ItemChange', 'Updates')!.children;
   assert.deepEqual(updates.map((u) => u.children[0]!.attrs.FieldURI), ['item:Subject']);
 
@@ -1057,7 +1057,7 @@ test('Kalender: Serie mit Teilnehmern, einzelner Termin und ganze Serie', async 
   clean(mock);
 });
 
-test('Kalender: lange Zeiträume und volle Ansichten werden geteilt', async () => {
+test('Calendar: long periods and full views are split', async () => {
   const { mock, provider } = await setup();
   const list = await provider.calendar!.list(FROM, FROM + 5 * 365 * 86_400_000);
   assert.deepEqual(list, []);
@@ -1070,53 +1070,53 @@ test('Kalender: lange Zeiträume und volle Ansichten werden geteilt', async () =
   clean(mock);
 });
 
-test('Kalender: Einladung beantworten', async () => {
+test('Calendar: answer an invitation', async () => {
   const { mock, provider } = await setup();
   const invite = mock.mail('inbox', { type: 'MeetingRequest', cls: 'IPM.Schedule.Meeting.Request' });
-  await provider.calendar!.respond(invite, 'tentative', 'Komme später');
+  await provider.calendar!.respond(invite, 'tentative', 'I will be late');
   const item = find(mock.ops('CreateItem')[0]!.request, 'Items')!.children[0]!;
   assert.equal(item.name, 'TentativelyAcceptItem');
-  assert.equal(textAt(item, 'Body'), 'Komme später');
-  await assert.rejects(provider.calendar!.respond(mock.mail('inbox'), 'accepted', ''), /keine Einladung/);
+  assert.equal(textAt(item, 'Body'), 'I will be late');
+  await assert.rejects(provider.calendar!.respond(mock.mail('inbox'), 'accepted', ''), /contains no invitation/);
   clean(mock);
 });
 
 // --- contacts, tasks, auto reply ---
 
-test('Kontakte: anlegen, ändern ohne Verluste, löschen', async () => {
+test('Contacts: create, change without losses, delete', async () => {
   const { mock, provider } = await setup();
   const contacts = provider.contacts!;
   const input = {
-    name: 'Eva Maria Muster', email: 'eva@extern.de', phone: '+49 30 1', company: 'Muster GmbH', jobTitle: 'Leitung', address: 'Hauptstr. 1\n10115 Berlin\nDeutschland', notes: 'Notiz\nzwei',
+    name: 'Eva Maria Miller', email: 'eva@extern.example', phone: '+49 30 1', company: 'Miller Ltd', jobTitle: 'Manager', address: 'Main St. 1\n10115 Berlin\nGermany', notes: 'Note\ntwo',
   };
   const id = await contacts.create(input);
   assert.deepEqual(await contacts.list(), [{ remoteId: id, ...input }]);
-  assert.equal(mock.prop(id, 'FileAs'), 'Muster, Eva Maria');
+  assert.equal(mock.prop(id, 'FileAs'), 'Miller, Eva Maria');
   assert.equal(mock.prop(id, 'PhysicalAddresses', 'Entry', 'PostalCode'), '10115');
 
   // Data the app does not show stays where it is.
   mock.set(id, branch('PhoneNumbers', leaf('Entry', '0170 1', { Key: 'MobilePhone' }), leaf('Entry', '030 99', { Key: 'HomeFax' })));
-  const changed = { ...input, phone: '0170 2', address: 'Postfach 5', jobTitle: '', email: 'eva@neu.de' };
+  const changed = { ...input, phone: '0170 2', address: 'PO Box 5', jobTitle: '', email: 'eva@new.example' };
   await contacts.update(id, changed);
   assert.deepEqual(await contacts.list(), [{ remoteId: id, ...changed }]);
   const phones = mock.items.get(id)!.props.find((p) => p.name === 'PhoneNumbers')!.children.map((e) => [e.attrs.Key, e.text]);
   assert.deepEqual(phones.sort(), [['HomeFax', '030 99'], ['MobilePhone', '0170 2']]);
 
   // Contacts from the company directory carry an internal address.
-  mock.set(id, branch('EmailAddresses', leaf('Entry', '/O=FIRMA/CN=EVA', { Key: 'EmailAddress1', RoutingType: 'EX' })));
-  mock.set(id, branch('ExtendedProperty', leaf('ExtendedFieldURI', '', { DistinguishedPropertySetId: 'Address', PropertyId: '32900', PropertyType: 'String' }), leaf('Value', 'eva@firma.de')));
-  assert.equal((await contacts.list())[0]!.email, 'eva@firma.de');
-  mock.add('contacts', 'DistributionList', [leaf('Subject', 'Verteiler')]);
+  mock.set(id, branch('EmailAddresses', leaf('Entry', '/O=COMPANY/CN=EVA', { Key: 'EmailAddress1', RoutingType: 'EX' })));
+  mock.set(id, branch('ExtendedProperty', leaf('ExtendedFieldURI', '', { DistinguishedPropertySetId: 'Address', PropertyId: '32900', PropertyType: 'String' }), leaf('Value', 'eva@company.example')));
+  assert.equal((await contacts.list())[0]!.email, 'eva@company.example');
+  mock.add('contacts', 'DistributionList', [leaf('Subject', 'Mailing list')]);
   assert.equal((await contacts.list()).length, 1);
   await contacts.remove(id);
   assert.deepEqual(await contacts.list(), []);
   clean(mock);
 });
 
-test('Aufgaben: anlegen, erledigen, Fälligkeit, löschen', async () => {
+test('Tasks: create, complete, due date, delete', async () => {
   const { mock, provider } = await setup();
   const tasks = provider.tasks!;
-  const input = { title: 'Angebot', notes: 'eilig', due: '2026-12-31', priority: 'high' as const, done: false };
+  const input = { title: 'Quote', notes: 'urgent', due: '2026-12-31', priority: 'high' as const, done: false };
   const id = await tasks.create(input);
   assert.deepEqual(await tasks.list(), [{ remoteId: id, ...input }]);
   for (const value of ['2026-12-30T23:00:00Z', '2026-12-31T05:00:00Z']) { // midnight in Berlin and in New York
@@ -1131,17 +1131,17 @@ test('Aufgaben: anlegen, erledigen, Fälligkeit, löschen', async () => {
   clean(mock);
 });
 
-test('Abwesenheit: Zeitraum, Text, Einstellungen für Externe bleiben', async () => {
+test('Automatic reply: period, text, settings for external senders stay', async () => {
   const { mock, provider } = await setup();
   const oof = provider.autoReply!;
-  assert.deepEqual(await oof.get(), { enabled: false, from: null, until: null, text: 'Alt' });
+  assert.deepEqual(await oof.get(), { enabled: false, from: null, until: null, text: 'Old' });
   const from = Date.now() + 86_400_000, until = from + 7 * 86_400_000;
   const round = (ms: number) => Math.floor(ms / 1000) * 1000;
-  await oof.set({ enabled: true, from, until, text: 'Bin weg.\nGruß <Anna>' });
-  assert.deepEqual(await oof.get(), { enabled: true, from: round(from), until: round(until), text: 'Bin weg.\nGruß <Anna>' });
+  await oof.set({ enabled: true, from, until, text: 'I am away.\nRegards – Zoë <Anna>' });
+  assert.deepEqual(await oof.get(), { enabled: true, from: round(from), until: round(until), text: 'I am away.\nRegards – Zoë <Anna>' });
   assert.equal(textAt(mock.oof, 'ExternalAudience'), 'Known');
   const html = textAt(mock.oof, 'InternalReply', 'Message');
-  await oof.set({ enabled: false, from: null, until: null, text: 'Bin weg.\nGruß <Anna>' });
+  await oof.set({ enabled: false, from: null, until: null, text: 'I am away.\nRegards – Zoë <Anna>' });
   assert.equal(textAt(mock.oof, 'OofState'), 'Disabled');
   assert.equal(textAt(mock.oof, 'InternalReply', 'Message'), html);
   await oof.set({ enabled: true, from: null, until: null, text: 'x' });
@@ -1151,23 +1151,23 @@ test('Abwesenheit: Zeitraum, Text, Einstellungen für Externe bleiben', async ()
 
 // --- autodiscover ---
 
-test('Autodiscover: Antwort lesen, externe Adresse zuerst', async () => {
+test('Autodiscover: read the answer, external address first', async () => {
   const reply = { body: '' };
   const server = http.createServer((req, res) => {
     if (!req.headers.authorization) return res.writeHead(401, { 'WWW-Authenticate': 'Basic' }).end();
-    if (req.url === '/weiter') return res.writeHead(302, { Location: 'https://andere.de/x' }).end();
+    if (req.url === '/forward') return res.writeHead(302, { Location: 'https://other.example/x' }).end();
     res.writeHead(200).end(reply.body);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   cleanup.push(() => server.close());
-  const ask = (path = '/') => askServer(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path === '/' ? '/autodiscover.xml' : path}`, 'anna@firma.de', 'anna', 'pw');
+  const ask = (path = '/') => askServer(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path === '/' ? '/autodiscover.xml' : path}`, 'anna@company.example', 'anna', 'pw');
   const account = (content: string) => `<?xml version="1.0"?><Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006"><Response><Account>${content}</Account></Response></Autodiscover>`;
   const protocol = (type: string, url: string) => `<Protocol><Type>${type}</Type><EwsUrl>${url}</EwsUrl></Protocol>`;
-  reply.body = account(`<Action>settings</Action>${protocol('EXCH', 'https://intern.local/EWS')}${protocol('EXPR', 'https://mail.firma.de/EWS')}`);
-  assert.deepEqual(await ask(), { url: 'https://mail.firma.de/EWS' });
-  reply.body = account(`<Action>settings</Action>${protocol('EXCH', 'http://unsicher.local/EWS')}`);
+  reply.body = account(`<Action>settings</Action>${protocol('EXCH', 'https://internal.local/EWS')}${protocol('EXPR', 'https://mail.company.example/EWS')}`);
+  assert.deepEqual(await ask(), { url: 'https://mail.company.example/EWS' });
+  reply.body = account(`<Action>settings</Action>${protocol('EXCH', 'http://insecure.local/EWS')}`);
   assert.equal(await ask(), null);
-  reply.body = account('<Action>redirectAddr</Action><RedirectAddr>anna@neu.de</RedirectAddr>');
-  assert.deepEqual(await ask(), { redirectEmail: 'anna@neu.de' });
-  assert.deepEqual(await ask('/weiter'), { redirectUrl: 'https://andere.de/x' });
+  reply.body = account('<Action>redirectAddr</Action><RedirectAddr>anna@new.example</RedirectAddr>');
+  assert.deepEqual(await ask(), { redirectEmail: 'anna@new.example' });
+  assert.deepEqual(await ask('/forward'), { redirectUrl: 'https://other.example/x' });
 });

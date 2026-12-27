@@ -1,41 +1,46 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { screen, type BrowserWindow, type Rectangle } from 'electron';
+import { isLanguage, type Language } from '../shared/i18n.ts';
 
 export interface ShellState {
   bounds?: Rectangle;
   maximized?: boolean;
-  /** Letzter Port: gleiche Herkunft = der localStorage der Oberfläche bleibt über Neustarts erhalten. */
+  /** Last port: same origin = the UI's localStorage survives restarts. */
   port?: number;
   closeToTray: boolean;
   trayHintShown: boolean;
+  /** Copy of the setting in the server's database, needed before the server runs. */
+  language: 'system' | Language;
 }
 
-/** Kleine Einstellungen der Desktop-Hülle; alles Fachliche liegt in der Datenbank des Servers. */
+/** Small settings of the desktop shell; everything else is in the server's database. */
 export class StateStore {
   readonly #path: string;
-  readonly value: ShellState = { closeToTray: true, trayHintShown: false };
+  readonly value: ShellState = { closeToTray: true, trayHintShown: false, language: 'system' };
 
   constructor(dataDir: string) {
-    this.#path = join(dataDir, 'fenster.json');
+    this.#path = join(dataDir, 'window.json');
+    const old = join(dataDir, 'fenster.json'); // up to version 0.1.3
     try {
-      Object.assign(this.value, JSON.parse(readFileSync(this.#path, 'utf8')));
+      Object.assign(this.value, JSON.parse(readFileSync(existsSync(this.#path) ? this.#path : old, 'utf8')));
     } catch {
-      // erster Start oder beschädigt: Standardwerte
+      // first start or damaged: defaults
     }
+    if (!isLanguage(this.value.language)) this.value.language = 'system';
   }
 
   update(patch: Partial<ShellState>): void {
     Object.assign(this.value, patch);
     try {
-      writeFileSync(`${this.#path}.neu`, JSON.stringify(this.value));
-      renameSync(`${this.#path}.neu`, this.#path);
+      writeFileSync(`${this.#path}.new`, JSON.stringify(this.value));
+      renameSync(`${this.#path}.new`, this.#path);
     } catch (error) {
-      console.error('Fensterzustand nicht gespeichert:', error);
+      console.error('Window state not saved:', error);
     }
   }
 
-  /** Gespeicherte Position nur verwenden, wenn sie auf einem angeschlossenen Bildschirm liegt. */
+  /** Use the saved position only if it is on a connected screen. */
   initialBounds(): Partial<Rectangle> & { width: number; height: number } {
     const { bounds } = this.value;
     const fallback = { width: 1360, height: 860 };

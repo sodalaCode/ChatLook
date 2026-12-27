@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import OpenAI from 'openai';
+import { isRtl, language, t } from '../../shared/i18n.ts';
 import type { AiConnection, AiSource } from '../../shared/types.ts';
 import type { SettingsStore } from '../settings.ts';
 import { escapeHtml } from '../mail/html.ts';
@@ -30,10 +31,10 @@ const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.fr
 /** What OpenAI answered instead of a sign-in, with the original code so that a report can be understood. */
 function loginProblem(answer: URLSearchParams): string {
   const code = (answer.get('error') ?? '').slice(0, 80), detail = (answer.get('error_description') ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
-  const text = code === 'access_denied' ? 'OpenAI hat die Freigabe nicht erteilt. Entweder wurde die Zustimmung abgebrochen, oder dein Konto oder Arbeitsbereich lässt sie nicht zu.'
-    : ['temporarily_unavailable', 'server_error'].includes(code) ? 'Die Anmeldung bei OpenAI ist gerade gestört. Bitte später noch einmal versuchen.'
-      : 'OpenAI hat die Anmeldung abgelehnt.';
-  return `${text} (Meldung von OpenAI: ${code}${detail ? `, „${detail}“` : ''})`;
+  const text = code === 'access_denied' ? t('OpenAI did not grant access. Either the consent was cancelled, or your account or workspace does not allow it.')
+    : ['temporarily_unavailable', 'server_error'].includes(code) ? t('Signing in at OpenAI is disrupted right now. Please try again later.')
+      : t('OpenAI refused the sign-in.');
+  return `${text} (${t('OpenAI says: {text}', { text: code + (detail ? `, “${detail}”` : '') })})`;
 }
 
 export class ChatGptEngine implements AiEngine {
@@ -56,11 +57,11 @@ export class ChatGptEngine implements AiEngine {
   async #discover(): Promise<{ authorization_endpoint: string; token_endpoint: string; revocation_endpoint?: string }> {
     const issuer = this.#opts.issuer ?? ISSUER;
     const r = await fetch(`${issuer}/.well-known/openid-configuration`, { redirect: 'error', signal: AbortSignal.timeout(20_000) })
-      .catch(() => { throw new AiError('retry', 'Die ChatGPT-Anmeldung ist nicht erreichbar.'); });
+      .catch(() => { throw new AiError('retry', t('The ChatGPT sign-in cannot be reached.')); });
     const d = await r.json().catch(() => null) as Record<string, string> | null;
     const endpoints = d && [d['authorization_endpoint'], d['token_endpoint'], ...(d['revocation_endpoint'] ? [d['revocation_endpoint']] : [])];
     if (!r.ok || !d || d['issuer'] !== issuer || endpoints!.some((e) => !e || new URL(e).origin !== issuer)) {
-      throw new AiError('retry', 'Die Konfiguration der ChatGPT-Anmeldung konnte nicht geprüft werden.');
+      throw new AiError('retry', t('The configuration of the ChatGPT sign-in could not be verified.'));
     }
     return d as never;
   }
@@ -70,10 +71,10 @@ export class ChatGptEngine implements AiEngine {
     const r = await fetch(token_endpoint, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams(body), redirect: 'error', signal: AbortSignal.timeout(30_000),
-    }).catch(() => { throw new AiError('retry', 'ChatGPT ist nicht erreichbar.'); });
+    }).catch(() => { throw new AiError('retry', t('ChatGPT cannot be reached.')); });
     const data = await r.json().catch(() => ({})) as Tokens;
-    if (r.status >= 500 || r.status === 429) throw new AiError('retry', 'Die ChatGPT-Anmeldung ist vorübergehend nicht verfügbar.');
-    if (!r.ok) throw new AiError('login', 'Die ChatGPT-Anmeldung ist abgelaufen. Bitte neu anmelden.');
+    if (r.status >= 500 || r.status === 429) throw new AiError('retry', t('The ChatGPT sign-in is temporarily unavailable.'));
+    if (!r.ok) throw new AiError('login', t('Your ChatGPT sign-in has expired. Please sign in again.'));
     return data;
   }
 
@@ -93,17 +94,17 @@ export class ChatGptEngine implements AiEngine {
     const state = b64(randomBytes(32)), nonce = b64(randomBytes(32)), verifier = b64(randomBytes(32));
     const server = createServer();
     const callback = new Promise<URLSearchParams>((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new AiError('login', 'Die Anmeldung wurde abgebrochen.')), { once: true });
+      signal.addEventListener('abort', () => reject(new AiError('login', t('The sign-in was cancelled.'))), { once: true });
       server.on('request', (req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
         res.setHeader('cache-control', 'no-store').setHeader('referrer-policy', 'no-referrer');
         if (req.method !== 'GET' || url.pathname !== '/auth/callback') return void res.writeHead(404).end();
-        if (!same(url.searchParams.get('state') ?? '', state)) return void res.writeHead(400).end('Ungültige Anmeldung.');
+        if (!same(url.searchParams.get('state') ?? '', state)) return void res.writeHead(400).end(t('Invalid sign-in.'));
         const [title, text] = url.searchParams.has('error')
-          ? ['Anmeldung nicht abgeschlossen', `${loginProblem(url.searchParams)} Du kannst dieses Fenster schließen und es in ChatLook noch einmal versuchen.`]
-          : ['Zurück zu ChatLook', 'ChatLook schließt die Anmeldung jetzt ab. Du kannst dieses Fenster schließen.'];
+          ? [t('Sign-in not completed'), `${loginProblem(url.searchParams)} ${t('You can close this window and try again in ChatLook.')}`]
+          : [t('Back to ChatLook'), t('ChatLook is now completing the sign-in. You can close this window.')];
         res.setHeader('content-type', 'text/html; charset=utf-8')
-          .end(`<!doctype html><meta charset="utf-8"><title>ChatLook</title><body style="font:17px system-ui;margin:18vh auto;max-width:30rem"><h1>${title}</h1><p>${escapeHtml(text)}</p>`);
+          .end(`<!doctype html><html lang="${language()}" dir="${isRtl() ? 'rtl' : 'ltr'}"><meta charset="utf-8"><title>ChatLook</title><body style="font:17px system-ui;margin:18vh auto;max-width:30rem"><h1>${title}</h1><p>${escapeHtml(text)}</p>`);
         resolve(url.searchParams);
       });
     });
@@ -130,16 +131,16 @@ export class ChatGptEngine implements AiEngine {
         throw new AiError('login', loginProblem(answer));
       }
       const code = answer.get('code'), clientId = answer.get('client_id') ?? before.clientId;
-      if (before.clientId && clientId !== before.clientId) throw new AiError('login', 'Die Anmeldung gehört zu einer anderen App-Registrierung. Bitte erneut versuchen.');
-      if (!code || !clientId || clientId === 'dynamic_agent_client') throw new AiError('login', 'ChatGPT hat die Registrierung der App nicht abgeschlossen. Bitte erneut versuchen.');
+      if (before.clientId && clientId !== before.clientId) throw new AiError('login', t('This sign-in belongs to a different app registration. Please try again.'));
+      if (!code || !clientId || clientId === 'dynamic_agent_client') throw new AiError('login', t('ChatGPT did not complete the registration of the app. Please try again.'));
       this.#store({ ...before, clientId }); // keep the registration even if the next step fails
-      const t = await this.#token({ grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: redirectUri, resource: RESOURCE });
-      const id = this.#identity(t.id_token, clientId, nonce);
-      const scopes = (t.scope ?? '').split(/\s+/);
-      if (before.sub && id.sub !== before.sub) { this.#store({ hostId: before.hostId }); throw new AiError('login', 'Das ist ein anderes ChatGPT-Konto als bisher. Bitte noch einmal anmelden, um zu wechseln.'); }
-      if (!t.access_token || !scopes.includes(PLAN_SCOPE)) this.#store({ hostId: before.hostId, clientId, ...id, askAgain: true });
-      if (!t.access_token || !scopes.includes(PLAN_SCOPE)) throw new AiError('login', 'Die Nutzung deines ChatGPT-Plans wurde nicht freigegeben. Bitte bei der Anmeldung zustimmen (Go, Plus, Pro oder Business nötig).');
-      this.#store({ hostId: before.hostId, clientId, ...id, accessToken: t.access_token, refreshToken: t.refresh_token, idToken: t.id_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000, scopes });
+      const tokens = await this.#token({ grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: redirectUri, resource: RESOURCE });
+      const id = this.#identity(tokens.id_token, clientId, nonce);
+      const scopes = (tokens.scope ?? '').split(/\s+/);
+      if (before.sub && id.sub !== before.sub) { this.#store({ hostId: before.hostId }); throw new AiError('login', t('This is a different ChatGPT account than before. Please sign in once more to switch.')); }
+      if (!tokens.access_token || !scopes.includes(PLAN_SCOPE)) this.#store({ hostId: before.hostId, clientId, ...id, askAgain: true });
+      if (!tokens.access_token || !scopes.includes(PLAN_SCOPE)) throw new AiError('login', t('The use of your ChatGPT plan was not allowed. Please agree to it when signing in (Go, Plus, Pro or Business required).'));
+      this.#store({ hostId: before.hostId, clientId, ...id, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, idToken: tokens.id_token, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000, scopes });
       this.#models = null;
     } finally { server.close(); server.closeAllConnections(); }
   }
@@ -149,7 +150,7 @@ export class ChatGptEngine implements AiEngine {
     const claims = JSON.parse(Buffer.from(idToken?.split('.')[1] ?? 'e30', 'base64url').toString()) as Record<string, unknown>;
     const aud = Array.isArray(claims['aud']) ? claims['aud'] : [claims['aud']];
     if (claims['iss'] !== (this.#opts.issuer ?? ISSUER) || !aud.includes(clientId) || claims['nonce'] !== nonce || !(Number(claims['exp']) * 1000 > Date.now())) {
-      throw new AiError('login', 'Die ChatGPT-Identität konnte nicht geprüft werden.');
+      throw new AiError('login', t('The ChatGPT identity could not be verified.'));
     }
     return { sub: String(claims['sub']), email: claims['email'] as string | undefined, name: claims['name'] as string | undefined };
   }
@@ -157,15 +158,15 @@ export class ChatGptEngine implements AiEngine {
   /** Refresh tokens are single-use, so concurrent requests share one refresh. */
   #accessToken(force = false): Promise<string> {
     const s = this.#session();
-    if (!s.accessToken) return Promise.reject(new AiError('login', 'Nicht bei ChatGPT angemeldet.'));
+    if (!s.accessToken) return Promise.reject(new AiError('login', t('Not signed in to ChatGPT.')));
     if (!force && (s.expiresAt ?? 0) > Date.now() + 5 * 60_000) return Promise.resolve(s.accessToken);
     this.#refreshing ??= (async () => {
-      if (!s.refreshToken || !s.clientId) throw new AiError('login', 'Die ChatGPT-Anmeldung ist abgelaufen. Bitte neu anmelden.');
+      if (!s.refreshToken || !s.clientId) throw new AiError('login', t('Your ChatGPT sign-in has expired. Please sign in again.'));
       try {
-        const t = await this.#token({ grant_type: 'refresh_token', client_id: s.clientId, refresh_token: s.refreshToken, resource: RESOURCE });
-        if (!t.access_token) throw new AiError('login', 'Die ChatGPT-Anmeldung ist abgelaufen. Bitte neu anmelden.');
-        this.#store({ ...s, accessToken: t.access_token, refreshToken: t.refresh_token ?? s.refreshToken, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 });
-        return t.access_token;
+        const tokens = await this.#token({ grant_type: 'refresh_token', client_id: s.clientId, refresh_token: s.refreshToken, resource: RESOURCE });
+        if (!tokens.access_token) throw new AiError('login', t('Your ChatGPT sign-in has expired. Please sign in again.'));
+        this.#store({ ...s, accessToken: tokens.access_token, refreshToken: tokens.refresh_token ?? s.refreshToken, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000 });
+        return tokens.access_token;
       } catch (e) {
         if (e instanceof AiError && e.kind === 'login') { this.#store({ hostId: s.hostId, clientId: s.clientId, email: s.email, name: s.name, sub: s.sub, idToken: s.idToken }); this.#lastError = e.message; }
         throw e;
@@ -198,7 +199,7 @@ export class ChatGptEngine implements AiEngine {
   async #listModels() {
     if (this.#models && Date.now() - this.#models.at < 3_600_000) return this.#models.list;
     const r = await fetch(`${this.#opts.apiBase ?? RESOURCE}/models`, { headers: { authorization: `Bearer ${await this.#accessToken()}` }, redirect: 'error', signal: AbortSignal.timeout(20_000) })
-      .catch((e: unknown) => { throw e instanceof AiError ? e : new AiError('retry', 'ChatGPT ist nicht erreichbar.'); });
+      .catch((e: unknown) => { throw e instanceof AiError ? e : new AiError('retry', t('ChatGPT cannot be reached.')); });
     if (!r.ok) throw apiError(r.status, (await r.json().catch(() => null) as { error?: { code?: string } } | null)?.error?.code);
     const d = await r.json() as { models?: { slug: string; display_name: string; visibility?: string }[] };
     const list = (d.models ?? []).filter((m) => m.visibility === 'list').map((m) => ({ id: m.slug, name: m.display_name }));
@@ -209,7 +210,7 @@ export class ChatGptEngine implements AiEngine {
   async run<T>(req: AiRequest<T>): Promise<AiResult<T>> {
     const chosen = this.#settings.get().chatgptModel;
     const model = chosen || (await this.#listModels())[0]?.id;
-    if (!model) throw new AiError('fatal', 'Dein ChatGPT-Plan bietet dieser App derzeit kein Modell an.');
+    if (!model) throw new AiError('fatal', t('Your ChatGPT plan currently offers no model to this app.'));
     for (;;) {
       const useTools = !!req.tools?.length && !this.#unsupported.has('tools');
       const useFormat = !this.#unsupported.has('format');
@@ -239,7 +240,7 @@ export class ChatGptEngine implements AiEngine {
         ...(tools.length ? {
           // Plan usage accepts functions only inside a namespace.
           tools: [{
-            type: 'namespace' as const, name: 'wissen', description: 'Nachschlagen in den Wissensquellen der Person.',
+            type: 'namespace' as const, name: 'knowledge', description: 'Look things up in the person’s knowledge sources.',
             tools: tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.schema, strict: false })),
           }],
           tool_choice: round >= MAX_ROUNDS ? 'none' as const : 'auto' as const,
@@ -253,17 +254,17 @@ export class ChatGptEngine implements AiEngine {
       tokensIn += result.tokensIn; tokensOut += result.tokensOut;
       const calls = result.items.filter((i) => i.type === 'function_call');
       if (!calls.length) return { value: parseAnswer(result.text, req.validate), model, sources, tokensIn, tokensOut };
-      if (round > MAX_ROUNDS) throw new AiError('retry', 'Die KI hat die Recherche nicht abgeschlossen.');
+      if (round > MAX_ROUNDS) throw new AiError('retry', t('The AI did not finish its research.'));
       input.push(...result.items as OpenAI.Responses.ResponseInput);
       for (const call of calls) {
         let output: string;
         try {
           const tool = tools.find((t) => t.name === call.name);
-          if (!tool) throw new Error('Unbekanntes Werkzeug.');
+          if (!tool) throw new Error('Unknown tool.');
           const r = await tool.run(JSON.parse(call.arguments || '{}'));
           sources.push(...r.sources);
           output = r.text;
-        } catch (e) { output = `Fehler: ${(e as Error).message}`; }
+        } catch (e) { output = `Error: ${(e as Error).message}`; }
         input.push({ type: 'function_call_output', call_id: call.call_id, output });
       }
     }
@@ -277,16 +278,16 @@ export class ChatGptEngine implements AiEngine {
     const items: OpenAI.Responses.ResponseOutputItem[] = [];
     let text = '', done = false, tokensIn = 0, tokensOut = 0;
     const stream = await client.responses.create(body, { signal: AbortSignal.timeout(300_000) })
-      .catch((e: unknown) => { throw e instanceof OpenAI.APIConnectionError || !(e instanceof OpenAI.APIError) ? new AiError('retry', 'ChatGPT ist nicht erreichbar.') : e; });
+      .catch((e: unknown) => { throw e instanceof OpenAI.APIConnectionError || !(e instanceof OpenAI.APIError) ? new AiError('retry', t('ChatGPT cannot be reached.')) : e; });
     for await (const ev of stream) {
       if (ev.type === 'response.output_text.delta') text += ev.delta;
       else if (ev.type === 'response.output_item.done') items.push(ev.item);
       else if (ev.type === 'response.completed') { done = true; tokensIn = ev.response.usage?.input_tokens ?? 0; tokensOut = ev.response.usage?.output_tokens ?? 0; }
       else if (ev.type === 'response.failed') throw apiError(undefined, ev.response.error?.code);
       else if (ev.type === 'error') throw apiError(undefined, ev.code ?? undefined);
-      else if (ev.type === 'response.incomplete') throw new AiError('retry', 'ChatGPT hat die Antwort vorzeitig beendet.');
+      else if (ev.type === 'response.incomplete') throw new AiError('retry', t('ChatGPT ended the reply too early.'));
     }
-    if (!done) throw new AiError('retry', 'Die Verbindung zu ChatGPT wurde unterbrochen.');
+    if (!done) throw new AiError('retry', t('The connection to ChatGPT was interrupted.'));
     return { items, text, tokensIn, tokensOut };
   }
 }
@@ -296,12 +297,12 @@ function isCapabilityError(e: InstanceType<typeof OpenAI.APIError>) {
 }
 
 function apiError(status: number | undefined, code: string | undefined): AiError {
-  if (/usage_limit|rate_limit/.test(code ?? '') && /subscription|usage/.test(code ?? '')) return new AiError('limit', 'Das ChatGPT-Nutzungslimit für diese App ist erreicht. Es lässt sich in den ChatGPT-Einstellungen unter „Usage“ anpassen.');
-  if (/not_eligible/.test(code ?? '')) return new AiError('fatal', 'Dieses ChatGPT-Konto kann seinen Plan nicht mit Apps teilen.');
-  if (/client_not_enabled/.test(code ?? '')) return new AiError('fatal', 'ChatLook ist bei OpenAI noch nicht für die Plan-Nutzung freigeschaltet.');
-  if (code === 'model_not_found') return new AiError('fatal', 'Das gewählte ChatGPT-Modell ist nicht verfügbar. Bitte in den Einstellungen ein anderes wählen.');
-  if (status === 401) return new AiError('login', 'Die ChatGPT-Anmeldung ist abgelaufen. Bitte neu anmelden.');
-  if (status === 403) return new AiError('fatal', 'ChatGPT hat die Anfrage nicht erlaubt.');
-  if (status === undefined || status === 429 || status >= 500 || /unavailable/.test(code ?? '')) return new AiError('retry', 'ChatGPT ist gerade überlastet.');
-  return new AiError('fatal', `ChatGPT hat die Anfrage abgelehnt${code ? ` (${code})` : ''}.`);
+  if (/usage_limit|rate_limit/.test(code ?? '') && /subscription|usage/.test(code ?? '')) return new AiError('limit', t('The ChatGPT usage limit for this app has been reached. You can change it in the ChatGPT settings under “Usage”.'));
+  if (/not_eligible/.test(code ?? '')) return new AiError('fatal', t('This ChatGPT account cannot share its plan with apps.'));
+  if (/client_not_enabled/.test(code ?? '')) return new AiError('fatal', t('OpenAI has not enabled ChatLook for plan usage yet.'));
+  if (code === 'model_not_found') return new AiError('fatal', t('The selected ChatGPT model is not available. Please choose another one in the settings.'));
+  if (status === 401) return new AiError('login', t('Your ChatGPT sign-in has expired. Please sign in again.'));
+  if (status === 403) return new AiError('fatal', t('ChatGPT did not allow the request.'));
+  if (status === undefined || status === 429 || status >= 500 || /unavailable/.test(code ?? '')) return new AiError('retry', t('ChatGPT is overloaded right now.'));
+  return new AiError('fatal', code ? t('ChatGPT rejected the request ({code}).', { code }) : t('ChatGPT rejected the request.'));
 }

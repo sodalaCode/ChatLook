@@ -1,5 +1,6 @@
 import { BookOpen, CalendarDays, CheckSquare, Mail, Settings as Cog, Users } from 'lucide-react';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
 import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot, useGet } from './api.ts';
 import { Compose, type ComposeState } from './compose.tsx';
@@ -13,7 +14,7 @@ const TasksPage = lazy(() => import('./tasks.tsx'));
 const KnowledgePage = lazy(() => import('./knowledge.tsx'));
 const SettingsPage = lazy(() => import('./settings.tsx'));
 
-const PAGES = [['mail', 'Mail', Mail], ['kalender', 'Kalender', CalendarDays], ['kontakte', 'Kontakte', Users], ['aufgaben', 'Aufgaben', CheckSquare], ['wissen', 'Wissen', BookOpen], ['einstellungen', 'Einstellungen', Cog]] as const;
+const PAGES = [['mail', msg('Mail'), Mail], ['calendar', msg('Calendar'), CalendarDays], ['contacts', msg('Contacts'), Users], ['tasks', msg('Tasks'), CheckSquare], ['knowledge', msg('Knowledge'), BookOpen], ['settings', msg('Settings'), Cog]] as const;
 type Page = (typeof PAGES)[number][0];
 
 export interface AppState {
@@ -39,6 +40,8 @@ function fromMailto(url: string, base: ComposePayload): ComposePayload {
 
 export function App() {
   const boot = useBoot();
+  const lang = boot?.language;
+  useEffect(() => { if (lang) document.documentElement.lang = lang; document.documentElement.dir = isRtl(lang) ? 'rtl' : 'ltr'; }, [lang]);
   const ui = useUi();
   const [route, setRoute] = useState(readHash);
   const [compose, setCompose] = useState<ComposeState | null>(null);
@@ -71,17 +74,17 @@ export function App() {
     if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
       const note = new Notification(n.title, { body: n.body, silent: n.kind === 'ai' });
       note.onclick = () => { window.focus(); open?.(); };
-    } else ui.toast(`${n.title}: ${n.body}`, { error: n.kind === 'error', ms: n.kind === 'reminder' ? 20_000 : 7_000, action: open && { label: 'Öffnen', run: open } });
+    } else ui.toast(`${n.title}: ${n.body}`, { error: n.kind === 'error', ms: n.kind === 'reminder' ? 20_000 : 7_000, action: open && { label: t('Open'), run: open } });
   }), [go, ui]);
 
   const update = useGet<UpdateStatus>('update', '/update').data;
   const newer = update?.version ?? null;
   useEffect(() => {
-    // Once per version; after that the mark on "Einstellungen" is reminder enough.
-    if (!newer || localStorage.getItem('update') === newer) return;
+    // Once per version; after that the mark on "Settings" is reminder enough.
+    if (!loaded || !newer || localStorage.getItem('update') === newer) return;
     localStorage.setItem('update', newer);
-    ui.toast(`ChatLook ${newer} ist da.`, { ms: 15_000, action: { label: 'Ansehen', run: () => go('einstellungen', 'allgemein') } });
-  }, [newer, go, ui]);
+    ui.toast(t('ChatLook {version} is available.', { version: newer }), { ms: 15_000, action: { label: t('View'), run: () => go('settings', 'general') } });
+  }, [loaded, newer, go, ui]);
 
   const theme = boot?.settings.theme ?? 'system';
   useEffect(() => { document.documentElement.dataset['theme'] = theme; }, [theme]);
@@ -94,36 +97,36 @@ export function App() {
     const seconds = bootRef.current?.settings.undoSeconds ?? 0;
     const undo = async () => {
       const { payload: back } = await api<{ payload: ComposePayload | null }>('POST', `/outbox/${r.id}/cancel`);
-      if (back) openCompose(back); else ui.toast('Die Nachricht ist schon unterwegs.', { error: true });
+      if (back) openCompose(back); else ui.toast(t('The message is already on its way.'), { error: true });
     };
-    ui.toast(sendAt ? 'Versand geplant' : seconds ? 'Wird gesendet …' : 'Gesendet', seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: 'Rückgängig', run: () => void ui.attempt(undo()) } } : {});
+    ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
     refresh('outbox', 'boot', 'drafts');
     return true;
   }, [openCompose, ui]);
 
   const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, wanted, want } : null, [boot, go, route.detail, openCompose, send, wanted]);
-  if (!state || !boot) return <div className="loading">ChatLook wird geladen …</div>;
-  if (!boot.accounts.length && route.page !== 'einstellungen') return <Context.Provider value={state}><Welcome /></Context.Provider>;
+  if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
+  if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><Welcome /></Context.Provider>;
   return (
     <Context.Provider value={state}>
-      <div className="app">
-        <nav className="rail" aria-label="Bereiche">
+      <div className="app" key={boot.language}>
+        <nav className="rail" aria-label={t('Sections')}>
           <img src="/icon.svg" alt="" className="logo" />
           {PAGES.map(([page, label, Icon]) => (
-            <a key={page} href={`#/${page}`} aria-current={route.page === page ? 'page' : undefined} className={page === 'einstellungen' ? 'last' : ''}>
-              <Icon size={21} strokeWidth={1.75} /><span>{label}</span>
+            <a key={page} href={`#/${page}`} aria-current={route.page === page ? 'page' : undefined} className={page === 'settings' ? 'last' : ''}>
+              <Icon size={21} strokeWidth={1.75} /><span>{t(label)}</span>
               {page === 'mail' && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}
-              {page === 'einstellungen' && newer && <b aria-label="Update verfügbar">1</b>}
+              {page === 'settings' && newer && <b aria-label={t('Update available')}>1</b>}
             </a>
           ))}
         </nav>
         <Suspense fallback={<main className="page" />}>
           {route.page === 'mail' && <MailPage />}
-          {route.page === 'kalender' && <CalendarPage />}
-          {route.page === 'kontakte' && <ContactsPage />}
-          {route.page === 'aufgaben' && <TasksPage />}
-          {route.page === 'wissen' && <KnowledgePage />}
-          {route.page === 'einstellungen' && <SettingsPage />}
+          {route.page === 'calendar' && <CalendarPage />}
+          {route.page === 'contacts' && <ContactsPage />}
+          {route.page === 'tasks' && <TasksPage />}
+          {route.page === 'knowledge' && <KnowledgePage />}
+          {route.page === 'settings' && <SettingsPage />}
         </Suspense>
         {compose && <Compose key={compose.key} state={compose} onClose={() => setCompose(null)} />}
       </div>

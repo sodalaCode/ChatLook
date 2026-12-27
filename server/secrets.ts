@@ -6,7 +6,7 @@ import { join } from 'node:path';
 export class SecretBox {
   #key: Buffer;
   constructor(key: Buffer) {
-    if (key.length !== 32) throw new Error('Der Schlüssel muss 32 Byte lang sein.');
+    if (key.length !== 32) throw new Error('The key has to be 32 bytes long.');
     this.#key = key;
   }
   static fromFile(dataDir: string): SecretBox {

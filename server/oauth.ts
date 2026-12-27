@@ -1,5 +1,6 @@
 // Sign-in with Microsoft and Google: authorization code flow with PKCE for a desktop app (RFC 8252).
 import { createHash, randomBytes } from 'node:crypto';
+import { msg, t } from '../shared/i18n.ts';
 import { AuthError } from './providers/types.ts';
 
 export type OAuthVendor = 'microsoft' | 'google';
@@ -51,7 +52,7 @@ async function requestToken(client: OAuthClient, params: Record<string, string>)
     status = res.status;
     json = await res.json().catch(() => null);
   } catch {
-    throw new Error(`Der Anmeldedienst von ${name} ist nicht erreichbar.`);
+    throw new Error(t('The sign-in service of {name} cannot be reached.', { name }));
   }
   if (status === 200 && typeof json?.access_token === 'string') return json;
 
@@ -59,15 +60,15 @@ async function requestToken(client: OAuthClient, params: Record<string, string>)
   const code = typeof json?.error === 'string' && /^\w{1,60}$/.test(json.error) ? json.error : '';
   const detail = [code, /AADSTS\d+/.exec(json?.error_description ?? '')?.[0]].filter(Boolean).join(', ') || `HTTP ${status}`;
   if (/^(invalid_grant|interaction_required|consent_required|login_required)$/.test(code)) {
-    throw new AuthError(`Die Anmeldung bei ${name} ist abgelaufen oder wurde widerrufen. Bitte neu anmelden. (${detail})`);
+    throw new AuthError(t('The sign-in to {name} has expired or was revoked. Please sign in again. ({detail})', { name, detail }));
   }
   if (/^(invalid_client|unauthorized_client|invalid_scope)$/.test(code)) {
-    throw new AuthError(`${name} akzeptiert die App-Registrierung nicht. Bitte Client-ID${client.vendor === 'google' ? ', Client-Secret' : ''} und Berechtigungen prüfen. (${detail})`);
+    throw new AuthError(t(client.vendor === 'google' ? msg('{name} does not accept the app registration. Please check the client ID, client secret and permissions. ({detail})') : msg('{name} does not accept the app registration. Please check the client ID and permissions. ({detail})'), { name, detail }));
   }
-  throw new Error(`Der Anmeldedienst von ${name} meldet einen Fehler (${detail}).`);
+  throw new Error(t('The sign-in service of {name} reports an error ({detail}).', { name, detail }));
 }
 
-const expiry = (t: TokenResponse) => Date.now() + (Number(t.expires_in) || 3600) * 1000;
+const expiry = (tokens: TokenResponse) => Date.now() + (Number(tokens.expires_in) || 3600) * 1000;
 
 /** The id_token comes straight from the token endpoint over TLS, so its signature need not be checked (OpenID Connect Core 3.1.3.7). */
 function identity(idToken: string | undefined): Record<string, unknown> {
@@ -75,33 +76,33 @@ function identity(idToken: string | undefined): Record<string, unknown> {
 }
 
 export async function finishAuth(client: OAuthClient, redirectUri: string, code: string, verifier: string): Promise<{ tokens: OAuthTokens; email: string; name: string }> {
-  const t = await requestToken(client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier });
+  const tokens = await requestToken(client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier });
   const name = NAMES[client.vendor];
-  if (!t.refresh_token) throw new Error(`${name} hat keinen dauerhaften Zugriff gewährt. Bitte die Anmeldung wiederholen und allen Berechtigungen zustimmen.`);
+  if (!tokens.refresh_token) throw new Error(t('{name} did not grant permanent access. Please repeat the sign-in and agree to all permissions.', { name }));
   // Google lets people untick single permissions.
-  if (client.vendor === 'google' && t.scope && !t.scope.includes('https://mail.google.com/')) {
-    throw new Error('Der Zugriff auf Gmail wurde nicht erlaubt. Bitte die Anmeldung wiederholen und das Häkchen bei Gmail setzen.');
+  if (client.vendor === 'google' && tokens.scope && !tokens.scope.includes('https://mail.google.com/')) {
+    throw new Error(t('Access to Gmail was not allowed. Please repeat the sign-in and tick the box for Gmail.'));
   }
-  const claims = identity(t.id_token);
+  const claims = identity(tokens.id_token);
   const email = [claims.email, client.vendor === 'microsoft' ? claims.preferred_username : undefined]
     .find((v): v is string => typeof v === 'string' && v.includes('@'));
-  if (!email) throw new Error(`${name} hat keine E-Mail-Adresse zu diesem Konto übermittelt.`);
+  if (!email) throw new Error(t('{name} did not provide an email address for this account.', { name }));
   return {
-    tokens: { accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: expiry(t) },
+    tokens: { accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: expiry(tokens) },
     email, name: typeof claims.name === 'string' ? claims.name : '',
   };
 }
 
 /** Hands out valid access tokens and renews them ahead of time; parallel callers share one renewal. */
-export function createTokenSource(client: OAuthClient, tokens: OAuthTokens, onUpdate: (t: OAuthTokens) => void): (forceRefresh?: boolean) => Promise<string> {
+export function createTokenSource(client: OAuthClient, tokens: OAuthTokens, onUpdate: (tokens: OAuthTokens) => void): (forceRefresh?: boolean) => Promise<string> {
   let current = tokens;
   let running: Promise<string> | null = null;
 
   async function refresh(): Promise<string> {
     const params: Record<string, string> = { grant_type: 'refresh_token', refresh_token: current.refreshToken };
     if (client.vendor === 'microsoft') params.scope = SCOPES.microsoft;
-    const t = await requestToken(client, params);
-    current = { accessToken: t.access_token, refreshToken: t.refresh_token || current.refreshToken, expiresAt: expiry(t) };
+    const tokens = await requestToken(client, params);
+    current = { accessToken: tokens.access_token, refreshToken: tokens.refresh_token || current.refreshToken, expiresAt: expiry(tokens) };
     onUpdate(current);
     return current.accessToken;
   }

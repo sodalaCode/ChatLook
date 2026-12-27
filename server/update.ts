@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
+import { t } from '../shared/i18n.ts';
 import type { UpdateStatus } from '../shared/types.ts';
 import type { EventBus } from './events.ts';
 import type { SettingsStore } from './settings.ts';
@@ -79,16 +80,16 @@ export class Updater {
       this.#asset = found && installer ? release.assets.find((a) => a.name === `ChatLook-${version}-${installer.asset}`) ?? null : null;
       this.#set({
         state: found ? 'available' : 'current', checkedAt: Date.now(), version: found ? version : null, url: found ? `https://github.com/${REPO}/releases/tag/${release.tag_name}` : null,
-        manual: !found ? null : !installer ? 'Diese Fassung von ChatLook läuft nicht als Desktop-Programm und wird von Hand aktualisiert.'
-          : !this.#asset ? 'Für dieses System liegt noch keine Datei bereit.'
-            : !/^sha256:[0-9a-f]{64}$/.test(this.#asset.digest ?? '') ? 'Zu der Datei fehlt die Prüfsumme. Deshalb lädt ChatLook sie nicht selbst.' : installer.blocked(),
+        manual: !found ? null : !installer ? t('This version of ChatLook does not run as a desktop program and is updated by hand.')
+          : !this.#asset ? t('There is no file for this system yet.')
+            : !/^sha256:[0-9a-f]{64}$/.test(this.#asset.digest ?? '') ? t('The checksum for the file is missing, so ChatLook does not download it by itself.') : installer.blocked(),
       });
-    }, this.#status.state === 'checking' ? 'unknown' : this.#status.state, 'GitHub ist nicht erreichbar oder antwortet unerwartet.');
+    }, this.#status.state === 'checking' ? 'unknown' : this.#status.state, t('GitHub cannot be reached or gives an unexpected answer.'));
   }
 
   download(): Promise<void> {
     const asset = this.#asset;
-    if (this.#status.state !== 'available' || this.#status.manual || !asset) throw new Error('Es gibt kein Update, das ChatLook selbst laden kann.');
+    if (this.#status.state !== 'available' || this.#status.manual || !asset) throw new Error(t('There is no update that ChatLook can download by itself.'));
     return this.#run(async () => {
       this.#set({ state: 'downloading', progress: 0, error: null });
       try {
@@ -100,7 +101,7 @@ export class Updater {
         const count = async function* (this: Updater, source: AsyncIterable<Buffer>) {
           for await (const chunk of source) {
             done += chunk.length;
-            if (done > asset.size) throw new Error('Die Datei ist größer als angekündigt. Das Update wurde verworfen.');
+            if (done > asset.size) throw new Error(t('The file is larger than announced. The update was discarded.'));
             hash.update(chunk);
             const progress = Math.floor(100 * done / asset.size);
             if (progress > shown) this.#set({ progress: shown = progress });
@@ -108,19 +109,19 @@ export class Updater {
           }
         };
         await pipeline(Readable.fromWeb(r.body as never), count.bind(this), createWriteStream(this.#file, { mode: 0o600 }), { signal: this.#stop.signal });
-        if (done !== asset.size || `sha256:${hash.digest('hex')}` !== asset.digest) throw new Error('Die Prüfsumme stimmt nicht. Das Update wurde verworfen, bitte noch einmal versuchen.');
+        if (done !== asset.size || `sha256:${hash.digest('hex')}` !== asset.digest) throw new Error(t('The checksum does not match. The update was discarded, please try again.'));
       } catch (e) { rmSync(this.#dir, { recursive: true, force: true }); throw e; }
       this.#set({ state: 'ready', progress: 100 });
-    }, 'available', 'Das Update konnte nicht geladen werden. Bitte Verbindung und freien Speicherplatz prüfen.');
+    }, 'available', t('The update could not be downloaded. Please check the connection and the free disk space.'));
   }
   get #file() { return join(this.#dir, 'ChatLook.neu'); }
 
   async install(): Promise<void> {
-    if (this.#status.state !== 'ready') throw new Error('Das Update ist noch nicht geladen.');
+    if (this.#status.state !== 'ready') throw new Error(t('The update has not been downloaded yet.'));
     this.#set({ state: 'installing', error: null });
     try { await this.#options.installer!.install(this.#file); } catch (e) {
-      console.error('Update nicht eingesetzt:', (e as Error).message);
-      this.#set({ state: 'ready', error: 'ChatLook konnte die Programmdatei nicht ersetzen. Vielleicht ist der Ordner schreibgeschützt oder ein Virenscanner hält die Datei fest. Die bisherige Version bleibt unverändert.' + ((e as NodeJS.ErrnoException).code ? ` (Meldung des Systems: ${(e as NodeJS.ErrnoException).code})` : '') });
+      console.error('Update not installed:', (e as Error).message);
+      this.#set({ state: 'ready', error: t('ChatLook could not replace the program file. The folder may be read-only, or a virus scanner may be holding the file. The current version stays unchanged.') + ((e as NodeJS.ErrnoException).code ? ` (${(e as NodeJS.ErrnoException).code})` : '') });
     }
   }
 
@@ -130,9 +131,9 @@ export class Updater {
     const r = await fetch(url, { headers: { accept, 'user-agent': 'ChatLook', ...(key && { authorization: `Bearer ${key}` }) }, signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(ms)]) });
     if (r.ok && r.body) return r;
     await r.body?.cancel();
-    if (r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0')) throw new Error('GitHub nimmt gerade keine weiteren Anfragen an. Bitte später noch einmal versuchen.');
-    if (![401, 403, 404].includes(r.status)) throw new Error(`GitHub meldet einen Fehler (${r.status}). Bitte später noch einmal versuchen.`);
+    if (r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0')) throw new Error(t('GitHub accepts no more requests right now. Please try again later.'));
+    if (![401, 403, 404].includes(r.status)) throw new Error(t('GitHub reports an error ({status}). Please try again later.', { status: r.status }));
     this.#set({ needsKey: true });
-    throw new Error(key ? 'Mit dem gespeicherten GitHub-Schlüssel sind keine Releases von ChatLook sichtbar. Vielleicht ist er abgelaufen.' : 'Auf GitHub sind keine Releases von ChatLook sichtbar. Solange das Projekt dort privat ist, braucht ChatLook einen Zugriffsschlüssel.');
+    throw new Error(key ? t('No releases of ChatLook are visible with the saved GitHub key. It may have expired.') : t('No releases of ChatLook are visible on GitHub. As long as the project is private there, ChatLook needs an access key.'));
   }
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { t } from '../../../shared/i18n.ts';
 import type { Attendee, AttendeeStatus, EventInput, EventScope } from '../../../shared/types.ts';
 import type { Provider, RemoteEvent } from '../types.ts';
 import { failure, GraphError, query, seg, type GraphClient } from './client.ts';
@@ -190,7 +191,7 @@ export function createCalendar(client: GraphClient): NonNullable<Provider['calen
     async respond(inviteId, answer, comment) {
       const message = await client.get(`/me/messages/${seg(inviteId)}?$expand=microsoft.graph.eventMessage/event`);
       const event = message?.event;
-      if (!event?.id) throw new Error('Zu dieser Einladung gibt es keinen Termin im Kalender. Vielleicht wurde sie zurückgezogen oder schon abgelehnt.');
+      if (!event?.id) throw new Error(t('There is no event in the calendar for this invitation. It may have been withdrawn or already declined.'));
       const action = { accepted: 'accept', tentative: 'tentativelyAccept', declined: 'decline' }[answer];
       // Graph refuses to send an answer the organizer did not ask for.
       await client.send('POST', `${eventPath(event.id)}/${action}`, { json: { comment, sendResponse: event.responseRequested !== false } });

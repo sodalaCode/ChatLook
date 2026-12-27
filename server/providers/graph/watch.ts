@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { t } from '../../../shared/i18n.ts';
 import { AuthError } from '../types.ts';
 import { GraphError, query, type GraphClient } from './client.ts';
 
@@ -58,7 +59,7 @@ export function watch(client: GraphClient, pollMs: number, onChange: () => void,
       } catch (error) {
         if (signal.aborted) return;
         online = false; failures++;
-        onState(error instanceof Error ? error : new Error('Unbekannter Fehler'));
+        onState(error instanceof Error ? error : new Error(t('Unknown error')));
         if (error instanceof AuthError) return;
       }
       await sleep(Math.min(pollMs * 2 ** failures, Math.max(MAX_DELAY, pollMs)), undefined, { signal, ref: false }).catch(() => {});

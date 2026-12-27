@@ -1,5 +1,6 @@
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser';
+import { t } from '../../shared/i18n.ts';
 import type { Address } from '../../shared/types.ts';
 import type { OutgoingMail, RemoteMessage } from '../providers/types.ts';
 
@@ -64,7 +65,7 @@ export async function parseMime(source: Buffer, fallbackDate = 0): Promise<Parse
     html: mail.html || null, text: mail.text ?? '',
     importance: /^(high|[12])/.test(importance) ? 'high' : /^(low|[45])/.test(importance) ? 'low' : 'normal',
     attachments: mail.attachments.map((a, i) => ({
-      remoteId: String(i), filename: a.filename || (a.contentType === 'message/rfc822' ? 'Nachricht.eml' : `Anlage-${i + 1}`),
+      remoteId: String(i), filename: a.filename || (a.contentType === 'message/rfc822' ? t('Message.eml') : `${t('Attachment')}-${i + 1}`),
       contentType: a.contentType, size: a.size, inline: !!a.related || (a.contentDisposition === 'inline' && !a.filename),
     })),
     ics: calendar ? calendar.content.toString('utf8') : null,
@@ -75,6 +76,6 @@ export async function parseMime(source: Buffer, fallbackDate = 0): Promise<Parse
 export async function attachmentFromMime(source: Buffer, index: number): Promise<Buffer> {
   const mail = await simpleParser(source, { skipTextToHtml: true, skipHtmlToText: true, skipImageLinks: true });
   const part = mail.attachments[index];
-  if (!part) throw new Error('Anlage wurde auf dem Server nicht gefunden.');
+  if (!part) throw new Error(t('The attachment was not found on the server.'));
   return part.content;
 }

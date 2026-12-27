@@ -37,7 +37,7 @@ test('UNTIL becomes the last local day on which an occurrence may start', () => 
 test('rules without a counterpart are refused instead of approximated', () => {
   for (const rule of ['FREQ=HOURLY', 'FREQ=MONTHLY;BYMONTHDAY=1,15', 'FREQ=MONTHLY;BYDAY=1MO,1TU', 'FREQ=MONTHLY;BYDAY=5MO', 'FREQ=MONTHLY;BYDAY=MO',
     'FREQ=WEEKLY;BYMONTH=3', 'FREQ=DAILY;INTERVAL=2;BYDAY=MO', 'FREQ=YEARLY;BYWEEKNO=3', '']) {
-    assert.throws(() => toGraphRecurrence(rule, berlin), /nicht unterstützt/, rule);
+    assert.throws(() => toGraphRecurrence(rule, berlin), /does not support/, rule);
   }
 });
 
@@ -55,10 +55,10 @@ test('time zone names map in both directions, including modern spellings', () =>
 });
 
 test('HTML to text keeps lines, links and entities, and drops scripts', () => {
-  assert.equal(htmlToText('<head><style>p{}</style></head><p>Hallo&nbsp;J&ouml;rg,</p><p>bitte <a href="https://a.de/?x=1&amp;y=2">hier</a>\n klicken<br>danke</p><script>x()</script>'),
-    'Hallo Jörg,\n\nbitte hier <https://a.de/?x=1&y=2> klicken\ndanke');
-  assert.equal(htmlToText('<ul><li>eins</li><li>zwei</li></ul><a href="mailto:x@y.de">x@y.de</a> 5 < 6 <img alt="a>b">'), '- eins\n- zwei\nx@y.de 5 < 6');
-  const text = 'Zeile 1\n\n  eingerückt <x@y.de> & "Zitat"\n- Punkt';
+  assert.equal(htmlToText('<head><style>p{}</style></head><p>Hello&nbsp;J&ouml;rg,</p><p>please <a href="https://a.de/?x=1&amp;y=2">here</a>\n to click<br>thanks</p><script>x()</script>'),
+    'Hello Jörg,\n\nplease here <https://a.de/?x=1&y=2> to click\nthanks');
+  assert.equal(htmlToText('<ul><li>one</li><li>two</li></ul><a href="mailto:x@y.de">x@y.de</a> 5 < 6 <img alt="a>b">'), '- one\n- two\nx@y.de 5 < 6');
+  const text = 'Line 1\n\n  indented – naïve <x@y.de> & "quote"\n- item';
   assert.equal(htmlToText(textToHtml(text)), text);
 });
 

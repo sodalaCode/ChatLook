@@ -6,7 +6,7 @@ import { startServer, type StartOptions } from '../../server/app.ts';
 
 export async function app(opts: Partial<StartOptions> = {}) {
   const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'chatlook-'));
-  const s = await startServer({ webDir: '/nicht-vorhanden', ...opts, dataDir });
+  const s = await startServer({ webDir: '/does-not-exist', languages: ['en-US'], ...opts, dataDir });
   const origin = s.url.slice(0, -1), headers = { cookie: `chatlook=${s.token}`, origin };
   const raw = (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) =>
     fetch(`${origin}${path}`, { method, headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extra }, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
@@ -24,7 +24,7 @@ export async function until<T>(what: string, check: () => T | Promise<T>, ms = 1
   for (;;) {
     const r = await check();
     if (r) return r as NonNullable<Awaited<T>>;
-    if (Date.now() > end) throw new Error(`Zeit abgelaufen: ${what}`);
+    if (Date.now() > end) throw new Error(`Timed out: ${what}`);
     await new Promise((ok) => setTimeout(ok, 60));
   }
 }

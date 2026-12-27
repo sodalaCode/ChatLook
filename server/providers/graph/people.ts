@@ -1,4 +1,5 @@
 // Contacts, tasks (Microsoft To Do) and out-of-office replies.
+import { t } from '../../../shared/i18n.ts';
 import type { ContactInput, TaskInput } from '../../../shared/types.ts';
 import type { Provider, RemoteTask } from '../types.ts';
 import { GraphError, query, seg, type GraphClient } from './client.ts';
@@ -26,7 +27,7 @@ const contactPath = (id: string) => `/me/contacts/${seg(id)}`;
 const formatAddress = (a: PhysicalAddress | undefined) =>
   [a?.street?.replace(/\r\n?/g, '\n'), [a?.postalCode, a?.city].filter(Boolean).join(' '), a?.state, a?.countryOrRegion].filter(Boolean).join('\n');
 
-/** "Straße / PLZ Ort / Land"; whatever does not fit stays readable in the street. */
+/** "Street / postcode city / country"; whatever does not fit stays readable in the street. */
 function parseAddress(text: string): PhysicalAddress {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const at = lines.findIndex((l, i) => i > 0 && /^(?:[A-Z]{1,3}-)?\d{4,5}\s+\D/.test(l));
@@ -123,7 +124,7 @@ export function createTasks(client: GraphClient): NonNullable<Provider['tasks']>
   const tasksPath = async () => {
     listId ??= client.all('/me/todo/lists').then((lists) => {
       const list = lists.find((l) => l.wellknownListName === 'defaultList');
-      if (!list) throw new Error('In diesem Konto gibt es keine Aufgabenliste.');
+      if (!list) throw new Error(t('There is no task list in this account.'));
       return list.id as string;
     });
     try { return `/me/todo/lists/${seg(await listId)}/tasks`; } catch (error) { listId = null; throw error; }

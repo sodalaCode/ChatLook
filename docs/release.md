@@ -1,20 +1,22 @@
-E-Mail, Kalender, Kontakte und Aufgaben mit vorbereiteten Antwortentwürfen. Eine Datei je System, ohne Installation und ohne Administratorrechte.
+Email, calendar, contacts and tasks with prepared reply drafts. One file per system, without installation and without administrator rights.
 
-| System | Datei |
+| System | File |
 | --- | --- |
 | Windows (Intel/AMD) | `ChatLook-VERSION-windows-x64.exe` |
 | Windows (ARM) | `ChatLook-VERSION-windows-arm64.exe` |
-| macOS (Apple-Chip) | `ChatLook-VERSION-macos-arm64.zip` |
+| macOS (Apple silicon) | `ChatLook-VERSION-macos-arm64.zip` |
 | macOS (Intel) | `ChatLook-VERSION-macos-x64.zip` |
 | Linux (Intel/AMD) | `ChatLook-VERSION-linux-x86_64.AppImage` |
 | Linux (ARM) | `ChatLook-VERSION-linux-arm64.AppImage` |
 
-**Neu**
+**New**
 
-- ChatLook sucht einmal am Tag auf GitHub nach einer neuen Version und aktualisiert sich auf Klick selbst (Einstellungen → Allgemein). Auf diese Version musst du noch von Hand wechseln.
-- ChatLook ist jetzt freie Software unter der GNU AGPL 3. Die Lizenztexte der verwendeten Software liegen bei (Einstellungen → „Verwendete Software“).
+- ChatLook now speaks 30 languages: English, Chinese (Simplified and Traditional), Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian, Urdu, German, Japanese, Nigerian Pidgin, Marathi, Vietnamese, Telugu, Hausa, Turkish, Western Punjabi, Swahili, Filipino, Tamil, Persian, Korean, Thai, Javanese, Italian and Gujarati.
+- It starts in the language of the system, or in English if it does not have that language. You can choose another one under Settings → General. Drafts are still written in the language of the mail.
+- Everything in the repository is now in English.
 
-**Bekannte Grenzen**
+**Known limits**
 
-- Die Dateien sind nicht signiert, Windows und macOS warnen beim ersten Start. Was dann zu tun ist, steht in `docs/desktop.md`.
-- Noch nicht mit echten Konten bei Exchange, Microsoft 365 und Gmail getestet.
+- The files are not signed; Windows and macOS show a warning at the first start. `docs/desktop.md` explains what to do then.
+- Not yet tested with real Exchange, Microsoft 365 and Gmail accounts.
+- Except for German and English, the translations have not been checked by native speakers. Mistakes are most likely in Hausa, Javanese, Nigerian Pidgin and Western Punjabi.

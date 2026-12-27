@@ -1,3 +1,4 @@
+import { t } from '../../../shared/i18n.ts';
 import { buildMime } from '../../mail/mime.ts';
 import { AuthError, NotSentError, type OutgoingMail } from '../types.ts';
 import { GraphError, seg, type GraphClient } from './client.ts';
@@ -15,7 +16,7 @@ const mimeBody = (mime: Buffer) => ({ type: 'text/plain', data: mime.toString('b
 function notSent(error: unknown): NotSentError {
   if (error instanceof NotSentError) return error;
   const permanent = error instanceof GraphError && error.status >= 400 && error.status < 500 && ![401, 404, 408, 409, 429].includes(error.status);
-  const result = new NotSentError(error instanceof Error ? error.message : 'Die Nachricht konnte nicht gesendet werden.', permanent);
+  const result = new NotSentError(error instanceof Error ? error.message : t('The message could not be sent.'), permanent);
   result.cause = error;
   return result;
 }
@@ -23,7 +24,7 @@ function notSent(error: unknown): NotSentError {
 async function submit(work: Promise<unknown>): Promise<void> {
   try { await work; } catch (error) {
     if (error instanceof AuthError || (error instanceof GraphError && error.notExecuted)) throw notSent(error);
-    throw new Error(`Es ist unklar, ob die Nachricht gesendet wurde. Bitte im Ordner „Gesendet“ nachsehen. ${error instanceof Error ? error.message : ''}`.trim());
+    throw new Error(`${t('It is unclear whether the message was sent. Please look in the “Sent” folder.')} ${error instanceof Error ? error.message : ''}`.trim());
   }
 }
 
@@ -54,14 +55,14 @@ export async function sendMail(client: GraphClient, mail: OutgoingMail): Promise
 /** Creates a complete draft in the drafts folder and returns its id. */
 export async function createDraft(client: GraphClient, mail: OutgoingMail, wholeMime?: Buffer): Promise<string> {
   const tooBig = mail.attachments.find((a) => a.content.length > MAX_ATTACHMENT);
-  if (tooBig) throw new NotSentError('Eine Anlage ist größer als 150 MB. So große Dateien nimmt Microsoft 365 nicht an.', true);
+  if (tooBig) throw new NotSentError(t('An attachment is larger than 150 MB. Microsoft 365 does not accept files of that size.'), true);
 
   const mime = wholeMime ?? await buildMime(mail);
   const separate = mime.length > MAX_REQUEST ? mail.attachments : [];
   const body = mimeBody(separate.length ? await buildMime({ ...mail, attachments: [] }) : mime);
   const draft = await client.send('POST', '/me/messages', { body, timeoutMs: 180_000 });
   const id = String(draft?.id ?? '');
-  if (!id) throw new Error('Microsoft 365 hat den Entwurf nicht angelegt.');
+  if (!id) throw new Error(t('Microsoft 365 did not create the draft.'));
   try {
     for (const a of separate) await attach(client, id, a);
     if (mail.bcc.length) await setBcc(client, id, mail);
@@ -75,7 +76,7 @@ export async function createDraft(client: GraphClient, mail: OutgoingMail, whole
 async function setBcc(client: GraphClient, id: string, mail: OutgoingMail): Promise<void> {
   const bccRecipients = mail.bcc.map((a) => ({ emailAddress: { address: a.address, ...(a.name && { name: a.name }) } }));
   const saved = await client.send('PATCH', `/me/messages/${seg(id)}`, { json: { bccRecipients } });
-  if ((saved?.bccRecipients?.length ?? 0) < bccRecipients.length) throw new Error('Die Bcc-Empfänger konnten nicht gesetzt werden.');
+  if ((saved?.bccRecipients?.length ?? 0) < bccRecipients.length) throw new Error(t('The Bcc recipients could not be set.'));
 }
 
 async function attach(client: GraphClient, messageId: string, a: OutgoingMail['attachments'][number]): Promise<void> {
@@ -92,7 +93,7 @@ async function attach(client: GraphClient, messageId: string, a: OutgoingMail['a
   const session = await client.send('POST', `${path}/createUploadSession`, {
     json: { AttachmentItem: { attachmentType: 'file', name: a.filename, size, contentType: a.contentType, ...inline } },
   });
-  if (typeof session?.uploadUrl !== 'string') throw new Error('Microsoft 365 hat das Hochladen der Anlage abgelehnt.');
+  if (typeof session?.uploadUrl !== 'string') throw new Error(t('Microsoft 365 rejected the upload of the attachment.'));
   for (let start = 0; start < size;) {
     const end = Math.min(start + CHUNK, size);
     const answer = await client.upload(session.uploadUrl, a.content.subarray(start, end), `bytes ${start}-${end - 1}/${size}`);

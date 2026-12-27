@@ -1,8 +1,8 @@
-# Starter für Windows: eine einzelne .exe, die ohne Installation und ohne Administratorrechte läuft.
+# Launcher for Windows: a single .exe that runs without installation and without administrator rights.
 #
-# Beim ersten Start wird das Programm in einen Ordner des Benutzers entpackt, jeder weitere Start geht direkt dorthin.
-# Das Ziel "portable" von electron-builder passt hier nicht: Es löscht und entpackt bei jedem Start denselben
-# Ordner neu – auch wenn ChatLook von dort gerade im Infobereich läuft.
+# The first start unpacks the program into a folder of the user, every later start goes straight there.
+# The "portable" target of electron-builder does not fit here: it deletes and unpacks the same folder on every
+# start – even if ChatLook is running from there in the notification area.
 !include "common.nsh"
 !include "StrContains.nsh"
 !include "FileFunc.nsh"
@@ -11,16 +11,26 @@ RequestExecutionLevel user
 CRCCheck on
 AutoCloseWindow true
 ShowInstDetails nevershow
-Caption "ChatLook wird vorbereitet"
+Caption "$(preparing)"
 Icon "${MUI_ICON}"
 SubCaption 3 " "
 SubCaption 4 " "
-MiscButtonText "Zurück" "Weiter" "Abbrechen" "Schließen"
-InstallButtonText "Starten"
 XPStyle on
 ManifestSupportedOS all
 ManifestDPIAware true
+# The language follows the Windows user interface; the first one is the default.
+LoadLanguageFile "${NSISDIR}\Contrib\Language files\English.nlf"
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\German.nlf"
+!macro text name english german
+  LangString ${name} ${LANG_ENGLISH} "${english}"
+  LangString ${name} ${LANG_GERMAN} "${german}"
+!macroend
+!insertmacro text preparing "Preparing ChatLook" "ChatLook wird vorbereitet"
+!insertmacro text onlyOnce "One-time preparation, this only takes a moment…" "Einmalige Vorbereitung, das dauert nur einen Moment …"
+!insertmacro text needsArm "This file is for Windows on ARM processors. Please download the file that ends in “-x64.exe”." "Diese Datei ist für Windows auf ARM-Prozessoren. Bitte lade die Datei mit der Endung „-x64.exe“ herunter."
+!insertmacro text needs64Bit "ChatLook needs a 64-bit version of Windows." "ChatLook benötigt ein 64-Bit-Windows."
+!insertmacro text needsWin10 "ChatLook needs Windows 10 or later." "ChatLook benötigt Windows 10 oder neuer."
+!insertmacro text failed "ChatLook could not be prepared.$\n$\nPlease check that the drive has at least 500 MB of free space and that no virus scanner blocked the start.$\n$\nTarget folder: $INSTDIR" "ChatLook konnte nicht vorbereitet werden.$\n$\nBitte prüfe, ob auf dem Laufwerk mindestens 500 MB frei sind und ob ein Virenscanner den Start blockiert hat.$\n$\nZielordner: $INSTDIR"
 Page instfiles
 
 !ifdef APP_ARM64
@@ -34,6 +44,7 @@ Page instfiles
 !endif
 
 Var params
+Var base
 Var root
 Var wait
 
@@ -43,63 +54,84 @@ Var wait
   ${If} $wait == ""
     Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" $params'
   ${Else}
-    # Selbsttest: Ergebnis des Programms als eigenen Rückgabewert weitergeben
+    # Smoke test: pass the program's result on as our own exit code
     ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" $params' $0
     SetErrorLevel $0
   ${EndIf}
 !macroend
 
+# Renaming fails as long as a version is still running; it then stays until next time.
+!macro removeOldVersions folder
+  FindFirst $2 $3 "${folder}\*.*"
+  ${DoUntil} $3 == ""
+    ${If} $3 != "."
+    ${AndIf} $3 != ".."
+    ${AndIf} "${folder}\$3" != $INSTDIR
+      ClearErrors
+      Rename "${folder}\$3" "${folder}\$3.old"
+      ${IfNot} ${Errors}
+        RMDir /r "${folder}\$3.old"
+      ${EndIf}
+    ${EndIf}
+    FindNext $2 $3
+  ${Loop}
+  FindClose $2
+!macroend
+
 Function .onInit
   !if ${ARCH} == "arm64"
     ${IfNot} ${IsNativeARM64}
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Diese Datei ist für Windows auf ARM-Prozessoren. Bitte lade die Datei mit der Endung „-x64.exe“ herunter." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(needsArm)" /SD IDOK
       SetErrorLevel 2
       Quit
     ${EndIf}
   !else
     ${IfNot} ${RunningX64}
-      MessageBox MB_OK|MB_ICONEXCLAMATION "ChatLook benötigt ein 64-Bit-Windows." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(needs64Bit)" /SD IDOK
       SetErrorLevel 2
       Quit
     ${EndIf}
   !endif
   ${IfNot} ${AtLeastWin10}
-    MessageBox MB_OK|MB_ICONEXCLAMATION "ChatLook benötigt Windows 10 oder neuer." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(needsWin10)" /SD IDOK
     SetErrorLevel 2
     Quit
   ${EndIf}
 
   ${StdUtils.GetAllParameters} $params 0
   ${StrContains} $wait "--smoke-test=" "$params"
-  # Ein wartender Starter hält seine eigene Datei fest. Beim Prüfen eines Updates muss er sich deshalb wie im Alltag sofort beenden.
+  # A waiting launcher keeps its own file locked. When testing an update it must therefore quit at once, as in everyday use.
   ${StrContains} $0 "--smoke-update=" "$params"
   ${If} $0 != ""
     StrCpy $wait ""
   ${EndIf}
 
-  # Portabler Modus: Liegt "ChatLook-Daten" neben der Datei, bleibt alles in diesem Ordner.
-  StrCpy $root "$LOCALAPPDATA\ChatLook\Programm"
-  ${If} ${FileExists} "$EXEDIR\ChatLook-Daten\*.*"
-    StrCpy $root "$EXEDIR\ChatLook-Daten\Programm"
+  # Portable mode: with a "ChatLook-Data" folder next to the file (up to 0.1.3: "ChatLook-Daten") everything stays in there.
+  StrCpy $base "$LOCALAPPDATA\ChatLook"
+  ${If} ${FileExists} "$EXEDIR\ChatLook-Data\*.*"
+    StrCpy $base "$EXEDIR\ChatLook-Data"
+  ${ElseIf} ${FileExists} "$EXEDIR\ChatLook-Daten\*.*"
+    StrCpy $base "$EXEDIR\ChatLook-Daten"
   ${EndIf}
+  StrCpy $root "$base\Program"
   StrCpy $0 "${ARCHIVE_HASH}" 12
   StrCpy $INSTDIR "$root\${VERSION}-${ARCH}-$0"
 
-  # Der Ordner bekommt seinen endgültigen Namen erst nach vollständigem Entpacken.
+  # The folder gets its final name only after unpacking is complete.
   ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
     !insertmacro launch
     Quit
   ${EndIf}
 
-  System::Call 'kernel32::CreateMutex(p 0, i 0, t "ChatLook-Entpacken") p .r1 ?e'
+  System::Call 'kernel32::CreateMutex(p 0, i 0, t "ChatLook-Unpack") p .r1 ?e'
   Pop $0
   ${If} $0 = 183
-    Quit # Doppelt geklickt: Das andere Fenster entpackt bereits.
+    Quit # Clicked twice: the other window is already unpacking.
   ${EndIf}
 FunctionEnd
 
 Function .onGUIInit
-  # Während des Entpackens gibt es nichts zu bedienen.
+  # There is nothing to operate while unpacking.
   GetDlgItem $0 $HWNDPARENT 1
   ShowWindow $0 0
   GetDlgItem $0 $HWNDPARENT 2
@@ -109,29 +141,29 @@ FunctionEnd
 Section
   SetDetailsPrint none
 
-  # Reste abgebrochener Versuche; der Mutex stellt sicher, dass niemand sonst daran arbeitet.
-  RMDir /r "$INSTDIR.neu"
+  # Leftovers of interrupted attempts; the mutex makes sure that nobody else is working on them.
+  RMDir /r "$INSTDIR.new"
   ClearErrors
-  CreateDirectory "$INSTDIR.neu"
+  CreateDirectory "$INSTDIR.new"
   InitPluginsDir
   SetCompress off
   File "/oname=$PLUGINSDIR\app.7z" "${ARCHIVE}"
   SetCompress auto
-  SetOutPath "$INSTDIR.neu"
+  SetOutPath "$INSTDIR.new"
   SetDetailsPrint textonly
-  DetailPrint "Einmalige Vorbereitung, das dauert nur einen Moment …"
+  DetailPrint "$(onlyOnce)"
   SetDetailsPrint none
   Nsis7z::Extract "$PLUGINSDIR\app.7z"
   Delete "$PLUGINSDIR\app.7z"
   SetOutPath "$PLUGINSDIR"
 
   ClearErrors
-  ${If} ${FileExists} "$INSTDIR.neu\${APP_EXECUTABLE_FILENAME}"
-    # Virenscanner halten frisch entpackte Dateien manchmal noch kurz fest.
+  ${If} ${FileExists} "$INSTDIR.new\${APP_EXECUTABLE_FILENAME}"
+    # Virus scanners sometimes hold on to freshly unpacked files for a moment.
     StrCpy $1 0
     ${Do}
       ClearErrors
-      Rename "$INSTDIR.neu" "$INSTDIR"
+      Rename "$INSTDIR.new" "$INSTDIR"
       ${IfNot} ${Errors}
         ${ExitDo}
       ${EndIf}
@@ -140,33 +172,24 @@ Section
     ${LoopUntil} $1 >= 20
   ${EndIf}
   ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-    RMDir /r "$INSTDIR.neu"
-    MessageBox MB_OK|MB_ICONSTOP "ChatLook konnte nicht vorbereitet werden.$\n$\nBitte prüfe, ob auf dem Laufwerk mindestens 500 MB frei sind und ob ein Virenscanner den Start blockiert hat.$\n$\nZielordner: $INSTDIR" /SD IDOK
+    RMDir /r "$INSTDIR.new"
+    MessageBox MB_OK|MB_ICONSTOP "$(failed)" /SD IDOK
     SetErrorLevel 3
     Quit
   ${EndIf}
 
-  # Name und Symbol für Windows-Benachrichtigungen, nur für diesen Benutzer (im portablen Modus ohne Spuren in der Registry).
-  ${If} $root == "$LOCALAPPDATA\ChatLook\Programm"
+  # Name and icon for Windows notifications, only for this user (in portable mode no traces in the registry).
+  ${If} $base == "$LOCALAPPDATA\ChatLook"
     WriteRegStr HKCU "Software\Classes\AppUserModelId\${APP_ID}" "DisplayName" "ChatLook"
     WriteRegStr HKCU "Software\Classes\AppUserModelId\${APP_ID}" "IconUri" "$INSTDIR\resources\icon.png"
   ${EndIf}
 
-  # Ältere Versionen entfernen. Umbenennen scheitert, solange eine davon noch läuft; dann bleibt sie bis zum nächsten Mal.
-  FindFirst $2 $3 "$root\*.*"
-  ${DoUntil} $3 == ""
-    ${If} $3 != "."
-    ${AndIf} $3 != ".."
-    ${AndIf} "$root\$3" != $INSTDIR
-      ClearErrors
-      Rename "$root\$3" "$root\$3.alt"
-      ${IfNot} ${Errors}
-        RMDir /r "$root\$3.alt"
-      ${EndIf}
-    ${EndIf}
-    FindNext $2 $3
-  ${Loop}
-  FindClose $2
+  !insertmacro removeOldVersions "$root"
+  # Versions up to 0.1.3 were unpacked into "Programm".
+  ${If} ${FileExists} "$base\Programm\*.*"
+    !insertmacro removeOldVersions "$base\Programm"
+    RMDir "$base\Programm" # only if empty
+  ${EndIf}
 
   HideWindow
   SetOutPath "$PROFILE"

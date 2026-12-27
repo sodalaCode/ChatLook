@@ -12,9 +12,9 @@ import { app, until } from './support/app.ts';
 import { fakeOpenAi } from './support/openai.ts';
 import { findClaude } from '../server/ai/claude.ts';
 
-const triage = { needsReply: true, priority: 'high', topic: 'Lieferung', summary: 'Fragt nach der Lieferzeit.', reason: 'Frage', searchQueries: ['Lieferzeiten Fjord'] };
-const draft = { reply: 'Guten Tag,\n\n6 bis 8 Wochen.', confidence: 'high', openQuestions: [], usedSources: ['Q1'] };
-const isTriage = (b: { instructions: string }) => /sortierst eingehende/.test(b.instructions);
+const triage = { needsReply: true, priority: 'high', topic: 'Delivery', summary: 'Asks about the delivery time.', reason: 'Question', searchQueries: ['Fjord delivery times'] };
+const draft = { reply: 'Hello,\n\n6 to 8 weeks.', confidence: 'high', openQuestions: [], usedSources: ['Q1'] };
+const isTriage = (b: { instructions: string }) => /You sort incoming email/.test(b.instructions);
 
 async function demo(answer: Parameters<typeof fakeOpenAi>[0]) {
   const ai = await fakeOpenAi(answer);
@@ -26,14 +26,14 @@ async function demo(answer: Parameters<typeof fakeOpenAi>[0]) {
   const a = await app({ dataDir: filled.dataDir, chatgpt: { issuer: ai.base, apiBase: `${ai.base}/v1` }, openExternal: (url) => void fetch(url).then(async (r) => { pages.push(await r.text()); }) });
   const login = async () => {
     await a.api('POST', '/ai/chatgpt/login');
-    return until('Anmeldung', async () => (await a.api('GET', '/ai/status')).connections.find((c: any) => c.provider === 'chatgpt' && c.state === 'connected'));
+    return until('sign-in', async () => (await a.api('GET', '/ai/status')).connections.find((c: any) => c.provider === 'chatgpt' && c.state === 'connected'));
   };
   const mail = (await a.api('GET', '/messages?view=inbox')).find((m: any) => /2417/.test(m.subject));
-  const ready = (id = mail.id) => until('Entwurf', async () => { const m = await a.api('GET', `/messages/${id}`); return !m.ai?.isExample && ['ready', 'error'].includes(m.ai?.status) && m.ai; });
+  const ready = (id = mail.id) => until('draft', async () => { const m = await a.api('GET', `/messages/${id}`); return !m.ai?.isExample && ['ready', 'error'].includes(m.ai?.status) && m.ai; });
   return { ...a, ai, pages, login, mail, ready, stop: async () => { await a.stop(); ai.close(); } };
 }
 
-test('ChatGPT: Anmeldung, Entwurf mit Quelle, Nachbesserung, abgelaufenes Token', async () => {
+test('ChatGPT: sign-in, draft with source, refinement, expired token', async () => {
   const t = await demo((b) => ({ json: isTriage(b) ? triage : draft }));
   try {
     const c = await t.login();
@@ -47,22 +47,22 @@ test('ChatGPT: Anmeldung, Entwurf mit Quelle, Nachbesserung, abgelaufenes Token'
     assert.equal(r.sources.length, 1);
     const [first, second] = t.ai.requests;
     assert.equal(first.store, false);
-    assert.match(first.input[0].content, /<<E-Mail [0-9a-f]{12}>>/);
-    assert.match(second.input[0].content, /Auszüge aus der Wissensdatenbank/);
+    assert.match(first.input[0].content, /<<Message [0-9a-f]{12}>>/);
+    assert.match(second.input[0].content, /Excerpts from the person’s knowledge base/);
     // Refining keeps the previous draft and skips the triage.
     t.ai.invalidate(); // the token is refreshed once and the request repeated
     const before = t.ai.requests.length;
-    await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: 'Kürzer bitte' });
-    await until('Nachbesserung', async () => t.ai.requests.length > before && (await t.api('GET', `/messages/${t.mail.id}`)).ai.status === 'ready');
+    await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: 'Shorter, please' });
+    await until('refinement', async () => t.ai.requests.length > before && (await t.api('GET', `/messages/${t.mail.id}`)).ai.status === 'ready');
     assert.equal(t.ai.requests.length, before + 1);
-    assert.match(t.ai.requests.at(-1).input[0].content, /Kürzer bitte/);
+    assert.match(t.ai.requests.at(-1).input[0].content, /Shorter, please/);
     assert.equal(t.ai.tokens.at(-1)!.get('grant_type'), 'refresh_token');
     // Nothing secret in readable form on disk.
     assert.ok(!readFileSync(join(t.dataDir, 'chatlook.db')).includes('chatgptSession"'));
   } finally { await t.stop(); }
 });
 
-test('ChatGPT: nicht unterstützte Funktionen werden weggelassen, Limit pausiert statt zu scheitern', async () => {
+test('ChatGPT: unsupported features are left out, a limit pauses instead of failing', async () => {
   let limit = false;
   const t = await demo((b) => {
     if (limit) return { status: 429, code: 'subscription_sharing_usage_limit_exceeded' };
@@ -75,21 +75,21 @@ test('ChatGPT: nicht unterstützte Funktionen werden weggelassen, Limit pausiert
     await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: null });
     assert.equal((await t.ready()).draft, draft.reply);
     limit = true;
-    await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: 'Noch einmal' });
-    const reason = await until('Pause', async () => (await t.api('GET', '/ai/status')).pauseReason);
-    assert.match(reason, /Nutzungslimit/);
+    await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: 'Once more' });
+    const reason = await until('pause', async () => (await t.api('GET', '/ai/status')).pauseReason);
+    assert.match(reason, /usage limit/);
     assert.equal((await t.api('GET', `/messages/${t.mail.id}`)).ai.status, 'queued');
   } finally { await t.stop(); }
 });
 
-test('ChatGPT: abgelehnte Plan-Nutzung lässt sich später freigeben', async () => {
+test('ChatGPT: declined plan usage can be allowed later', async () => {
   const t = await demo(() => ({ json: triage }));
   try {
     t.ai.decline(true);
     await t.api('POST', '/ai/chatgpt/login');
-    const c = await until('Hinweis', async () => (await t.api('GET', '/ai/status')).connections.find((x: any) => x.provider === 'chatgpt' && x.error));
+    const c = await until('notice', async () => (await t.api('GET', '/ai/status')).connections.find((x: any) => x.provider === 'chatgpt' && x.error));
     assert.equal(c.state, 'disconnected');
-    assert.match(c.error, /nicht freigegeben/);
+    assert.match(c.error, /was not allowed/);
     t.ai.decline(false);
     await t.login();
     const [first, second] = t.ai.authorize;
@@ -98,7 +98,7 @@ test('ChatGPT: abgelehnte Plan-Nutzung lässt sich später freigeben', async () 
   } finally { await t.stop(); }
 });
 
-test('ChatGPT: eine Ablehnung nennt den Grund, der nächste Versuch gelingt', async () => {
+test('ChatGPT: a refusal names the reason, the next attempt succeeds', async () => {
   const t = await demo(() => ({ json: triage }));
   const cli = join(mkdtempSync(join(tmpdir(), 'cl-cli-')), 'claude'), before = process.env.CHATLOOK_CLAUDE_PATH;
   writeFileSync(cli, '#!/bin/sh\necho \'{"loggedIn":false}\'\n'); chmodSync(cli, 0o755);
@@ -108,24 +108,24 @@ test('ChatGPT: eine Ablehnung nennt den Grund, der nächste Versuch gelingt', as
     await t.api('PATCH', '/settings', { aiProvider: 'claude' });
     t.ai.refuse({ error: 'access_denied', error_description: 'Workspace <b>policy</b>' });
     await t.api('POST', '/ai/chatgpt/login');
-    const c = await until('Hinweis', async () => { const x = await chatgpt(); return x.error && x; });
-    assert.match(c.error, /access_denied, „Workspace <b>policy<\/b>“/);
-    await until('Seite', async () => t.pages.length);
-    assert.match(t.pages[0]!, /Anmeldung nicht abgeschlossen/);
+    const c = await until('notice', async () => { const x = await chatgpt(); return x.error && x; });
+    assert.match(c.error, /access_denied, “Workspace <b>policy<\/b>”/);
+    await until('page', async () => t.pages.length);
+    assert.match(t.pages[0]!, /Sign-in not completed/);
     assert.match(t.pages[0]!, /&lt;b&gt;policy/);
     t.ai.refuse(null);
     await t.login();
     const [first, second] = t.ai.authorize;
     assert.equal(first!.get('ext_agent_host_id'), second!.get('ext_agent_host_id'));
     // Claude is not signed in here, so the service that now works is used.
-    await until('Auswahl', async () => (await t.api('GET', '/bootstrap')).settings.aiProvider === 'chatgpt');
+    await until('choice', async () => (await t.api('GET', '/bootstrap')).settings.aiProvider === 'chatgpt');
   } finally {
     if (before === undefined) delete process.env.CHATLOOK_CLAUDE_PATH; else process.env.CHATLOOK_CLAUDE_PATH = before;
     await t.stop();
   }
 });
 
-test('Claude Code wird unter Windows auch bei npm und WinGet gefunden', () => {
+test('Claude Code is also found under npm and WinGet on Windows', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cl-win-'));
   const npm = join(dir, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin'), winget = join(dir, 'Microsoft', 'WinGet', 'Links');
   for (const [folder, env] of [[npm, { APPDATA: dir }], [winget, { LOCALAPPDATA: dir }], [npm, { PATH: join(dir, 'npm') }]] as const) {
@@ -135,23 +135,23 @@ test('Claude Code wird unter Windows auch bei npm und WinGet gefunden', () => {
   }
 });
 
-test('Ausgeschlossene Absender gehen nie an die KI', async () => {
+test('Excluded senders never go to the AI', async () => {
   const t = await demo(() => ({ json: triage }));
   try {
     await t.login();
-    await t.api('PATCH', '/settings', { aiEnabled: true, aiExcluded: ['@hotel-seeblick.example'] });
-    await assert.rejects(t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: null }), /ausgeschlossen/);
+    await t.api('PATCH', '/settings', { aiEnabled: true, aiExcluded: ['@lakeview-hotel.example'] });
+    await assert.rejects(t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: null }), /excluded/);
     assert.equal(t.ai.requests.length, 0);
   } finally { await t.stop(); }
 });
 
-test('MCP: nur freigegebene Werkzeuge, Token im Kopf, Ergebnis als Quelle', async () => {
+test('MCP: allowed tools only, token in the header, result as source', async () => {
   const seen: string[] = [];
   const http = createServer((req, res) => void (async () => {
-    if (req.headers.authorization !== 'Bearer geheim') return void res.writeHead(401).end();
+    if (req.headers.authorization !== 'Bearer s3cret') return void res.writeHead(401).end();
     const mcp = new McpServer({ name: 'wiki', version: '1' });
-    mcp.registerTool('suche', { description: 'Sucht im Wiki', inputSchema: { q: z.string() }, annotations: { readOnlyHint: true } }, ({ q }) => { seen.push(q); return { content: [{ type: 'text', text: 'Fjord: 7 Wochen' }] }; });
-    mcp.registerTool('loeschen', { description: 'Löscht', inputSchema: { q: z.string() } }, () => { seen.push('GELÖSCHT'); return { content: [] }; });
+    mcp.registerTool('search', { description: 'Searches the wiki', inputSchema: { q: z.string() }, annotations: { readOnlyHint: true } }, ({ q }) => { seen.push(q); return { content: [{ type: 'text', text: 'Fjord: 7 weeks' }] }; });
+    mcp.registerTool('erase', { description: 'Erases', inputSchema: { q: z.string() } }, () => { seen.push('ERASED'); return { content: [] }; });
     const tr = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     await mcp.connect(tr as never); await tr.handleRequest(req, res);
   })());
@@ -159,23 +159,23 @@ test('MCP: nur freigegebene Werkzeuge, Token im Kopf, Ergebnis als Quelle', asyn
   const t = await demo((b) => {
     if (isTriage(b)) return { json: triage };
     const done = b.input.some((i: any) => i.type === 'function_call_output');
-    return done ? { json: { ...draft, usedSources: [] } } : { call: { name: 'wiki_suche', args: { q: 'Fjord' } } };
+    return done ? { json: { ...draft, usedSources: [] } } : { call: { name: 'wiki_search', args: { q: 'Fjord' } } };
   });
   try {
     await t.login();
-    const server = { id: 'wiki', label: 'Wiki', url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`, enabled: true, allowedTools: ['suche'] };
-    await t.api('PATCH', '/settings', { aiEnabled: true, mcpServers: [server], mcpTokens: { wiki: 'geheim' } });
-    assert.deepEqual((await t.api('GET', '/ai/mcp/wiki/tools')).map((x: any) => [x.name, x.readOnly]), [['suche', true], ['loeschen', false]]);
-    assert.ok(!JSON.stringify(await t.boot()).includes('geheim'));
+    const server = { id: 'wiki', label: 'Wiki', url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`, enabled: true, allowedTools: ['search'] };
+    await t.api('PATCH', '/settings', { aiEnabled: true, mcpServers: [server], mcpTokens: { wiki: 's3cret' } });
+    assert.deepEqual((await t.api('GET', '/ai/mcp/wiki/tools')).map((x: any) => [x.name, x.readOnly]), [['search', true], ['erase', false]]);
+    assert.ok(!JSON.stringify(await t.boot()).includes('s3cret'));
     await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: null });
     const r = await t.ready();
-    assert.deepEqual(r.sources.map((s: any) => [s.kind, s.title, s.snippet]), [['mcp', 'Wiki', 'Fjord: 7 Wochen']]);
+    assert.deepEqual(r.sources.map((s: any) => [s.kind, s.title, s.snippet]), [['mcp', 'Wiki', 'Fjord: 7 weeks']]);
     assert.deepEqual(seen, ['Fjord']);
-    assert.ok(t.ai.requests.every((b) => !/loeschen/.test(JSON.stringify(b.tools ?? []))));
+    assert.ok(t.ai.requests.every((b) => !/erase/.test(JSON.stringify(b.tools ?? []))));
   } finally { await t.stop(); http.closeAllConnections(); http.close(); }
 });
 
-test('Claude: läuft über Claude Code, Mailtext nur über stdin, keine API-Schlüssel', { skip: process.platform === 'win32' }, async () => {
+test('Claude: runs through Claude Code, mail text only through stdin, no API keys', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'claude-')), log = join(dir, 'log');
   writeFileSync(join(dir, 'claude'), `#!/usr/bin/env node
 const fs = require('fs'), args = process.argv.slice(2);
@@ -188,7 +188,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
 `);
   chmodSync(join(dir, 'claude'), 0o755);
   process.env.CHATLOOK_CLAUDE_PATH = join(dir, 'claude');
-  process.env.ANTHROPIC_API_KEY = 'darf-nicht-durch';
+  process.env.ANTHROPIC_API_KEY = 'must-not-get-through';
   const t = await demo(() => ({ json: {} }));
   try {
     await t.api('PATCH', '/settings', { aiEnabled: true, aiProvider: 'claude' });

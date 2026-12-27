@@ -243,7 +243,7 @@ export class MailStore {
 
 const ftsQuote = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
-/** Supports: von: an: betreff: text: hat:anlage ist:ungelesen|gelesen|markiert vor:2026-01-31 nach:2026-01-01 "exact phrase" */
+/** Supports from: to: subject: text: has:attachment is:unread|read|flagged before:2026-01-31 after:2026-01-01 "exact phrase", and the German names of these. */
 export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
   const out: { sql: string; args: (string | number)[] }[] = [];
   const fts: string[] = [];

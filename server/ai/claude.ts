@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { t } from '../../shared/i18n.ts';
 import type { AiConnection, AiSource, ConnectorTool } from '../../shared/types.ts';
 import type { SettingsStore } from '../settings.ts';
 import { AiError, parseAnswer, type AiEngine, type AiRequest, type AiResult } from './engine.ts';
@@ -58,7 +59,7 @@ export class ClaudeEngine implements AiEngine {
   }
   #spawn(args: string[]): ChildProcess {
     const file = findClaude();
-    if (!file) throw new AiError('login', 'Claude Code ist auf diesem Computer nicht installiert.');
+    if (!file) throw new AiError('login', t('Claude Code is not installed on this computer.'));
     const child = spawn(file, args, { cwd: this.#cwd, env: this.#env(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     child.stdin?.on('error', () => {}); // the program may exit before reading everything
     this.#running.add(child);
@@ -74,7 +75,7 @@ export class ClaudeEngine implements AiEngine {
     child.stdout?.setEncoding('utf8').on('data', (d: string) => { out += d; });
     const timer = setTimeout(() => child.kill(), timeout);
     return new Promise((resolve, reject) => {
-      child.once('error', () => reject(new AiError('fatal', 'Claude Code konnte nicht gestartet werden.')));
+      child.once('error', () => reject(new AiError('fatal', t('Claude Code could not be started.'))));
       child.once('close', () => { clearTimeout(timer); resolve(out); });
     });
   }
@@ -87,7 +88,7 @@ export class ClaudeEngine implements AiEngine {
       const s = JSON.parse(await this.#output(['auth', 'status'], 20_000)) as { loggedIn?: boolean; email?: string; subscriptionType?: string };
       if (!s.loggedIn) return { ...base, state: 'disconnected' };
       return { ...base, state: 'connected', error: null, account: s.email ?? null, plan: s.subscriptionType ?? null, models: MODELS };
-    } catch (e) { return { ...base, state: 'disconnected', error: e instanceof AiError ? e.message : 'Der Status von Claude Code konnte nicht gelesen werden.' }; }
+    } catch (e) { return { ...base, state: 'disconnected', error: e instanceof AiError ? e.message : t('The status of Claude Code could not be read.') }; }
   }
 
   async login() {
@@ -97,7 +98,7 @@ export class ClaudeEngine implements AiEngine {
     const timer = setTimeout(() => child.kill(), 10 * 60_000);
     try {
       const code = await new Promise<number | null>((resolve) => { child.once('error', () => resolve(-1)); child.once('close', resolve); child.stdout?.resume(); child.stderr?.resume(); });
-      if (code !== 0 && this.#login === child) throw new AiError('login', 'Die Anmeldung bei Claude wurde nicht abgeschlossen.');
+      if (code !== 0 && this.#login === child) throw new AiError('login', t('The sign-in to Claude was not completed.'));
     } catch (e) { this.#loginError = (e as Error).message; throw e; }
     finally { clearTimeout(timer); if (this.#login === child) this.#login = null; }
   }
@@ -111,7 +112,7 @@ export class ClaudeEngine implements AiEngine {
 
   /** Tools of the connectors the user has linked in claude.ai. Stops before any model request is answered. */
   async connectorTools(): Promise<ConnectorTool[]> {
-    const child = this.#spawn(this.#args('haiku', ['--system-prompt', 'Antworte mit OK.']));
+    const child = this.#spawn(this.#args('haiku', ['--system-prompt', 'Reply with OK.']));
     child.stdin?.end('OK');
     try {
       for await (const ev of events(child, 60_000)) {
@@ -122,7 +123,7 @@ export class ClaudeEngine implements AiEngine {
           return m ? [{ name, connector: m[1]!.replace(/^claude_ai_/, '').replace(/_/g, ' '), tool: m[2]! }] : [];
         });
       }
-      throw new AiError('retry', 'Claude Code hat nicht geantwortet.');
+      throw new AiError('retry', t('Claude Code did not answer.'));
     } finally { child.kill(); }
   }
 
@@ -164,7 +165,7 @@ export class ClaudeEngine implements AiEngine {
           tokensIn: (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0), tokensOut: u?.output_tokens ?? 0,
         };
       }
-      throw new AiError('retry', 'Claude Code wurde unerwartet beendet.');
+      throw new AiError('retry', t('Claude Code stopped unexpectedly.'));
     } finally { child.kill(); }
   }
 }
@@ -176,16 +177,16 @@ function resultText(content: unknown): string {
 
 function failure(ev: CliEvent): AiError {
   const text = ev.result ?? '';
-  if (ev.api_error_status === 401 || /not logged in|\/login|authenticat|OAuth/i.test(text)) return new AiError('login', 'Bitte bei Claude neu anmelden.');
-  if (/limit/i.test(text) && (ev.api_error_status === 429 || /reached|hit|usage/i.test(text))) return new AiError('limit', 'Das Nutzungslimit deines Claude-Abos ist erreicht.');
-  if (ev.api_error_status === 404) return new AiError('fatal', 'Das gewählte Claude-Modell ist in deinem Abo nicht verfügbar.');
-  return new AiError('retry', 'Claude konnte die Anfrage nicht bearbeiten.');
+  if (ev.api_error_status === 401 || /not logged in|\/login|authenticat|OAuth/i.test(text)) return new AiError('login', t('Please sign in to Claude again.'));
+  if (/limit/i.test(text) && (ev.api_error_status === 429 || /reached|hit|usage/i.test(text))) return new AiError('limit', t('The usage limit of your Claude subscription has been reached.'));
+  if (ev.api_error_status === 404) return new AiError('fatal', t('The selected Claude model is not available in your subscription.'));
+  return new AiError('retry', t('Claude could not process the request.'));
 }
 
 async function* events(child: ChildProcess, timeout: number): AsyncGenerator<CliEvent> {
   const timer = setTimeout(() => child.kill(), timeout);
   child.stderr?.resume();
-  const failed = new Promise<never>((_, reject) => child.once('error', () => reject(new AiError('fatal', 'Claude Code konnte nicht gestartet werden.'))));
+  const failed = new Promise<never>((_, reject) => child.once('error', () => reject(new AiError('fatal', t('Claude Code could not be started.')))));
   failed.catch(() => {});
   let buffer = '';
   const it = child.stdout!.setEncoding('utf8')[Symbol.asyncIterator]();

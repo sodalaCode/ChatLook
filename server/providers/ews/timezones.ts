@@ -1,5 +1,6 @@
 // Windows <-> IANA time zone names, from Unicode CLDR (windowsZones.xml), plus wall clock arithmetic.
 
+import { t } from '../../../shared/i18n.ts';
 /** One zone per line: Windows name, then IANA names with the preferred one first. */
 const TABLE = `
 Dateline Standard Time|Etc/GMT+12
@@ -166,7 +167,7 @@ export function windowsZone(iana: string): string {
   const offsets = (tz: string) => Array.from({ length: 12 }, (_, m) => offsetAt(Date.UTC(year, m, 1), tz)).join();
   const wanted = offsets(iana);
   for (const [windows, name] of toIana) if (offsets(name) === wanted) return windows;
-  throw new Error(`Die Zeitzone "${iana}" wird von Exchange nicht unterstützt.`);
+  throw new Error(t('Exchange does not support the time zone “{zone}”.', { zone: iana }));
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -177,7 +178,7 @@ function formatter(tz: string): Intl.DateTimeFormat {
       f = new Intl.DateTimeFormat('en-US', {
         timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
       });
-    } catch { throw new Error(`Unbekannte Zeitzone "${tz}".`); }
+    } catch { throw new Error(t('Unknown time zone “{zone}”.', { zone: tz })); }
     formatters.set(tz, f);
   }
   return f;
@@ -191,7 +192,7 @@ function offsetAt(utc: number, tz: string): number {
 /** Wall clock ("2026-12-27T10:00" or "2026-12-27") in `tz` to epoch ms. Times skipped by DST move forward, ambiguous ones mean the first. */
 export function wallToUtc(wall: string, tz: string): number {
   const asUtc = Date.parse(wall.length <= 10 ? `${wall}T00:00:00Z` : `${wall}Z`);
-  if (Number.isNaN(asUtc)) throw new Error('Ungültiges Datum.');
+  if (Number.isNaN(asUtc)) throw new Error(t('Invalid date.'));
   const before = asUtc - offsetAt(asUtc - DAY, tz), after = asUtc - offsetAt(asUtc + DAY, tz);
   const valid = [before, after].filter((utc) => utc + offsetAt(utc, tz) === asUtc);
   return valid.length ? Math.min(...valid) : before;

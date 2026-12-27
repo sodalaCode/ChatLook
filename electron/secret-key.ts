@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { t } from '../shared/i18n.ts';
 
-/** Der Teil von Electrons safeStorage, der hier gebraucht wird. */
+/** The part of Electron's safeStorage that is needed here. */
 export interface KeyVault {
   isAsyncEncryptionAvailable(): Promise<boolean>;
   encryptStringAsync(plain: string): Promise<Buffer>;
@@ -14,7 +15,7 @@ export interface KeyOptions {
   dataDir: string;
   vault: KeyVault;
   platform: NodeJS.Platform;
-  /** Portabler Modus: Der Schlüssel muss mit dem Ordner auf andere Rechner wandern können. */
+  /** Portable mode: the key must be able to move to other computers with the folder. */
   portable: boolean;
 }
 
@@ -27,22 +28,22 @@ export interface LoadedKey {
 interface KeyFile {
   v: 1;
   storage: 'safeStorage' | 'file';
-  /** Unter Linux: welcher Schlüsselbund den Schlüssel verschlüsselt hat. */
+  /** On Linux: which keyring encrypted the key. */
   backend?: string;
-  /** Prüfsumme des Schlüssels, damit eine falsche Entschlüsselung auffällt. */
+  /** Checksum of the key, so that a wrong decryption is noticed. */
   check: string;
-  /** base64: verschlüsselt (safeStorage) oder im Klartext (file). */
+  /** base64: encrypted (safeStorage) or in plain text (file). */
   data: string;
 }
 
-/** Ein vorhandener Schlüssel ist nicht lesbar. Dann wird nie stillschweigend ein neuer erzeugt. */
+/** An existing key is not readable. A new one is never created silently in that case. */
 export class KeyUnreadableError extends Error {}
 
 export const KEY_FILE = 'schluessel.json';
 
 const checksum = (key: Buffer) => createHash('sha256').update('chatlook-key\0').update(key).digest('hex').slice(0, 16);
 
-/** Liest nur, welcher Linux-Schlüsselbund benutzt wurde (muss vor app.ready bekannt sein). */
+/** Only reads which Linux keyring was used (must be known before app.ready). */
 export function recordedBackend(dataDir: string): string | undefined {
   try {
     const file = JSON.parse(readFileSync(join(dataDir, KEY_FILE), 'utf8')) as Partial<KeyFile>;
@@ -56,7 +57,7 @@ export async function loadSecretKey(options: KeyOptions): Promise<LoadedKey> {
   const path = join(options.dataDir, KEY_FILE);
   if (existsSync(path)) return readKey(path, options.vault);
   if (readdirSync(options.dataDir).some((name) => /\.(db|sqlite3?)$/i.test(name))) {
-    throw new KeyUnreadableError(`Die Schlüsseldatei „${KEY_FILE}“ fehlt, obwohl schon eine Datenbank vorhanden ist.`);
+    throw new KeyUnreadableError(t('The key file “{file}” is missing although there is already a database.', { file: KEY_FILE }));
   }
   return createKey(path, options);
 }
@@ -66,26 +67,26 @@ async function readKey(path: string, vault: KeyVault): Promise<LoadedKey> {
   try {
     file = JSON.parse(readFileSync(path, 'utf8')) as KeyFile;
   } catch (error) {
-    throw new KeyUnreadableError(`Die Schlüsseldatei „${path}“ ist nicht lesbar: ${(error as Error).message}`);
+    throw new KeyUnreadableError(t('The key file “{file}” is not readable: {reason}', { file: path, reason: (error as Error).message }));
   }
   let key: Buffer;
   if (file.storage === 'file') {
     key = Buffer.from(file.data ?? '', 'base64');
   } else if (file.storage === 'safeStorage') {
     if (!await vault.isAsyncEncryptionAvailable()) {
-      throw new KeyUnreadableError('Der Schlüsselbund des Betriebssystems ist nicht verfügbar oder gesperrt.');
+      throw new KeyUnreadableError(t('The keychain of the operating system is not available or is locked.'));
     }
     try {
       const { result } = await vault.decryptStringAsync(Buffer.from(file.data ?? '', 'base64'));
       key = Buffer.from(result, 'base64');
     } catch (error) {
-      throw new KeyUnreadableError('Das Betriebssystem konnte den Schlüssel nicht entschlüsseln.', { cause: error });
+      throw new KeyUnreadableError(t('The operating system could not decrypt the key.'), { cause: error });
     }
   } else {
-    throw new KeyUnreadableError('Die Schlüsseldatei hat ein unbekanntes Format. Stammt sie von einer neueren ChatLook-Version?');
+    throw new KeyUnreadableError(t('The key file has an unknown format. Does it come from a newer version of ChatLook?'));
   }
   if (key.length !== 32 || checksum(key) !== file.check) {
-    throw new KeyUnreadableError('Der gespeicherte Schlüssel ist beschädigt (Prüfsumme stimmt nicht).');
+    throw new KeyUnreadableError(t('The saved key is damaged (the checksum does not match).'));
   }
   return { key, storage: file.storage, created: false };
 }
@@ -95,7 +96,7 @@ async function createKey(path: string, { vault, platform, portable }: KeyOptions
   const plain = key.toString('base64');
   if (!portable) {
     const backend = platform === 'linux' ? vault.getSelectedStorageBackend() : undefined;
-    // Ohne Schlüsselbund „verschlüsselt“ Chromium unter Linux mit einem festen, öffentlich bekannten Kennwort.
+    // Without a keyring Chromium on Linux “encrypts” with a fixed, publicly known password.
     const trustworthy = backend === undefined || (backend !== 'basic_text' && backend !== 'unknown');
     if (trustworthy && await vault.isAsyncEncryptionAvailable()) {
       try {
@@ -105,18 +106,18 @@ async function createKey(path: string, { vault, platform, portable }: KeyOptions
           return { key, storage: 'safeStorage', created: true };
         }
       } catch (error) {
-        // Auf Windows und macOS gibt es immer einen Schlüsselbund; ein Fehler dort soll sichtbar werden.
+        // Windows and macOS always have a keychain; an error there must be visible.
         if (platform !== 'linux') throw error;
       }
     }
-    if (platform !== 'linux') throw new Error('Der Schlüsselbund des Betriebssystems ist nicht verfügbar.');
+    if (platform !== 'linux') throw new Error(t('The keychain of the operating system is not available.'));
   }
   writeKeyFile(path, { v: 1, storage: 'file', check: checksum(key), data: plain });
   return { key, storage: 'file', created: true };
 }
 
 function writeKeyFile(path: string, content: KeyFile): void {
-  const temp = `${path}.neu`;
+  const temp = `${path}.new`;
   const handle = openSync(temp, 'w', 0o600);
   try {
     writeSync(handle, `${JSON.stringify(content, null, 2)}\n`);
@@ -127,9 +128,9 @@ function writeKeyFile(path: string, content: KeyFile): void {
   renameSync(temp, path);
 }
 
-/** Nur auf ausdrücklichen Wunsch: legt den unlesbaren Schlüssel beiseite und erzeugt einen neuen. */
+/** Only on explicit request: puts the unreadable key aside and creates a new one. */
 export function replaceSecretKey(options: KeyOptions): Promise<LoadedKey> {
   const path = join(options.dataDir, KEY_FILE);
-  if (existsSync(path)) renameSync(path, `${path}.unlesbar-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  if (existsSync(path)) renameSync(path, `${path}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   return createKey(path, options);
 }

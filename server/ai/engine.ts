@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { t } from '../../shared/i18n.ts';
 import type { AiConnection, AiSource } from '../../shared/types.ts';
 
 /** A read-only function the model may call while drafting. */
@@ -36,8 +37,8 @@ export class AiError extends Error {
 export function parseAnswer<T>(text: string, validate: z.ZodType<T>): T {
   const start = text.indexOf('{'), end = text.lastIndexOf('}');
   let raw: unknown;
-  try { raw = JSON.parse(text.slice(start, end + 1)); } catch { throw new AiError('retry', 'Die Antwort der KI war unvollständig.'); }
+  try { raw = JSON.parse(text.slice(start, end + 1)); } catch { throw new AiError('retry', t('The answer of the AI was incomplete.')); }
   const parsed = validate.safeParse(raw);
-  if (!parsed.success) throw new AiError('retry', 'Die Antwort der KI hatte ein unerwartetes Format.');
+  if (!parsed.success) throw new AiError('retry', t('The answer of the AI had an unexpected format.'));
   return parsed.data;
 }

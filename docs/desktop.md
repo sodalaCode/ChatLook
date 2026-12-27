@@ -1,113 +1,117 @@
-# ChatLook als Desktop-Programm
+# ChatLook as a desktop program
 
-Für jedes System gibt es eine einzelne Datei. Sie läuft ohne Installation und ohne Administrator- oder root-Rechte.
+There is a single file for each system. It runs without installation and without administrator or root rights.
 
-| System | Datei | Voraussetzung |
+| System | File | Requirement |
 | --- | --- | --- |
-| Windows (Intel/AMD) | `ChatLook-<Version>-windows-x64.exe` | Windows 10 oder neuer |
-| Windows (ARM) | `ChatLook-<Version>-windows-arm64.exe` | Windows 11 auf ARM |
-| macOS (Apple-Chip) | `ChatLook-<Version>-macos-arm64.zip` | macOS 13 oder neuer |
-| macOS (Intel) | `ChatLook-<Version>-macos-x64.zip` | macOS 13 oder neuer |
-| Linux (Intel/AMD) | `ChatLook-<Version>-linux-x86_64.AppImage` | grafische Oberfläche, `fusermount3` oder `fusermount` |
-| Linux (ARM64) | `ChatLook-<Version>-linux-arm64.AppImage` | wie oben |
+| Windows (Intel/AMD) | `ChatLook-<version>-windows-x64.exe` | Windows 10 or later |
+| Windows (ARM) | `ChatLook-<version>-windows-arm64.exe` | Windows 11 on ARM |
+| macOS (Apple silicon) | `ChatLook-<version>-macos-arm64.zip` | macOS 13 or later |
+| macOS (Intel) | `ChatLook-<version>-macos-x64.zip` | macOS 13 or later |
+| Linux (Intel/AMD) | `ChatLook-<version>-linux-x86_64.AppImage` | graphical desktop, `fusermount3` or `fusermount` |
+| Linux (ARM64) | `ChatLook-<version>-linux-arm64.AppImage` | as above |
 
-## Starten
+## Start
 
 ### Windows
 
-Die `.exe` doppelt anklicken. Beim ersten Start einer Version entpackt sie sich in wenigen Sekunden nach `%LOCALAPPDATA%\ChatLook\Programm`, danach startet sie sofort. Es gibt keinen Eintrag unter „Installierte Apps“.
+Double-click the `.exe`. At the first start of a version it unpacks itself within a few seconds to `%LOCALAPPDATA%\ChatLook\Program`; after that it starts at once. There is no entry under “Installed apps”.
 
-**Warnung beim ersten Start (solange die Datei nicht signiert ist):**
+**Warning at the first start (as long as the file is not signed):**
 
-1. Edge meldet nach dem Herunterladen eventuell, die Datei werde selten heruntergeladen: neben dem Eintrag auf **…** → **Beibehalten** → **Mehr anzeigen** → **Trotzdem beibehalten**.
-2. Beim Start erscheint „Der Computer wurde durch Windows geschützt“: auf **Weitere Informationen** klicken, dann auf **Trotzdem ausführen**.
+1. After the download, Edge may say that the file is not commonly downloaded: next to the entry choose **…** → **Keep** → **Show more** → **Keep anyway**.
+2. At the start, “Windows protected your PC” appears: click **More info**, then **Run anyway**.
 
-Alternativ vor dem ersten Start: Rechtsklick auf die Datei → **Eigenschaften** → unten **Zulassen** ankreuzen → **OK**.
+Or before the first start: right-click the file → **Properties** → tick **Unblock** at the bottom → **OK**.
 
-Zwei Sperren lassen sich so nicht umgehen: die *intelligente App-Steuerung* von Windows 11 blockiert unsignierte Programme ohne Ausnahme, und Firmenrichtlinien (AppLocker, WDAC) können Programme aus Benutzerordnern verbieten. Hier hilft nur eine signierte Fassung beziehungsweise eine Freigabe durch die IT.
+Two blocks cannot be bypassed this way: *Smart App Control* in Windows 11 blocks unsigned programs without exception, and company policies (AppLocker, WDAC) can forbid programs in user folders. Only a signed version or an approval by the IT department helps here.
 
 ### macOS
 
-Die `.zip` doppelt anklicken und `ChatLook.app` per Finder an den gewünschten Ort ziehen, zum Beispiel in `Programme` im eigenen Benutzerordner. Dann doppelt anklicken.
+Double-click the `.zip` and use Finder to drag `ChatLook.app` to the place you want, for example to `Applications` in your own home folder. Then double-click it.
 
-**Warnung beim ersten Start (solange die App nicht von Apple beglaubigt ist):**
+**Warning at the first start (as long as the app is not notarized by Apple):**
 
-*macOS 15 und neuer:*
+*macOS 15 and later:*
 
-1. ChatLook einmal öffnen. Es erscheint „ChatLook wurde nicht geöffnet“. Auf **Fertig** klicken, nicht auf „In den Papierkorb legen“.
-2. **Systemeinstellungen** → **Datenschutz & Sicherheit** öffnen und nach unten zum Abschnitt **Sicherheit** blättern.
-3. Neben dem Hinweis zu ChatLook auf **Dennoch öffnen** klicken, noch einmal bestätigen und das Kennwort eingeben. Der Knopf ist nur etwa eine Stunde nach dem Startversuch sichtbar.
+1. Open ChatLook once. The message “ChatLook Not Opened” appears. Click **Done**, not “Move to Trash”.
+2. Open **System Settings** → **Privacy & Security** and scroll down to the section **Security**.
+3. Next to the note about ChatLook click **Open Anyway**, confirm once more and enter the password. The button is only visible for about an hour after the attempt to start.
 
-*macOS 13 und 14:* Rechtsklick auf ChatLook → **Öffnen** → **Öffnen**.
+*macOS 13 and 14:* right-click ChatLook → **Open** → **Open**.
 
-Verlangt macOS dabei ein Administratorkennwort, das man nicht hat, geht es im Terminal ohne:
+If macOS asks for an administrator password that you do not have, it works without one in the terminal:
 
 ```sh
 xattr -dr com.apple.quarantine ~/Applications/ChatLook.app
 ```
 
-**Schlüsselbund:** ChatLook legt seinen Schlüssel im Schlüsselbund ab. Weil die App ohne Entwicklerzertifikat keine dauerhafte Identität hat, fragt macOS nach jedem Update, ob ChatLook auf „ChatLook Safe Storage“ zugreifen darf. **Immer erlauben** wählen. Wer ablehnt, bekommt eine Fehlermeldung mit „Erneut versuchen“; es geht nichts verloren.
+**Keychain:** ChatLook stores its key in the keychain. Because the app has no permanent identity without a developer certificate, macOS asks after every update whether ChatLook may access “ChatLook Safe Storage”. Choose **Always Allow**. If you deny it, an error message with “Try again” appears; nothing is lost.
 
 ### Linux
 
-Browser entfernen beim Herunterladen die Ausführungsberechtigung. Deshalb einmalig:
+Browsers remove the permission to execute when downloading. So do this once:
 
-- GNOME: Rechtsklick → **Eigenschaften** → **Als Programm ausführbar** einschalten
-- KDE: Rechtsklick → **Eigenschaften** → **Berechtigungen** → **Ausführbar**
+- GNOME: right-click → **Properties** → turn on **Executable as Program**
+- KDE: right-click → **Properties** → **Permissions** → **Is executable**
 - Terminal: `chmod +x ChatLook-*.AppImage`
 
-Danach doppelt anklicken. `libfuse2` ist nicht nötig. Ganz ohne FUSE (etwa im Container) hilft `APPIMAGE_EXTRACT_AND_RUN=1 ./ChatLook-….AppImage`.
+Then double-click it. `libfuse2` is not needed. Without FUSE (for example in a container), `APPIMAGE_EXTRACT_AND_RUN=1 ./ChatLook-….AppImage` helps.
 
-GNOME zeigt ohne die Erweiterung „AppIndicator“ keine Symbole im Infobereich. ChatLook merkt das und verkleinert das Fenster beim Schließen, statt es zu verstecken.
+Without the “AppIndicator” extension GNOME shows no tray icons. ChatLook notices this and minimizes the window when it is closed instead of hiding it.
 
-## Im Hintergrund
+## Language
 
-Schließt man das Fenster, läuft ChatLook im Infobereich (macOS: im Dock) weiter, damit neue Mails abgerufen und Antwortentwürfe vorbereitet werden. Beendet wird es über das Symbol → **ChatLook beenden**, mit Strg+Q oder Cmd+Q. Abschalten lässt sich das im Menü **Datei** → **Beim Schließen im Infobereich weiterlaufen** (unter Windows und Linux blendet Alt die Menüleiste ein; auf dem Mac steht der Punkt im Menü **ChatLook**).
+ChatLook speaks 30 languages (see the [README](../README.md#languages)). It starts in the language of the system; if it does not have that language, it starts in English. You can choose the language under **Settings → General**. The change takes effect at once; a few texts of the built-in browser, such as date fields, follow at the next start. For Hausa and Nigerian Pidgin the built-in browser uses English, for Javanese Indonesian and for Western Punjabi Urdu. The messages that the Windows launcher shows while unpacking are in English or German.
 
-`mailto:`-Links nimmt ChatLook an, macht sich aber nicht selbst zum Standardprogramm. Auf dem Mac wählt man es in den Einstellungen von Apple Mail, unter Linux in den Standardanwendungen (dafür muss die AppImage ins Menü eingebunden sein, etwa mit „Gear Lever“). Unter Windows ist das ohne Installation nicht vorgesehen; `ChatLook.exe "mailto:…"` funktioniert.
+## In the background
 
-Beim ersten Start lädt Chromium unter Windows und Linux die Wörterbücher für die Rechtschreibprüfung (Deutsch, Englisch) von einem Google-Server. Dabei werden keine Inhalte übertragen; ist der Server gesperrt, fehlt nur die Prüfung.
+When you close the window, ChatLook keeps running in the notification area (macOS: in the Dock) so that new mail is fetched and reply drafts are prepared. To quit, use the icon → **Quit ChatLook**, Ctrl+Q or Cmd+Q. You can turn this off in the menu **File** → **Keep running in the notification area when closed** (on Windows and Linux, Alt shows the menu bar; on the Mac the item is in the menu **ChatLook**).
+
+ChatLook accepts `mailto:` links but does not make itself the default program. On the Mac you choose it in the settings of Apple Mail, on Linux in the default applications (for this the AppImage must be integrated into the menu, for example with “Gear Lever”). On Windows this is not possible without an installation; `ChatLook.exe "mailto:…"` works.
+
+At the first start on Windows and Linux, Chromium downloads the dictionaries for the spell checker (the language of ChatLook, the languages of the system and English) from a Google server. No content is transmitted; if the server is blocked, only the spell check is missing.
 
 ## Updates
 
-ChatLook fragt einmal am Tag bei GitHub nach dem neuesten Release und zeigt einen Hinweis, wenn es einen gibt. Übertragen wird dabei nur die Anfrage selbst. Geladen wird erst nach einem Klick auf **Update laden** unter **Einstellungen → Allgemein**, eingesetzt erst mit **Neu starten und aktualisieren**. Die tägliche Suche lässt sich dort abschalten; von Hand geht sie auch über das Menü **Nach Updates suchen …**.
+Once a day ChatLook asks GitHub for the latest release and shows a note if there is one. Only the request itself is transmitted. The update is downloaded only after a click on **Download update** under **Settings → General**, and installed only with **Restart and update**. The daily check can be turned off there; you can also check by hand with the menu item **Check for Updates…**.
 
-- ChatLook prüft Größe und SHA-256-Prüfsumme, die GitHub zur Datei nennt, und ersetzt dann die eigene Programmdatei. Administratorrechte sind nicht nötig. Die Prüfsumme schützt vor beschädigten Downloads, nicht vor einem gekaperten GitHub-Konto; dagegen hilft nur eine Signatur.
-- Der Dateiname bleibt gleich, damit Verknüpfungen weiter stimmen. Wer die Versionsnummer im Namen nicht möchte, nennt die Datei zum Beispiel `ChatLook.exe`.
-- Die vorige Fassung liegt als `….chatlook-alt` daneben, bis die neue einmal gestartet ist. Startet die neue nicht, die Endung entfernen und die alte weiterbenutzen.
-- Ist der Ordner schreibgeschützt, führt ein Link zum Download auf GitHub.
-- Solange das Repository privat ist, zeigt GitHub die Releases nur mit Zugriffsschlüssel: auf GitHub unter **Settings → Developer settings → Fine-grained tokens** einen Schlüssel nur für dieses Repository mit **Contents: Read-only** anlegen und in ChatLook eintragen. Er wird verschlüsselt gespeichert.
+- ChatLook checks the size and the SHA-256 checksum that GitHub states for the file and then replaces its own program file. Administrator rights are not needed. The checksum protects against damaged downloads, not against a hijacked GitHub account; only a signature helps against that.
+- The file name stays the same so that shortcuts keep working. If you do not want the version number in the name, call the file `ChatLook.exe`, for example.
+- The previous version stays next to it as `….chatlook-old` until the new one has started once. If the new one does not start, remove this ending and keep using the old one.
+- If the folder is write-protected, a link leads to the download on GitHub.
+- As long as the repository is private, GitHub shows the releases only with an access key: on GitHub, under **Settings → Developer settings → Fine-grained tokens**, create a key only for this repository with **Contents: Read-only** and enter it in ChatLook. It is stored encrypted.
 
-## Wo liegen die Daten?
+## Where is the data?
 
-| System | Ordner |
+| System | Folder |
 | --- | --- |
 | Windows | `%APPDATA%\ChatLook` |
 | macOS | `~/Library/Application Support/ChatLook` |
 | Linux | `~/.config/ChatLook` |
 
-Der Ordner enthält die Datenbank (`chatlook.db`), den Schlüssel für Kennwörter und Anmeldungen (`schluessel.json`), Fenstereinstellungen, ein Fehlerprotokoll (`desktop.log`) und den Browserspeicher (`browser`). Über **Datei → Datenordner öffnen** kommt man direkt dorthin. Für eine Sicherung ChatLook beenden und den ganzen Ordner kopieren.
+The folder contains the database (`chatlook.db`), the key for passwords and sign-ins (`schluessel.json`), window settings (`window.json`), an error log (`desktop.log`) and the browser storage (`browser`). **File → Open data folder** takes you straight there. For a backup, quit ChatLook and copy the whole folder.
 
-Der Schlüssel in `schluessel.json` ist mit dem Schlüsselbund des Systems verschlüsselt: DPAPI unter Windows, Schlüsselbund auf dem Mac, GNOME-Schlüsselbund oder KWallet unter Linux. Eine Sicherung lässt sich deshalb nur mit demselben Benutzerkonto vollständig wiederherstellen. Gibt es unter Linux keinen Schlüsselbund, liegt der Schlüssel unverschlüsselt in der Datei, die nur der eigene Benutzer lesen darf. Kann ChatLook einen vorhandenen Schlüssel nicht lesen, meldet es das und erzeugt nur auf ausdrücklichen Wunsch einen neuen.
+The key in `schluessel.json` is encrypted with the keychain of the system: DPAPI on Windows, the keychain on the Mac, GNOME Keyring or KWallet on Linux. A backup can therefore only be restored completely with the same user account. If there is no keyring on Linux, the key is stored unencrypted in the file, which only your own user may read. If ChatLook cannot read an existing key, it says so and creates a new one only at your explicit request.
 
-**Aktualisieren:** ChatLook beenden und die neue Datei starten. Die Daten bleiben erhalten; ältere entpackte Fassungen räumt der Windows-Starter selbst auf.
+**Update by hand:** quit ChatLook and start the new file. The data is kept; the Windows launcher removes older unpacked versions itself.
 
-**Entfernen:** ChatLook beenden, die Datei und den Datenordner löschen, unter Windows zusätzlich `%LOCALAPPDATA%\ChatLook`. Für Name und Symbol der Benachrichtigungen legt der Windows-Starter außerdem den Registry-Schlüssel `HKCU\Software\Classes\AppUserModelId\de.sodala.chatlook` an.
+**Remove:** quit ChatLook, delete the file and the data folder, on Windows also `%LOCALAPPDATA%\ChatLook`. For the name and icon of the notifications the Windows launcher also creates the registry key `HKCU\Software\Classes\AppUserModelId\de.sodala.chatlook`.
 
-## Portabler Modus (USB-Stick)
+## Portable mode (USB stick)
 
-Neben der Programmdatei einen Ordner mit dem Namen **`ChatLook-Daten`** anlegen. ChatLook speichert dann alles dort, unter Windows auch die entpackten Programmdateien.
+Create a folder named **`ChatLook-Data`** next to the program file. ChatLook then stores everything there, on Windows also the unpacked program files. A folder named `ChatLook-Daten` from version 0.1.3 or older is still used.
 
-- Der Schlüssel liegt dann **unverschlüsselt** in diesem Ordner, sonst wäre er auf dem nächsten Rechner nicht lesbar. Wer den Ordner hat, hat Zugriff auf die Postfächer. Der Stick sollte also verschlüsselt sein (BitLocker To Go, VeraCrypt, LUKS).
-- Auf dem Mac muss `ChatLook.app` vorher mit dem Finder verschoben worden sein. Direkt aus „Downloads“ gestartete Apps führt macOS von einem anderen Ort aus, dann wird der Ordner nicht gefunden.
+- The key is then stored **unencrypted** in this folder, otherwise it could not be read on the next computer. Whoever has the folder has access to the mailboxes. So the stick should be encrypted (BitLocker To Go, VeraCrypt, LUKS).
+- On the Mac, `ChatLook.app` must have been moved with Finder first. macOS runs apps started directly from “Downloads” from another place, and then the folder is not found.
 
-## Sandbox unter Linux
+## Sandbox on Linux
 
-Chromium trennt die Darstellung von Webseiten und Mails durch eine Sandbox vom Rest des Systems. Sie braucht *unprivilegierte User-Namespaces*. Ubuntu ab 24.04 sperrt diese per AppArmor für unbekannte Programme, und ein AppImage kann ohne root weder ein AppArmor-Profil noch einen setuid-Helfer einrichten.
+Chromium uses a sandbox to separate the display of web pages and mail from the rest of the system. It needs *unprivileged user namespaces*. Ubuntu 24.04 and later blocks these through AppArmor for unknown programs, and without root an AppImage can set up neither an AppArmor profile nor a setuid helper.
 
-ChatLook startet deshalb immer zuerst **mit** Sandbox. Nur wenn Chromium meldet, dass keine nutzbar ist, startet es ein zweites Mal mit `--no-sandbox`. Welcher Fall vorliegt, steht unter **Hilfe → Über ChatLook** (Alt blendet die Menüleiste ein).
+ChatLook therefore always starts **with** the sandbox first. Only if Chromium reports that none is usable does it start a second time with `--no-sandbox`. **Help → About ChatLook** shows which case applies (Alt shows the menu bar).
 
-Ohne Sandbox gilt: ChatLook bereinigt Mail-HTML auf dem lokalen Server und führt darin keine Skripte aus. Diese Schutzschichten bleiben. Es fehlt aber die letzte: Eine Sicherheitslücke in Chromium selbst könnte dann mit den Rechten des angemeldeten Benutzers ausgenutzt werden. Wer einmalig root-Rechte hat, sollte die Sandbox freischalten:
+Without the sandbox: ChatLook cleans mail HTML on the local server and runs no scripts in it. These layers of protection remain. But the last one is missing: a security hole in Chromium itself could then be exploited with the rights of the signed-in user. If you have root rights once, you should allow the sandbox:
 
 ```sh
 sudo tee /etc/apparmor.d/chatlook >/dev/null <<'EOF'
@@ -120,51 +124,51 @@ EOF
 sudo apparmor_parser -r /etc/apparmor.d/chatlook
 ```
 
-## Selbst bauen
+## Build it yourself
 
-Voraussetzung ist Node.js ab 22.18.
+You need Node.js 22.18 or later.
 
 ```sh
 npm ci
-npm run desktop:dev      # bauen und direkt starten
-npm run dist:linux       # AppImage für x64 und ARM64
-npm run dist:win         # .exe für x64 und ARM64, auch unter Linux und ohne Wine
-npm run dist:mac         # .zip für beide Mac-Architekturen, auch unter Linux
-node scripts/desktop/smoke.mjs --demo    # verpackte App dieses Systems starten und prüfen
-node scripts/desktop/update-test.mjs     # Update der verpackten App gegen ein nachgebautes GitHub
+npm run desktop:dev      # build and start directly
+npm run dist:linux       # AppImage for x64 and ARM64
+npm run dist:win         # .exe for x64 and ARM64, also on Linux and without Wine
+npm run dist:mac         # .zip for both Mac architectures, also on Linux
+node scripts/desktop/smoke.mjs --demo    # start and check the packaged app of this system
+node scripts/desktop/update-test.mjs     # update of the packaged app against a mock GitHub
 node --test scripts/desktop/shell.test.ts
 ```
 
-Die Ergebnisse liegen in `dist/release`. `node scripts/desktop/icons.mjs` erzeugt die Symbole neu aus `build/icon.svg` (braucht Playwright).
+The results are in `dist/release`. `node scripts/desktop/icons.mjs` creates the icons again from `build/icon.svg` (needs Playwright).
 
-| Schalter | Wirkung |
+| Switch | Effect |
 | --- | --- |
-| `--demo` | Beispieldaten in einem eigenen Datenordner |
-| `--hidden` | nur im Infobereich starten |
-| `--data-dir=<Ordner>` | anderer Datenordner |
-| `--smoke-test=<Datei.png>` | starten, Bildschirmfoto und `<Datei.png>.json` schreiben, beenden; Rückgabewert 0 oder 1 |
+| `--demo` | sample data in a separate data folder |
+| `--hidden` | start only in the notification area |
+| `--data-dir=<folder>` | another data folder |
+| `--smoke-test=<file.png>` | start, write a screenshot and `<file.png>.json`, quit; exit code 0 or 1 |
 
-Aufbau:
+Structure:
 
-- `scripts/desktop/build.mjs` bündelt Hauptprozess und Server zu `dist/desktop/main.cjs`; das Paket enthält weder `node_modules` noch TypeScript.
-- `scripts/desktop/portable.nsi` ist der Windows-Starter. Das Ziel `portable` von electron-builder wird absichtlich nicht benutzt: Es löscht und entpackt bei jedem Start denselben Ordner, auch wenn ChatLook von dort noch läuft.
-- `scripts/desktop/AppRun` ist das Startskript im AppImage mit der Sandbox-Erkennung.
-- `scripts/desktop/after-pack.mjs` setzt die Electron-Fuses und die Ad-hoc-Signatur für macOS. Unter Linux lädt es dafür `rcodesign` mit geprüfter Prüfsumme.
+- `scripts/desktop/build.mjs` bundles the main process and the server into `dist/desktop/main.cjs`; the package contains neither `node_modules` nor TypeScript.
+- `scripts/desktop/portable.nsi` is the Windows launcher. The `portable` target of electron-builder is deliberately not used: it deletes and unpacks the same folder at every start, even if ChatLook is still running from there.
+- `scripts/desktop/AppRun` is the start script in the AppImage with the sandbox detection.
+- `scripts/desktop/after-pack.mjs` sets the Electron fuses and the ad-hoc signature for macOS. On Linux it downloads `rcodesign` for this and verifies its checksum.
 
-## Signieren
+## Signing
 
-Ein Doppelklick ganz ohne Warnung ist unter Windows und macOS nur mit Zertifikaten möglich. Der Workflow `.github/workflows/desktop.yml` benutzt sie, sobald diese Geheimnisse im Repository hinterlegt sind; ohne sie baut er unsigniert (macOS: ad hoc signiert).
+On Windows and macOS a double-click without any warning is only possible with certificates. The workflow `.github/workflows/desktop.yml` uses them as soon as these secrets are stored in the repository; without them it builds unsigned (macOS: signed ad hoc).
 
-| Geheimnis | Inhalt |
+| Secret | Content |
 | --- | --- |
-| `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | „Developer ID Application“-Zertifikat als base64-kodierte `.p12` und ihr Kennwort |
-| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App-Store-Connect-Schlüssel für die Beglaubigung durch Apple |
-| `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Windows-Zertifikat als base64-kodierte `.pfx` und ihr Kennwort |
+| `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | “Developer ID Application” certificate as a base64-encoded `.p12` and its password |
+| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect key for notarization by Apple |
+| `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Windows certificate as a base64-encoded `.pfx` and its password |
 
-Öffentliche Windows-Zertifikate gibt es seit 2023 nur noch auf Hardware oder als Cloud-Dienst. Für Azure Artifact Signing (früher Trusted Signing) gehört stattdessen `win.azureSignOptions` in die `electron-builder.yml`.
+Since 2023, public Windows certificates are only available on hardware or as a cloud service. For Azure Artifact Signing (formerly Trusted Signing), put `win.azureSignOptions` into `electron-builder.yml` instead.
 
-## Veröffentlichen
+## Publish
 
-1. Version mit `npm version <neu> --no-git-tag-version` erhöhen, `docs/release.md` anpassen.
-2. Auf GitHub unter **Actions → Desktop → Run workflow** den Haken bei „Release-Entwurf …“ setzen. GitHub baut alle Fassungen, startet sie auf Windows, macOS und Linux und legt nur bei Erfolg einen Entwurf mit allen Dateien und Prüfsummen an.
-3. Den Entwurf unter **Releases** öffnen und veröffentlichen. Dabei entsteht der Tag, und ChatLook bietet die neue Version als Update an. Entwürfe und Vorabversionen bietet es nicht an.
+1. Increase the version with `npm version <new> --no-git-tag-version` and adapt `docs/release.md`.
+2. On GitHub, under **Actions → Desktop → Run workflow**, tick “Create a release draft …”. GitHub builds all versions, starts them on Windows, macOS and Linux and only if that succeeds creates a draft with all files and checksums.
+3. Open the draft under **Releases** and publish it. This creates the tag, and ChatLook offers the new version as an update. It does not offer drafts and pre-releases.

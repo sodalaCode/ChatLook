@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { t } from '../../shared/i18n.ts';
 import pkg from '../../package.json' with { type: 'json' };
 import type { McpServer, McpToolInfo } from '../../shared/types.ts';
 import type { SettingsStore } from '../settings.ts';
@@ -7,7 +8,7 @@ import type { AiTool } from './engine.ts';
 
 export function checkMcpUrl(url: string) {
   const u = new URL(url);
-  if (u.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) throw new Error('MCP-Server müssen über https erreichbar sein.');
+  if (u.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) throw new Error(t('MCP servers have to be reachable through https.'));
 }
 
 async function withClient<T>(server: McpServer, token: string | null, fn: (c: Client) => Promise<T>): Promise<T> {
@@ -20,7 +21,7 @@ async function withClient<T>(server: McpServer, token: string | null, fn: (c: Cl
 
 export async function listMcpTools(server: McpServer, token: string | null): Promise<McpToolInfo[]> {
   const { tools } = await withClient(server, token, (c) => c.listTools(undefined, { timeout: 20_000 }))
-    .catch((e: unknown) => { throw new Error(/401|unauthor/i.test(String(e)) ? 'Der MCP-Server verlangt ein gültiges Zugriffstoken.' : 'Der MCP-Server ist nicht erreichbar.'); });
+    .catch((e: unknown) => { throw new Error(/401|unauthor/i.test(String(e)) ? t('The MCP server requires a valid access token.') : t('The MCP server cannot be reached.')); });
   return tools.map((t) => ({ name: t.name, description: t.description ?? '', readOnly: t.annotations?.readOnlyHint === true }));
 }
 

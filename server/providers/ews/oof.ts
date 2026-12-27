@@ -1,3 +1,4 @@
+import { t } from '../../../shared/i18n.ts';
 import type { AutoReply } from '../../../shared/types.ts';
 import { EwsError } from './errors.ts';
 import { htmlToText, textToHtml } from './html.ts';
@@ -41,7 +42,7 @@ export class EwsAutoReply {
     const scheduled = value.enabled && (value.from !== null || value.until !== null);
     const from = value.from ?? Date.now();
     const until = value.until ?? from + 10 * YEAR;
-    if (scheduled && until <= from) throw new Error('Das Ende der Abwesenheit muss nach dem Beginn liegen.');
+    if (scheduled && until <= from) throw new Error(t('The automatic replies have to end after they start.'));
     // Keeps formatting done in Outlook as long as the text itself is the same.
     const reply = (name: string) => {
       const html = textAt(old, name, 'Message');

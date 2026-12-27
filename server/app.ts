@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError } from 'fastify';
 import { ZodError } from 'zod';
+import { setLanguage, t } from '../shared/i18n.ts';
+import type { Settings } from '../shared/types.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { ChatGptEngine } from './ai/chatgpt.ts';
 import { ClaudeEngine } from './ai/claude.ts';
@@ -30,6 +32,10 @@ export const VERSION = pkg.version;
 export interface StartOptions {
   dataDir: string; port?: number; host?: string; token?: string; secretKey?: Buffer; webDir: string; demo?: boolean;
   openExternal?: (url: string) => void;
+  /** Languages of the system, best first. They decide what the language setting 'system' means. */
+  languages?: string[];
+  /** Called at the start and whenever the language setting changes. */
+  onLanguage?: (wanted: Settings['language']) => void;
   /** Additional page address allowed to call the API (Vite during development). */
   devOrigin?: string;
   updates?: UpdateOptions;
@@ -50,6 +56,12 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const box = opts.secretKey ? new SecretBox(opts.secretKey) : SecretBox.fromFile(opts.dataDir);
   const bus = new EventBus();
   const settings = new SettingsStore(db, box);
+  const applyLanguage = async () => {
+    const wanted = settings.get().language;
+    await setLanguage(wanted, opts.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale]);
+    opts.onLanguage?.(wanted);
+  };
+  await applyLanguage();
   const store = new MailStore(db);
   const mail = new MailService(db, box, settings, bus, store);
   const outbox = new Outbox(db, mail, bus);
@@ -73,8 +85,8 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     ai.enqueueArrived(ids.filter((i) => !noAi.has(i)));
     if (first) return;
     const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox');
-    for (const m of fresh.slice(0, fresh.length > 3 ? 0 : 3)) bus.emit({ type: 'notify', kind: 'mail', title: m!.from_name || m!.from_addr, body: m!.subject || '(Kein Betreff)', messageId: m!.id });
-    if (fresh.length > 3) bus.emit({ type: 'notify', kind: 'mail', title: 'Neue Nachrichten', body: `${fresh.length} neue Nachrichten` });
+    for (const m of fresh.slice(0, fresh.length > 3 ? 0 : 3)) bus.emit({ type: 'notify', kind: 'mail', title: m!.from_name || m!.from_addr, body: m!.subject || t('(No subject)'), messageId: m!.id });
+    if (fresh.length > 3) bus.emit({ type: 'notify', kind: 'mail', title: t('New messages'), body: t('{n} new messages', { n: fresh.length }) });
   };
   mail.onFullSync = async (accountId) => {
     const results = await Promise.allSettled([calendar.syncRemote(accountId), pim.syncRemote(accountId)]);
@@ -90,26 +102,26 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     reply.header('x-content-type-options', 'nosniff').header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');
     // Other websites must not reach this server, not even through a DNS name pointing to this computer.
     const allowed = [`127.0.0.1:${port}`, `localhost:${port}`, ...(host === '127.0.0.1' ? [] : [`${host}:${port}`])];
-    if (!allowed.includes(req.headers.host ?? '')) return reply.code(403).send({ error: 'Unbekannte Adresse.' });
+    if (!allowed.includes(req.headers.host ?? '')) return reply.code(403).send({ error: t('Unknown address.') });
     const url = new URL(req.url, 'http://x');
     if (req.method === 'GET' && url.pathname === '/api/oauth/callback') return;
-    if (req.method !== 'GET' && (!req.headers.origin || ![`http://${req.headers.host}`, opts.devOrigin].includes(req.headers.origin))) return reply.code(403).send({ error: 'Fremde Herkunft.' });
+    if (req.method !== 'GET' && (!req.headers.origin || ![`http://${req.headers.host}`, opts.devOrigin].includes(req.headers.origin))) return reply.code(403).send({ error: t('Unknown origin.') });
     if (req.method === 'GET' && same(url.searchParams.get('token') ?? '', token)) {
       url.searchParams.delete('token');
       // Never a protocol-relative target such as "//example.org".
       return reply.header('set-cookie', `${cookie}; Path=/; HttpOnly; SameSite=Strict`).redirect(`/${url.pathname.replace(/^\/+/, '')}${url.search}`);
     }
     const sent = (req.headers.cookie ?? '').split(/;\s*/).some((c) => same(c, cookie));
-    if (!sent) return reply.code(401).type('text/plain; charset=utf-8').send('Bitte ChatLook über die beim Start angezeigte Adresse öffnen.');
+    if (!sent) return reply.code(401).type('text/plain; charset=utf-8').send(t('Please open ChatLook with the address shown at the start.'));
   });
   app.setErrorHandler((e: FastifyError, _req, reply) => {
-    if (e instanceof ZodError) return reply.code(400).send({ error: `Ungültige Eingabe (${e.issues[0]?.path.join('.') || 'Anfrage'}).` });
-    if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ error: e.statusCode === 413 ? 'Die Datei ist zu groß.' : 'Ungültige Anfrage.' });
+    if (e instanceof ZodError) return reply.code(400).send({ error: t('Invalid input ({field}).', { field: e.issues[0]?.path.join('.') || '?' }) });
+    if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ error: e.statusCode === 413 ? t('The file is too large.') : t('Invalid request.') });
     if (isReadable(e)) return reply.code(400).send({ error: e.message });
     console.error(e);
-    return reply.code(500).send({ error: 'Unerwarteter Fehler. Näheres steht im Protokoll.' });
+    return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, updater, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
@@ -124,9 +136,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   mail.start(); outbox.start(); ai.start(); updater.start();
   const tick = () => {
     try {
-      for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: 'Wiedervorlage', body: m.subject || '(Kein Betreff)', messageId: m.id });
+      for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: t('Snoozed message'), body: m.subject || t('(No subject)'), messageId: m.id });
       calendar.checkReminders();
-    } catch (e) { console.error('Erinnerungen:', (e as Error).message); }
+    } catch (e) { console.error('Reminders:', (e as Error).message); }
   };
   const timer = setInterval(tick, 30_000);
   tick();

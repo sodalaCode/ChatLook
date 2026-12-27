@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Release-Entwurf mit allen Dateien anlegen (Version aus package.json)
+        description: Create a release draft with all files (version from package.json)
         type: boolean
         default: false
 
@@ -41,8 +41,8 @@ jobs:
       - run: npm test
       - run: node --test scripts/desktop/shell.test.ts
 
-      # Alle Geheimnisse sind freiwillig. Leere Werte werden nicht gesetzt, weil electron-builder sonst signieren will.
-      - name: Signatur vorbereiten
+      # All secrets are optional. Empty values are not set because electron-builder would try to sign otherwise.
+      - name: Prepare signing
         shell: bash
         env:
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -53,7 +53,7 @@ jobs:
           WIN_CSC_LINK_SECRET: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD_SECRET: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
-          put() { if [ -n "$2" ]; then { echo "$1<<__ENDE__"; echo "$2"; echo "__ENDE__"; } >> "$GITHUB_ENV"; fi; }
+          put() { if [ -n "$2" ]; then { echo "$1<<__END__"; echo "$2"; echo "__END__"; } >> "$GITHUB_ENV"; fi; }
           if [ "$RUNNER_OS" = macOS ] && [ -n "$MAC_CSC_LINK" ]; then
             put CSC_LINK "$MAC_CSC_LINK"
             put CSC_KEY_PASSWORD "$MAC_CSC_KEY_PASSWORD"
@@ -72,18 +72,18 @@ jobs:
 
       - run: npm run ${{ matrix.script }}
 
-      - name: FUSE und virtueller Bildschirm
+      - name: FUSE and virtual screen
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fuse3 xvfb
-      - name: Verpackte App starten
+      - name: Start the packaged app
         run: node scripts/desktop/smoke.mjs --demo
-      - name: Update der verpackten App auf sich selbst
+      - name: Update the packaged app to itself
         run: node scripts/desktop/update-test.mjs
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: selbsttest-${{ matrix.name }}
+          name: smoke-test-${{ matrix.name }}
           path: dist/release/smoke/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
@@ -109,10 +109,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: chatlook-*
-          path: dateien
+          path: files
           merge-multiple: true
-      # Nur ein Entwurf: Sichtbar wird der Release (und der Tag entsteht) erst, wenn ihn jemand auf GitHub veröffentlicht.
-      - name: Release-Entwurf mit allen Dateien anlegen
+      # Only a draft: the release becomes visible (and the tag is created) only when someone publishes it on GitHub.
+      - name: Create a release draft with all files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -120,11 +120,11 @@ jobs:
           version="$(jq -r .version package.json)"
           tag="v$version"
           for name in windows-x64.exe windows-arm64.exe macos-arm64.zip macos-x64.zip linux-x86_64.AppImage linux-arm64.AppImage; do
-            test -s "dateien/ChatLook-$version-$name" || { echo "::error::ChatLook-$version-$name fehlt"; exit 1; }
+            test -s "files/ChatLook-$version-$name" || { echo "::error::ChatLook-$version-$name is missing"; exit 1; }
           done
           state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)"
-          if [ "$state" = false ]; then echo "::error::$tag ist schon veröffentlicht. Bitte die Version in package.json erhöhen."; exit 1; fi
+          if [ "$state" = false ]; then echo "::error::$tag is already published. Please increase the version in package.json."; exit 1; fi
           if [ "$state" = true ]; then gh release delete "$tag" --yes; fi
-          sed "s/VERSION/$version/g" docs/release.md > beschreibung.md
-          (cd dateien && sha256sum -- ChatLook-* > SHA256SUMS.txt)
-          gh release create "$tag" dateien/* --draft --target "$GITHUB_SHA" --title "ChatLook $version" --notes-file beschreibung.md
+          sed "s/VERSION/$version/g" docs/release.md > notes.md
+          (cd files && sha256sum -- ChatLook-* > SHA256SUMS.txt)
+          gh release create "$tag" files/* --draft --target "$GITHUB_SHA" --title "ChatLook $version" --notes-file notes.md

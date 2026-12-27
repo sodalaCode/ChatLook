@@ -1,5 +1,7 @@
 // Types shared between server and web UI. This file is the API contract.
 
+import type { Language } from './i18n.ts';
+
 export type AccountKind = 'imap' | 'graph' | 'ews' | 'demo';
 export type AuthKind = 'password' | 'microsoft' | 'google' | 'none';
 export type FolderRole = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive' | 'outbox' | null;
@@ -222,6 +224,7 @@ export interface Settings {
   syncDays: number;
   loadRemoteImages: boolean;
   theme: 'system' | 'light' | 'dark';
+  language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
   updateCheck: boolean;            // ask GitHub once a day for a newer release
@@ -241,6 +244,8 @@ export interface Bootstrap {
   accounts: Account[]; folders: Folder[]; categories: Category[]; settings: Settings;
   counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number };
   demo: boolean; version: string;
+  /** What 'system' stands for is up to the server, so that both sides speak the same language. */
+  language: Language; locale: string;
 }
 
 export type ServerEvent =

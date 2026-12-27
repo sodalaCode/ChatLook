@@ -1,5 +1,6 @@
 // Windows <-> IANA time zone names, plus wall clock <-> epoch conversion.
 // Table: Unicode CLDR windowsZones; the first zone per line is the default one.
+import { t } from '../../../shared/i18n.ts';
 const TABLE = `
 Afghanistan Standard Time|Asia/Kabul
 Alaskan Standard Time|America/Anchorage America/Juneau America/Metlakatla America/Nome America/Sitka America/Yakutat
@@ -201,7 +202,7 @@ function offset(ms: number, tz: string): number {
 /** "2026-12-27T10:00[:00]" or "2026-12-27" in `tz` -> epoch ms. */
 export function wallToEpoch(wall: string, tz: string): number {
   const naive = Date.parse(`${wall.length === 10 ? `${wall}T00:00` : wall.replace(/(\.\d{3})\d+$/, '$1')}Z`);
-  if (Number.isNaN(naive)) throw new Error('Ungültige Datumsangabe.');
+  if (Number.isNaN(naive)) throw new Error(t('Invalid date.'));
   const first = naive - offset(naive, tz);
   return naive - offset(first, tz);
 }

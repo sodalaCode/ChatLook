@@ -1,4 +1,5 @@
 // Messages: synchronization, reading, flags, moving and sending.
+import { t } from '../../../shared/i18n.ts';
 import type { Address } from '../../../shared/types.ts';
 import { attachmentFromMime, buildMime, parseMime, type ParsedContent } from '../../mail/mime.ts';
 import {
@@ -98,7 +99,7 @@ function contentFromProps(item: XmlNode): ParsedContent {
     importance: 'normal',
     attachments: (find(item, 'Attachments')?.children ?? []).map((a) => ({
       remoteId: ATTACHMENT_ID + (find(a, 'AttachmentId')?.attrs.Id ?? ''),
-      filename: textAt(a, 'Name') || 'Anlage', contentType: textAt(a, 'ContentType') || 'application/octet-stream',
+      filename: textAt(a, 'Name') || t('Attachment'), contentType: textAt(a, 'ContentType') || 'application/octet-stream',
       size: Number(textAt(a, 'Size')) || 0, inline: isTrue(a, 'IsInline'),
     })),
     ics: null, headers,
@@ -121,7 +122,7 @@ function sendError(e: unknown): Error {
     const unsure = ambiguousSendErrors.has(e.code) || (/^HTTP_5/.test(e.code) && e.code !== 'HTTP_503');
     if (!unsure) return new NotSentError(e.message, permanentSendErrors.has(e.code));
   }
-  return e instanceof Error ? e : new Error('Unbekannter Fehler beim Senden.');
+  return e instanceof Error ? e : new Error(t('Unknown error while sending.'));
 }
 
 export class EwsMail {
@@ -293,7 +294,7 @@ export class EwsMail {
     // Better a visible placeholder than mail that silently never shows up.
     const empty: XmlNode = { name: 'Message', attrs: {}, children: [], text: '' };
     return [toMessage(empty, state, {
-      ...contentFromProps(empty), subject: '(Nachricht nicht lesbar)', text: 'Der Exchange-Server konnte diese Nachricht nicht ausliefern.',
+      ...contentFromProps(empty), subject: t('(Message not readable)'), text: t('The Exchange server could not deliver this message.'),
     })];
   }
 
@@ -386,7 +387,7 @@ export class EwsMail {
   }
 
   async send(mail: OutgoingMail): Promise<void> {
-    const mime = await buildMime(mail).catch(() => { throw new NotSentError('Die Nachricht konnte nicht erstellt werden.', true); });
+    const mime = await buildMime(mail).catch(() => { throw new NotSentError(t('The message could not be created.'), true); });
     try {
       await this.#create(mail, mime, 'SendAndSaveCopy', wellKnown('sentitems'));
     } catch (e) { throw sendError(e); }

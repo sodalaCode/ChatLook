@@ -2,6 +2,7 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, CalendarClock, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, Paperclip, Quote, Sparkles, Strikethrough, Underline, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
@@ -26,7 +27,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
 
   const editor = useEditor({
     extensions: [StarterKit.configure({ link: { openOnClick: false, defaultProtocol: 'https' } })], content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
-    editorProps: { attributes: { 'aria-label': 'Nachricht', class: 'prose' } },
+    textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' } },
     onUpdate: ({ editor: e }) => change({ html: e.getHTML() }),
   });
 
@@ -35,34 +36,34 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     saving.current = saving.current.then(async () => { if (closed.current) return; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload }); draftId.current = r.id; touched.current = false; }).catch(() => {});
     return saving.current;
   }, []);
-  useEffect(() => { if (!touched.current) return; const t = setTimeout(() => void save(p), 1200); return () => clearTimeout(t); }, [p, save]);
+  useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p), 1200); return () => clearTimeout(timer); }, [p, save]);
 
   const attach = async (list: Iterable<File>) => {
     const added = await ui.attempt(Promise.all([...list].map(async (f) => ({ filename: f.name, contentType: f.type || 'application/octet-stream', contentBase64: await readBase64(f) }))));
     if (!added) return;
     const all = [...p.attachments, ...added];
-    if (all.reduce((n, a) => n + a.contentBase64.length * 0.75, 0) > MAX_BYTES) return ui.toast('Die Anlagen sind zusammen größer als 25 MB. Die meisten Server nehmen das nicht an.', { error: true });
+    if (all.reduce((n, a) => n + a.contentBase64.length * 0.75, 0) > MAX_BYTES) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
     change({ attachments: all });
   };
 
   const submit = async (sendAt: number | null = null) => {
     const everyone = [...p.to, ...p.cc, ...p.bcc], bad = everyone.find((a) => !validAddress(a.address));
-    if (bad) return ui.toast(`„${bad.address}“ ist keine gültige Adresse.`, { error: true });
-    if (!everyone.length) return ui.toast('Bitte mindestens einen Empfänger angeben.', { error: true });
+    if (bad) return ui.toast(t('“{address}” is not a valid address.', { address: bad.address }), { error: true });
+    if (!everyone.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
     const text = editor?.getText() ?? '';
-    if (!p.subject.trim() && !confirm('Ohne Betreff senden?')) return;
-    if (/\b(anbei|angehängt|im Anhang|als Anlage)\b/i.test(text) && !p.attachments.length && !p.forwardAttachmentIds.length && !confirm('Im Text ist von einer Anlage die Rede, es ist aber keine angehängt. Trotzdem senden?')) return;
+    if (!p.subject.trim() && !confirm(t('Send without a subject?'))) return;
+    if (/\b(attached|attachment|enclosed|anbei|angehängt|im Anhang|als Anlage|adjunt[oa]s?|ci-joints?|pi[èe]ces? jointes?|in allegato|allegat[oaie])\b/i.test(text) && !p.attachments.length && !p.forwardAttachmentIds.length && !confirm(t('The text mentions an attachment, but nothing is attached. Send anyway?'))) return;
     const gap = /\[[^\]\n]{2,120}\]/.exec(text);
-    if (gap && !confirm(`Im Text steht noch ein Platzhalter: ${gap[0]}. Trotzdem senden?`)) return;
+    if (gap && !confirm(t('The text still contains a placeholder: {gap}. Send anyway?', { gap: gap[0] }))) return;
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back
     if (await send({ ...p, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
     else { closed.current = false; setBusy(false); }
   };
-  const close = async () => { if (touched.current) await save({ ...p, html: editor?.getHTML() ?? p.html }); refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast('Unter „Begonnene Mails“ gespeichert'); };
+  const close = async () => { if (touched.current) await save({ ...p, html: editor?.getHTML() ?? p.html }); refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved under “Drafts”')); };
   const discard = async () => {
-    if (touched.current || draftId.current) { if (!confirm('Diese Mail verwerfen?')) return; }
+    if (touched.current || draftId.current) { if (!confirm(t('Discard this message?'))) return; }
     await saving.current; closed.current = true;
     if (draftId.current) await ui.attempt(api('DELETE', `/drafts/${draftId.current}`));
     onClose();
@@ -72,61 +73,61 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     setAi({ ...ai, busy: true, note: '' });
     const signature = boot.accounts.find((a) => a.id === p.accountId)?.signature ?? '';
     const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId }));
-    if (r) { editor.commands.setContent(textToHtml(r.reply) + signature, { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: r.openQuestions.length ? `Offen: ${r.openQuestions.join(' ')}` : 'Eingefügt. Strg+Z stellt den vorigen Text wieder her.' }); }
+    if (r) { editor.commands.setContent(textToHtml(r.reply) + signature, { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: r.openQuestions.length ? t('Still open: {questions}', { questions: r.openQuestions.join(' ') }) : t('Inserted. Ctrl+Z brings back the previous text.') }); }
     else setAi((x) => ({ ...x, busy: false }));
   };
   const forwarded = source?.attachments.filter((a) => p.forwardAttachmentIds.includes(a.id)) ?? [];
-  const title = { new: 'Neue E-Mail', reply: 'Antwort', replyAll: 'Antwort an alle', forward: 'Weiterleitung' }[p.mode];
+  const title = { new: t('New message'), reply: t('Reply'), replyAll: t('Reply all'), forward: t('Forward') }[p.mode];
   return (
     <section className={`compose${large ? ' large' : ''}${over ? ' over' : ''}`} role="dialog" aria-label={title}
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (e.currentTarget === e.target) setOver(false); }}
       onDrop={(e) => { setOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); void attach(e.dataTransfer.files); } }}>
-      <header><h2>{title}</h2><IconButton label={large ? 'Verkleinern' : 'Vergrößern'} onClick={() => setLarge(!large)}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton><IconButton label="Schließen und speichern" onClick={() => void close()}><X size={18} /></IconButton></header>
+      <header><h2>{title}</h2><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={() => setLarge(!large)}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></header>
       <div className="compose-fields">
-        {boot.accounts.length > 1 && <label className="line"><span>Von</span><select value={p.accountId} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
+        {boot.accounts.length > 1 && <label className="line"><span>{t('From')}</span><select value={p.accountId} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
           const next = Number(e.target.value), before = boot.accounts.find((a) => a.id === p.accountId)?.signature, after = boot.accounts.find((a) => a.id === next)?.signature ?? '';
           const html = editor?.getHTML() ?? p.html;
           if (before && editor && html.endsWith(before)) editor.commands.setContent(html.slice(0, -before.length) + after);
           change({ accountId: next });
         }}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.name ? `${a.name} <${a.email}>` : a.email}</option>)}</select></label>}
-        <div className="line"><span id="to">An</span><People label="An" value={p.to} onChange={(to) => change({ to })} autoFocus={!p.to.length} />{!copies && <button type="button" className="text-btn" onClick={() => setCopies(true)}>Cc/Bcc</button>}</div>
-        {copies && <><div className="line"><span>Cc</span><People label="Cc" value={p.cc} onChange={(cc) => change({ cc })} /></div><div className="line"><span>Bcc</span><People label="Bcc" value={p.bcc} onChange={(bcc) => change({ bcc })} /></div></>}
-        <label className="line"><span>Betreff</span><input value={p.subject} onChange={(e) => change({ subject: e.target.value })} /></label>
+        <div className="line"><span id="to">{t('To')}</span><People label={t('To')} value={p.to} onChange={(to) => change({ to })} autoFocus={!p.to.length} />{!copies && <button type="button" className="text-btn" onClick={() => setCopies(true)}>{t('Cc/Bcc')}</button>}</div>
+        {copies && <><div className="line"><span>Cc</span><People label="Cc" value={p.cc} onChange={(cc) => change({ cc })} /></div><div className="line"><span>{t('Bcc')}</span><People label={t('Bcc')} value={p.bcc} onChange={(bcc) => change({ bcc })} /></div></>}
+        <label className="line"><span>{t('Subject')}</span><input value={p.subject} onChange={(e) => change({ subject: e.target.value })} /></label>
       </div>
       {editor && <Toolbar editor={editor} />}
       <div className="compose-scroll">
         <EditorContent editor={editor} />
-        {source && p.mode !== 'new' && <details className="quote"><summary><input type="checkbox" checked={p.includeQuote} aria-label="Ursprüngliche Nachricht mitsenden" onClick={(e) => e.stopPropagation()} onChange={(e) => change({ includeQuote: e.target.checked })} />Ursprüngliche Nachricht von {nameOf(source.from)}, {when(source.date)}</summary><div>{source.text.slice(0, 6000)}</div></details>}
+        {source && p.mode !== 'new' && <details className="quote"><summary><input type="checkbox" checked={p.includeQuote} aria-label={t('Include the original message')} onClick={(e) => e.stopPropagation()} onChange={(e) => change({ includeQuote: e.target.checked })} />{t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}</summary><div>{source.text.slice(0, 6000)}</div></details>}
       </div>
       {(p.attachments.length > 0 || forwarded.length > 0) && <ul className="files">
-        {forwarded.map((a) => <li key={`f${a.id}`}><Paperclip size={14} />{a.filename}<span className="soft">{size(a.size)}</span><IconButton label={`${a.filename} entfernen`} onClick={() => change({ forwardAttachmentIds: p.forwardAttachmentIds.filter((x) => x !== a.id) })}><X size={13} /></IconButton></li>)}
-        {p.attachments.map((a, i) => <li key={i}><Paperclip size={14} />{a.filename}<span className="soft">{size(a.contentBase64.length * 0.75)}</span><IconButton label={`${a.filename} entfernen`} onClick={() => change({ attachments: p.attachments.filter((_, j) => j !== i) })}><X size={13} /></IconButton></li>)}
+        {forwarded.map((a) => <li key={`f${a.id}`}><Paperclip size={14} />{a.filename}<span className="soft">{size(a.size)}</span><IconButton label={t('Remove {name}', { name: a.filename })} onClick={() => change({ forwardAttachmentIds: p.forwardAttachmentIds.filter((x) => x !== a.id) })}><X size={13} /></IconButton></li>)}
+        {p.attachments.map((a, i) => <li key={i}><Paperclip size={14} />{a.filename}<span className="soft">{size(a.contentBase64.length * 0.75)}</span><IconButton label={t('Remove {name}', { name: a.filename })} onClick={() => change({ attachments: p.attachments.filter((_, j) => j !== i) })}><X size={13} /></IconButton></li>)}
       </ul>}
       {ai.open && <form className="wishes" onSubmit={(e) => { e.preventDefault(); void askAi(); }}>
-        <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder="z. B. Bitte um Terminverschiebung auf nächste Woche, freundlich" aria-label="Auftrag an die KI" />
-        <Button type="submit" disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? 'Schreibt …' : 'Schreiben'}</Button>{ai.note && <small>{ai.note}</small>}</form>}
+        <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder={t('e.g. Ask politely to move the meeting to next week')} aria-label={t('Instruction for the AI')} />
+        <Button type="submit" disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? t('Writing …') : t('Write')}</Button>{ai.note && <small>{ai.note}</small>}</form>}
       <footer>
-        <Button kind="main" disabled={busy} onClick={() => void submit()}>Senden</Button>
-        <Menu label="Später senden" icon={<CalendarClock size={17} />}>{(done) => <Later onPick={(t) => { done(); void submit(t); }} />}</Menu>
-        <IconButton label="Datei anhängen" onClick={() => files.current?.click()}><Paperclip size={17} /></IconButton>
+        <Button kind="main" disabled={busy} onClick={() => void submit()}>{t('Send')}</Button>
+        <Menu label={t('Send later')} icon={<CalendarClock size={17} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu>
+        <IconButton label={t('Attach file')} onClick={() => files.current?.click()}><Paperclip size={17} /></IconButton>
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
-        {boot.settings.aiEnabled && <IconButton label="Mit KI schreiben" on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
-        <Menu label="Optionen" icon={<span className="dots">…</span>}>{() => <div className="menu-form">
-          <Check label="Hohe Wichtigkeit" checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
-          <Check label="Lesebestätigung anfordern" checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
+        {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
+        <Menu label={t('Options')} icon={<span className="dots">…</span>}>{() => <div className="menu-form">
+          <Check label={t('High importance')} checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
+          <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
         </div>}</Menu>
-        <Button kind="quiet" className="push" onClick={() => void discard()}>Verwerfen</Button>
+        <Button kind="quiet" className="push" onClick={() => void discard()}>{t('Discard')}</Button>
       </footer>
     </section>
   );
 }
 
-function Later({ onPick }: { onPick: (t: number) => void }) {
+function Later({ onPick }: { onPick: (at: number) => void }) {
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(8, 0, 0, 0);
   const [value, setValue] = useState(isoLocal(tomorrow));
-  const t = new Date(value).getTime();
-  return <div className="menu-form"><label className="field"><span>Senden am</span><input type="datetime-local" value={value} min={isoLocal(new Date())} onChange={(e) => setValue(e.target.value)} /><small>ChatLook muss zu diesem Zeitpunkt laufen.</small></label><Button kind="main" disabled={!(t > Date.now())} onClick={() => onPick(t)}>Versand planen</Button></div>;
+  const at = new Date(value).getTime();
+  return <div className="menu-form"><label className="field"><span>{t('Send on')}</span><input type="datetime-local" value={value} min={isoLocal(new Date())} onChange={(e) => setValue(e.target.value)} /><small>{t('ChatLook has to be running at that time.')}</small></label><Button kind="main" disabled={!(at > Date.now())} onClick={() => onPick(at)}>{t('Schedule')}</Button></div>;
 }
 
 function Toolbar({ editor }: { editor: Editor }) {
@@ -141,11 +142,11 @@ function Toolbar({ editor }: { editor: Editor }) {
   };
   const i = { size: 16 };
   return (
-    <div className="toolbar" role="toolbar" aria-label="Formatierung">
-      <IconButton label="Fett" on={s.bold} onClick={() => c().toggleBold().run()}><Bold {...i} /></IconButton><IconButton label="Kursiv" on={s.italic} onClick={() => c().toggleItalic().run()}><Italic {...i} /></IconButton>
-      <IconButton label="Unterstrichen" on={s.underline} onClick={() => c().toggleUnderline().run()}><Underline {...i} /></IconButton><IconButton label="Durchgestrichen" on={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough {...i} /></IconButton>
-      <IconButton label="Aufzählung" on={s.ul} onClick={() => c().toggleBulletList().run()}><List {...i} /></IconButton><IconButton label="Nummerierung" on={s.ol} onClick={() => c().toggleOrderedList().run()}><ListOrdered {...i} /></IconButton>
-      <IconButton label="Zitat" on={s.quote} onClick={() => c().toggleBlockquote().run()}><Quote {...i} /></IconButton><IconButton label="Link" on={s.link} onClick={link}><Link2 {...i} /></IconButton>
+    <div className="toolbar" role="toolbar" aria-label={t('Formatting')}>
+      <IconButton label={t('Bold')} on={s.bold} onClick={() => c().toggleBold().run()}><Bold {...i} /></IconButton><IconButton label={t('Italic')} on={s.italic} onClick={() => c().toggleItalic().run()}><Italic {...i} /></IconButton>
+      <IconButton label={t('Underline')} on={s.underline} onClick={() => c().toggleUnderline().run()}><Underline {...i} /></IconButton><IconButton label={t('Strikethrough')} on={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough {...i} /></IconButton>
+      <IconButton label={t('Bulleted list')} on={s.ul} onClick={() => c().toggleBulletList().run()}><List {...i} /></IconButton><IconButton label={t('Numbered list')} on={s.ol} onClick={() => c().toggleOrderedList().run()}><ListOrdered {...i} /></IconButton>
+      <IconButton label={t('Quote')} on={s.quote} onClick={() => c().toggleBlockquote().run()}><Quote {...i} /></IconButton><IconButton label={t('Link')} on={s.link} onClick={link}><Link2 {...i} /></IconButton>
       {asking && <LinkDialog onClose={() => setAsking(false)} onPick={setLink} />}
     </div>
   );
@@ -157,8 +158,8 @@ function LinkDialog({ onClose, onPick }: { onClose: () => void; onPick: (href: s
   const text = value.trim();
   const href = !text || /\s/.test(text) ? '' : /^(https?:\/\/|mailto:)./i.test(text) ? text : validAddress(text) ? `mailto:${text}` : /^[^:/]+\.[^:/]+(:\d+)?(\/|$)/.test(text) ? `https://${text}` : '';
   return (
-    <Dialog title="Link einfügen" onClose={onClose} footer={<><Button onClick={onClose}>Abbrechen</Button><Button kind="main" disabled={!href} onClick={() => onPick(href)}>Einfügen</Button></>}>
-      <Field label="Adresse"><input autoFocus value={value} placeholder="https://" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && href) { e.preventDefault(); onPick(href); } }} /></Field>
+    <Dialog title={t('Insert link')} onClose={onClose} footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button kind="main" disabled={!href} onClick={() => onPick(href)}>{t('Insert')}</Button></>}>
+      <Field label={t('Address')}><input autoFocus value={value} placeholder="https://" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && href) { e.preventDefault(); onPick(href); } }} /></Field>
     </Dialog>
   );
 }
@@ -172,7 +173,7 @@ export function People({ label, value, onChange, autoFocus }: { label: string; v
   const add = (a: Address[]) => { if (a.length) onChange([...value, ...a]); setText(''); setActive(0); };
   return (
     <div className="people">
-      {value.map((a, i) => <span key={`${a.address}${i}`} className={`person${validAddress(a.address) ? '' : ' bad'}`} title={a.address}>{nameOf(a)}<button type="button" aria-label={`${nameOf(a)} entfernen`} onClick={() => onChange(value.filter((_, j) => j !== i))}><X size={12} /></button></span>)}
+      {value.map((a, i) => <span key={`${a.address}${i}`} className={`person${validAddress(a.address) ? '' : ' bad'}`} title={a.address}>{nameOf(a)}<button type="button" aria-label={t('Remove {name}', { name: nameOf(a) })} onClick={() => onChange(value.filter((_, j) => j !== i))}><X size={12} /></button></span>)}
       <input aria-label={label} value={text} autoFocus={autoFocus} autoComplete="off" onChange={(e) => { setText(e.target.value); setActive(0); }}
         onBlur={() => { if (text.trim()) add(parseAddresses(text)); }}
         onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/[,;\n]/.test(t)) { e.preventDefault(); add(parseAddresses(t.replace(/\n/g, ','))); } }}

@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n.ts';
 import type { AiConnection, AiInfo, AiProvider, AiSource } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
@@ -53,7 +54,7 @@ export class AiPipeline {
     for (const id of ids) {
       const m = this.#mail.store.row(id);
       if (!m || m.from_addr.toLowerCase() === this.#mail.account(m.account_id).email.toLowerCase()) continue;
-      const skip = this.#excluded(m) ? 'Absender ist von der KI ausgeschlossen.' : isAutomated(m) ? 'Automatisch versendete Nachricht.' : null;
+      const skip = this.#excluded(m) ? t('The sender is excluded from the AI.') : isAutomated(m) ? t('Automatically sent message.') : null;
       this.#put(id, skip ? 'skipped' : 'queued', skip, null, false);
     }
     this.#pump();
@@ -61,10 +62,10 @@ export class AiPipeline {
   /** The user asked for a (new) draft; `instruction` refines the existing one. */
   request(id: number, instruction: string | null) {
     const m = this.#mail.store.row(id);
-    if (!m) throw new Error('Die Nachricht gibt es nicht mehr.');
-    if (!this.#settings.get().aiEnabled) throw new Error('Die KI ist ausgeschaltet. Sie lässt sich in den Einstellungen aktivieren.');
-    if (this.#excluded(m)) throw new Error('Dieser Absender ist in den Einstellungen von der KI ausgeschlossen.');
-    if (this.#active.has(id)) throw new Error('Für diese Nachricht wird gerade ein Entwurf erstellt.');
+    if (!m) throw new Error(t('The message no longer exists.'));
+    if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
+    if (this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
+    if (this.#active.has(id)) throw new Error(t('A draft for this message is already being written.'));
     this.#put(id, 'queued', null, instruction, true);
     this.#pump();
   }
@@ -110,13 +111,13 @@ export class AiPipeline {
     const m = this.#mail.store.row(id), job = this.#db.get('SELECT * FROM ai WHERE message_id = ?', id);
     if (!m || !job) return;
     if (!job.forced && this.#draftsToday() >= this.#settings.get().aiDailyLimit) {
-      return this.#set(id, { status: 'skipped', reason: 'Das Tageslimit für automatische Entwürfe ist erreicht.' });
+      return this.#set(id, { status: 'skipped', reason: t('The daily limit for automatic drafts has been reached.') });
     }
     try {
       let queries: string[];
       if (!job.instruction || !job.draft) {
         this.#set(id, { status: 'triaging' });
-        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem, user: this.#triageInput(m), schema: triageSchema, validate: triageShape });
+        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(), user: this.#triageInput(m), schema: triageSchema, validate: triageShape });
         if (!this.#mail.store.row(id)) return;
         this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
         if (!t.value.needsReply && !job.forced) return this.#set(id, { status: 'not-needed' });
@@ -135,15 +136,15 @@ export class AiPipeline {
 
   #failed(id: number, job: Row, e: unknown) {
     const kind = e instanceof AiError ? e.kind : 'fatal';
-    const message = e instanceof AiError ? e.message : 'Unerwarteter Fehler beim Erstellen des Entwurfs.';
-    if (!(e instanceof AiError)) console.error('KI:', (e as Error).message);
+    const message = e instanceof AiError ? e.message : t('Unexpected error while writing the draft.');
+    if (!(e instanceof AiError)) console.error('AI:', (e as Error).message);
     if (kind === 'login' || kind === 'limit') {
       // Applies to every mail alike: keep the queue and wait instead of failing one by one.
       const isNew = this.pauseReason !== message;
       this.pauseReason = message;
       this.#pausedUntil = Date.now() + (kind === 'login' ? 24 * 3_600_000 : 30 * 60_000);
       this.#set(id, { status: 'queued', error: message });
-      if (isNew) this.#bus.emit({ type: 'notify', kind: 'ai', title: 'KI pausiert', body: message });
+      if (isNew) this.#bus.emit({ type: 'notify', kind: 'ai', title: t('AI paused'), body: message });
       return;
     }
     const attempts = job.attempts + 1;
@@ -158,14 +159,14 @@ export class AiPipeline {
   #attachmentNames(id: number) { return this.#db.all('SELECT filename FROM attachments WHERE message_id = ? AND inline = 0', id).map((r) => r.filename as string); }
 
   #triageInput(m: Row): string {
-    return `Postfachinhaber: ${this.#mail.account(m.account_id).email}\n\n${fence()('E-Mail', describe(m, MAIL_CHARS, this.#attachmentNames(m.id)))}`;
+    return `Mailbox owner: ${this.#mail.account(m.account_id).email}\n\n${fence()('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id)))}`;
   }
 
   #calendar(): string {
     if (!this.#settings.get().aiCalendarContext) return '';
     const from = Date.now(), slots = this.busy(from, from + 14 * 86_400_000);
-    const f = (t: number) => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    return `Belegte Zeiten in den nächsten 14 Tagen (nur für Terminvorschläge; Gründe nicht nennen):\n${slots.length ? slots.slice(0, 60).map((s) => `${f(s.start)} – ${f(s.end)}`).join('\n') : 'keine Einträge'}`;
+    const f = (t: number) => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `Busy times in the next 14 days (only for suggesting appointments; do not mention reasons):\n${slots.length ? slots.slice(0, 60).map((s) => `${f(s.start)} – ${f(s.end)}`).join('\n') : 'no entries'}`;
   }
 
   async #generate(accountId: number, queries: string[], parts: (mark: (label: string, body: string) => string) => string[]): Promise<DraftResult> {
@@ -174,18 +175,18 @@ export class AiPipeline {
     // Claude Code talks to the MCP servers itself.
     const tools: AiTool[] = this.#settings.get().aiProvider === 'chatgpt' ? await mcpTools(this.#settings) : [];
     if (tools.length && this.#knowledge.docs().length) tools.push({
-      name: 'wissensdatenbank_suchen', description: 'Durchsucht die lokalen Dokumente der Person. Kurze Schlagwort-Anfrage angeben.',
-      schema: { type: 'object', properties: { anfrage: { type: 'string' } }, required: ['anfrage'], additionalProperties: false },
+      name: 'search_knowledge_base', description: 'Searches the person’s local documents. Pass a short query of keywords.',
+      schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
       run: async (i) => {
-        const hits = this.#knowledge.search([String(i['anfrage'] ?? '')]);
-        return { text: hits.map((h) => `[${h.title}]\n${h.text}`).join('\n\n') || 'Keine Treffer.', sources: [] };
+        const hits = this.#knowledge.search([String(i['query'] ?? '')]);
+        return { text: hits.map((h) => `[${h.title}]\n${h.text}`).join('\n\n') || 'No matches.', sources: [] };
       },
     });
     const s = this.#settings.get();
     const hasTools = tools.length > 0 || (s.aiProvider === 'claude' && (s.claudeTools.length > 0 || s.mcpServers.some((x) => x.enabled && x.allowedTools.length)));
     const user = [
-      `Heute ist ${new Date().toLocaleDateString('de-DE', { dateStyle: 'full' })}.`, this.#calendar(),
-      excerpts.length ? `Auszüge aus der Wissensdatenbank der Person:\n${excerpts.map((e, i) => mark(`Q${i + 1}: ${e.title.replace(/[<>\n]/g, ' ')}`, e.text)).join('\n\n')}` : 'Zu dieser Mail wurde in der Wissensdatenbank nichts gefunden.',
+      `Today is ${new Date().toLocaleDateString('en-GB', { dateStyle: 'full' })}.`, this.#calendar(),
+      excerpts.length ? `Excerpts from the person’s knowledge base:\n${excerpts.map((e, i) => mark(`Q${i + 1}: ${e.title.replace(/[<>\n]/g, ' ')}`, e.text)).join('\n\n')}` : 'Nothing about this message was found in the knowledge base.',
       ...parts(mark),
     ].filter(Boolean).join('\n\n');
     const r = await this.#engine.run({ purpose: 'draft', system: draftSystem(this.#persona(accountId), hasTools), user, schema: draftSchema, validate: draftShape, tools });
@@ -196,21 +197,21 @@ export class AiPipeline {
   #draftReply(m: Row, queries: string[], revise: { previous: string; instruction: string } | null, wish: string | null): Promise<DraftResult> {
     const earlier = this.#mail.store.thread(m.id).filter((r) => r.id !== m.id && r.date <= m.date).slice(-HISTORY);
     return this.#generate(m.account_id, [m.subject, ...queries], (mark) => [
-      earlier.length ? `Bisheriger Verlauf, älteste zuerst:\n${earlier.map((r) => mark('Verlauf', describe(r, HISTORY_CHARS))).join('\n\n')}` : '',
-      `Auf diese Mail soll geantwortet werden:\n${mark('E-Mail', describe(m, MAIL_CHARS, this.#attachmentNames(m.id)))}`,
-      revise ? `Bisheriger Entwurf:\n<entwurf>\n${revise.previous}\n</entwurf>\nÜberarbeite ihn nach diesem Wunsch der Person: ${revise.instruction}` : wish ? `Wunsch der Person zur Antwort: ${wish}` : '',
+      earlier.length ? `Conversation so far, oldest first:\n${earlier.map((r) => mark('Earlier message', describe(r, HISTORY_CHARS))).join('\n\n')}` : '',
+      `Reply to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id)))}`,
+      revise ? `Current draft:\n<draft>\n${revise.previous}\n</draft>\nRevise it according to this request of the person: ${revise.instruction}` : wish ? `Request of the person for the reply: ${wish}` : '',
     ]);
   }
 
   /** Help in the compose window: writes or reworks text on request. */
   compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null): Promise<DraftResult> {
     const m = relatedMessageId ? this.#mail.store.row(relatedMessageId) : undefined;
-    if (!this.#settings.get().aiEnabled) throw new Error('Die KI ist ausgeschaltet. Sie lässt sich in den Einstellungen aktivieren.');
-    if (m && this.#excluded(m)) throw new Error('Dieser Absender ist in den Einstellungen von der KI ausgeschlossen.');
+    if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
+    if (m && this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
     return this.#generate(accountId, [prompt, m?.subject ?? ''], (mark) => [
-      m ? `Bezug ist diese Mail:\n${mark('E-Mail', describe(m, MAIL_CHARS))}` : 'Es geht um eine neue E-Mail, nicht um eine Antwort.',
-      current.trim() ? `Bisheriger Text:\n<entwurf>\n${current}\n</entwurf>` : '',
-      `Auftrag der Person: ${prompt}`,
+      m ? `It refers to this message:\n${mark('Message', describe(m, MAIL_CHARS))}` : 'This is a new email, not a reply.',
+      current.trim() ? `Current text:\n<draft>\n${current}\n</draft>` : '',
+      `Instruction of the person: ${prompt}`,
     ]);
   }
 }

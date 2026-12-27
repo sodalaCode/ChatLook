@@ -10,9 +10,9 @@
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
-  <!-- Umschlag, dessen untere linke Ecke in eine Sprechblasen-Spitze ausläuft -->
+  <!-- Envelope whose bottom left corner ends in the tip of a speech bubble -->
   <path d="M252 356h520a64 64 0 0 1 64 64v300a64 64 0 0 1-64 64H440L292 896c-14 11-32 1-32-17v-95h-8a64 64 0 0 1-64-64V420a64 64 0 0 1 64-64Z" fill="#fff7f0"/>
   <path d="M236 434 482 614a50 50 0 0 0 60 0L788 434" fill="none" stroke="#6d2c66" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Funke: der vorbereitete Entwurf -->
+  <!-- Spark: the prepared draft -->
   <path d="M768 112c17 107 59 149 166 166-107 17-149 59-166 166-17-107-59-149-166-166 107-17 149-59 166-166Z" fill="url(#spark)" stroke="#7b2f69" stroke-width="30" stroke-linejoin="round" paint-order="stroke"/>
 </svg>
