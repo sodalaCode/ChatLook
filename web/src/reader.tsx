@@ -4,6 +4,7 @@ import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttachmentInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FILE, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { Find } from './find.tsx';
 import { darken, replaceBlocked } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
 import { askAbout, FileNotes, FileSummary, Notes } from './notes.tsx';
@@ -25,6 +26,13 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const [past, setPast] = useState(false); // the subject has scrolled out of sight
   const scroll = useRef<HTMLDivElement>(null);
   const m = thread?.find((x) => x.id === id);
+  const [finding, setFinding] = useState(false);
+  useEffect(() => {
+    const open = () => { setFinding(true); scroll.current?.parentElement?.querySelector<HTMLInputElement>('.seek input')?.select(); };
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && !(e.target as HTMLElement).closest?.('dialog, .compose') && !document.querySelector('.compose-desk')) { e.preventDefault(); open(); } };
+    addEventListener('keydown', key); addEventListener('find', open);
+    return () => { removeEventListener('keydown', key); removeEventListener('find', open); };
+  }, []);
   // Opened from a notification: the list has not marked it as read.
   const unseen = m && !m.seen && !summary && boot.settings.markRead === 'now';
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
@@ -65,6 +73,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
         {actions(m)}
         <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
       </header>
+      {finding && <Find root={scroll} onClose={() => setFinding(false)} />}
       <div className="reader-scroll" ref={scroll} onScroll={(e) => { const h = e.currentTarget.querySelector('h1'); setPast(!!h && e.currentTarget.scrollTop > h.offsetTop + h.offsetHeight - e.currentTarget.offsetTop); }}>
         <h1 className="subject" dir="auto">{m.subject || t('(No subject)')}</h1>
         <Notes m={m} thread={thread} short={withAi?.ai?.summary} />
@@ -155,6 +164,12 @@ function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the si
     observer.current?.disconnect();
     observer.current = new ResizeObserver(measure);
     observer.current.observe(doc.body);
+    // Shortcuts work here as well. The keys for scrolling stay with the text.
+    doc.addEventListener('keydown', (e) => {
+      if (/^(Arrow|Page|Home|End|Tab| )/.test(e.key) || ((e.ctrlKey || e.metaKey) && /^[acx]$/i.test(e.key))) return;
+      const { key, code, ctrlKey, metaKey, shiftKey, altKey } = e;
+      if (!ref.current?.dispatchEvent(new KeyboardEvent('keydown', { key, code, ctrlKey, metaKey, shiftKey, altKey, bubbles: true, cancelable: true }))) e.preventDefault();
+    });
     doc.addEventListener('click', (e) => {
       const a = (e.target as Element).closest?.('a[href]');
       const href = a?.getAttribute('href') ?? '';
