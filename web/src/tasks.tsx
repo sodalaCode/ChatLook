@@ -8,7 +8,7 @@ import { Block } from './overview.tsx';
 import { Bones, Button, Dialog, Empty, Failed, Field, IconButton, useUi } from './ui.tsx';
 
 const NewEvent = lazy(() => import('./calendar.tsx').then((m) => ({ default: m.NewEvent })));
-type Edited = TaskInput & { id: number | null };
+export type Edited = TaskInput & { id: number | null };
 
 export default function TasksPage() {
   const { boot, go, want } = useApp();
@@ -63,7 +63,7 @@ export default function TasksPage() {
 
 const REPEAT: Record<TaskRepeat, string> = { daily: msg('Daily'), weekdays: msg('Every weekday'), weekly: msg('Weekly'), monthly: msg('Monthly'), yearly: msg('Yearly') };
 
-function TaskDialog({ value, onClose, onSaved }: { value: Edited; onClose: () => void; onSaved: () => void }) {
+export function TaskDialog({ value, onClose, onSaved }: { value: Edited; onClose: () => void; onSaved: () => void }) {
   const { boot } = useApp();
   const ui = useUi();
   const [edit, setEdit] = useState(value), [step, setStep] = useState(''), [busy, setBusy] = useState(false);

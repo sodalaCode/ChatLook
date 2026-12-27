@@ -195,7 +195,12 @@ export interface LocalDraft { id: number; updatedAt: number; payload: ComposePay
 /** A mail the AI refers to in an answer. */
 export interface MailRef { id: number; from: string; subject: string; date: number; gone?: boolean }
 /** One question to the mailbox and its answer. The text marks its sources as [M12]. */
-export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; model: string | null; createdAt: number }
+/** What the AI has prepared because the user asked for it. A click opens it as a filled-in form or in the editor; nothing is stored or sent by itself. */
+export type Proposal =
+  | { kind: 'event'; title: string; start: string; end: string; allDay: boolean; location: string; attendees: Address[] }
+  | { kind: 'task'; title: string; due: string | null; notes: string }
+  | { kind: 'mail'; to: Address[]; subject: string; text: string; /** The message it answers. */ replyTo: number | null };
+export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; proposals: Proposal[]; model: string | null; createdAt: number }
 export interface ChatInfo { id: number; title: string; updatedAt: number }
 
 export interface Brief { text: string; refs: MailRef[]; createdAt: number }
