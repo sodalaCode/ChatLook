@@ -177,5 +177,11 @@ test('templates and further addresses', async () => {
     };
     assert.deepEqual(await from('SALES@lindner-furniture.example'), { name: 'Sales', address: 'sales@lindner-furniture.example' });
     assert.deepEqual(await from('boss@elsewhere.example'), { name: 'Alex Berger', address: 'alex@lindner-furniture.example' });
+    // The chosen font goes with the message; nothing else gets into its style.
+    await t.api('PATCH', '/settings', { mailFont: 'Times New Roman', mailSize: 12 });
+    await from('styled@elsewhere.example');
+    const styled = (await t.api('GET', `/messages?folderId=${sent}`)).find((y: any) => y.subject === 'As styled@elsewhere.example');
+    assert.match(String(t.sql(`SELECT html FROM messages WHERE id = ${styled.id}`)[0]!.html), /style="font-family:Times New Roman,Times,serif;font-size:12pt"/);
+    for (const wrong of [{ mailFont: 'Arial;color:red' }, { mailFont: 'toString' }, { mailSize: 13 }]) await assert.rejects(t.api('PATCH', '/settings', wrong));
   } finally { await t.stop(); }
 });

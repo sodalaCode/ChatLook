@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, OutboxItem } from '../../shared/types.ts';
+import { mailStyle } from '../../shared/mailfont.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { NotSentError, type OutgoingMail } from '../providers/types.ts';
 import { cleanHtml, escapeHtml, htmlToText, takePictures, textToHtml } from './html.ts';
 import type { MailService } from './service.ts';
+import type { SettingsStore } from '../settings.ts';
 
 /** Messages of their own: how many at most, and how much they may take up together. */
 const EACH = 200, EACH_BYTES = 400 * 1024 * 1024;
@@ -15,7 +17,7 @@ const MAX_ATTEMPTS = 6;
 const people = (list: Address[]) => list.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join('; ');
 
 export class Outbox {
-  #db: Db; #mail: MailService; #bus: EventBus;
+  #db: Db; #mail: MailService; #bus: EventBus; #settings: SettingsStore;
   #timer: NodeJS.Timeout | undefined;
   #busy: Promise<void> | null = null;
   #stopped = false;
@@ -28,7 +30,7 @@ export class Outbox {
   /** Text of a mail that is only readable after decrypting. */
   unsealed: (m: Row) => Promise<{ html: string | null; text: string }> = async () => ({ html: null, text: '' });
 
-  constructor(db: Db, mail: MailService, bus: EventBus) { this.#db = db; this.#mail = mail; this.#bus = bus; }
+  constructor(db: Db, mail: MailService, bus: EventBus, settings: SettingsStore) { this.#db = db; this.#mail = mail; this.#bus = bus; this.#settings = settings; }
 
   start() {
     // The app died while handing over a mail: whether it left is unknown, so never send it again by itself.
@@ -170,7 +172,7 @@ export class Outbox {
     const isReply = source && (p.mode === 'reply' || p.mode === 'replyAll');
     return {
       from: { name: alias?.name || account.name, address: alias?.address ?? account.email }, to: p.to, cc: p.cc, bcc: p.bcc, subject: p.subject,
-      html: `<!doctype html><html>${html.includes('class="tbl"') ? '<head><style>.tbl p{margin:0}</style></head>' : ''}<body style="font-family:Calibri,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px">${body.html}</body></html>`, text,
+      html: `<!doctype html><html>${html.includes('class="tbl"') ? '<head><style>.tbl p{margin:0}</style></head>' : ''}<body style="${mailStyle(this.#settings.get())}">${body.html}</body></html>`, text,
       messageId: extra.messageId ?? `<${randomUUID()}@localhost>`,
       inReplyTo: isReply ? source.message_id : '',
       references: isReply ? [...new Set([...String(source.refs).split(' '), source.message_id].filter(Boolean) as string[])] : [],

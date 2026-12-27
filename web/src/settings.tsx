@@ -2,6 +2,7 @@ import { useEditor } from '@tiptap/react';
 import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, NotepadText, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
+import { MAIL_FONTS, MAIL_SIZES, type MailFont } from '../../shared/mailfont.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } from './accounts.tsx';
 import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts';
@@ -397,6 +398,8 @@ function General() {
         <label key={l}><input type="radio" name="compactList" checked={s.compactList === k} onChange={() => void save({ compactList: k })} /><span className={`preview plan rows${k ? ' dense' : ''}`} aria-hidden><span>{Array.from({ length: k ? 5 : 2 }, (_, i) => <i key={i} />)}</span></span>{l}</label>))}</div></section>
       <div className="group">
       <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
+      <Field label={t('Font of new messages')} hint={t('Others see it too. What you format yourself while writing stays as it is.')}><select value={s.mailFont} onChange={(e) => void save({ mailFont: e.target.value as MailFont })}>{(Object.keys(MAIL_FONTS) as MailFont[]).map((k) => <option key={k} value={k} style={{ fontFamily: MAIL_FONTS[k] }}>{k || t('Automatic')}</option>)}</select></Field>
+      <Field label={t('Font size of new messages')}><select value={s.mailSize} onChange={(e) => void save({ mailSize: Number(e.target.value) })}>{MAIL_SIZES.map((n) => <option key={n} value={n}>{n ? `${n} pt` : t('Automatic')}</option>)}</select></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       <Field label={t('Mark opened messages as read')}><select value={boot.settings.markRead} onChange={(e) => void save({ markRead: e.target.value as Settings['markRead'] })}><option value="now">{t('At once')}</option><option value="delay">{t('After a few seconds')}</option><option value="never">{t('Only by hand')}</option></select></Field>

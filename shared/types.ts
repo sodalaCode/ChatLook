@@ -1,6 +1,7 @@
 // Types shared between server and web UI. This file is the API contract.
 
 import type { Language } from './i18n.ts';
+import type { MailFont } from './mailfont.ts';
 
 export type AccountKind = 'imap' | 'graph' | 'ews' | 'demo';
 export type AuthKind = 'password' | 'microsoft' | 'google' | 'none';
@@ -374,6 +375,8 @@ export interface Settings {
   syncDays: number;
   loadRemoteImages: boolean;
   theme: 'system' | 'light' | 'dark';
+  /** How the text of new messages looks to others. */
+  mailFont: MailFont; mailSize: number;
   accent: Accent;
   readingPane: 'right' | 'bottom' | 'off'; // where a message opens; off: in place of the list
   compactList: boolean;            // one or two lines per message

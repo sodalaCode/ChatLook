@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { isRtl, LANGUAGES, language, region, t, type Language } from '../shared/i18n.ts';
+import { isMailFont, MAIL_SIZES, type MailFont } from '../shared/mailfont.ts';
 import { ACCENTS, type Account, type Bootstrap, type MessageFull, type Settings } from '../shared/types.ts';
 import type { Assistant } from './ai/assistant.ts';
 import type { ClaudeEngine } from './ai/claude.ts';
@@ -84,7 +85,7 @@ const settingsShape = z.object({
   aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
   claudeTools: z.array(line), mcpServers: z.array(z.object({ id: z.string().regex(/^[a-z0-9]{1,20}$/), label: line, url: line, enabled: z.boolean(), allowedTools: z.array(line) })),
   aiAboutMe: text, aiStyle: text, aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiBriefAt: z.string().regex(/^(\d{2}:\d{2})?$/), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
-  syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), accent: z.enum(ACCENTS), readingPane: z.enum(['right', 'bottom', 'off']), compactList: z.boolean(), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
+  syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), accent: z.enum(ACCENTS), mailFont: z.custom<MailFont>((x) => typeof x === 'string' && isMailFont(x)), mailSize: z.number().refine((n) => (MAIL_SIZES as readonly number[]).includes(n)), readingPane: z.enum(['right', 'bottom', 'off']), compactList: z.boolean(), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
   markRead: z.enum(['now', 'delay', 'never']), conversations: z.boolean(), focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
