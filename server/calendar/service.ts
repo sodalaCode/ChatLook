@@ -281,10 +281,10 @@ export class CalendarService {
     const { events } = parseIcs(m.ics);
     const e = events[0];
     if (!e?.organizer) throw new Error(t('The invitation names no organizer.'));
-    const me = { name: account.name, address: account.email, status };
+    const invited = e.attendees.find((a) => this.#mail.isOwn(m.account_id, a.address))?.address ?? account.email, me = { name: account.name, address: invited, status };
     const reply = buildIcs('REPLY', [{ ...e, attendees: [me], reminderMinutes: null }]);
     const text = `${t(ANSWER[status])}: ${e.title}${comment ? `\n\n${comment}` : ''}`;
-    this.#outbox.enqueue({ ...this.#mailBase(m.account_id, `${t(ANSWER[status])}: ${e.title}`, textToHtml(text)), to: [e.organizer] }, Date.now(), { ics: { method: 'REPLY', content: reply } });
+    this.#outbox.enqueue({ ...this.#mailBase(m.account_id, `${t(ANSWER[status])}: ${e.title}`, textToHtml(text)), to: [e.organizer], from: invited }, Date.now(), { ics: { method: 'REPLY', content: reply } });
     this.#db.run('UPDATE messages SET invite_status = ? WHERE id = ?', status, messageId);
     this.#bus.emit({ type: 'mail' });
     const known = this.#db.get('SELECT * FROM events WHERE account_id IS NULL AND uid = ?', e.uid);
@@ -293,7 +293,7 @@ export class CalendarService {
     await this.#store(cal, e.uid, () => {
       for (const x of events) {
         this.#dropIcs(x, cal.id);
-        if (status !== 'declined' && !x.cancelled) this.#insertIcs({ ...x, attendees: x.attendees.map((a) => (a.address.toLowerCase() === account.email.toLowerCase() ? { ...a, status } : a)) }, { calendarId: cal.id, isOrganizer: false, myStatus: status, accountId: m.account_id });
+        if (status !== 'declined' && !x.cancelled) this.#insertIcs({ ...x, attendees: x.attendees.map((a) => (a.address.toLowerCase() === invited.toLowerCase() ? { ...a, status } : a)) }, { calendarId: cal.id, isOrganizer: false, myStatus: status, accountId: m.account_id });
       }
     });
   }
@@ -408,7 +408,7 @@ export class CalendarService {
     const ids = new Map(this.#group(cal.id, uid).map((r) => [r.uid as string, r.id as number]));
     this.#dropGroup(cal.id, uid);
     if (!ics) return;
-    const account = this.#mail.account(cal.account_id), mine = [account.email, account.username, account.dav?.username].map((a) => a?.toLowerCase());
+    const account = this.#mail.account(cal.account_id), mine = [account.email, ...account.aliases.map((a) => a.address), account.username, account.dav?.username].map((a) => a?.toLowerCase());
     const isMe = (a: Address | null) => !!a && mine.includes(a.address.toLowerCase());
     const { events } = parseIcs(ics);
     const master = events.find((e) => !e.recurrence);

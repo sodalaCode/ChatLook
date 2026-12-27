@@ -3,8 +3,9 @@ import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser';
 import { t } from '../../shared/i18n.ts';
 import type { Address } from '../../shared/types.ts';
 import type { OutgoingMail, RemoteMessage } from '../providers/types.ts';
+import { protectMail } from './smime.ts';
 
-const KEPT_HEADERS = ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'return-path'];
+export const KEPT_HEADERS = ['list-unsubscribe', 'list-unsubscribe-post', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'return-path', 'authentication-results'];
 
 const fmt = (a: Address) => ({ name: a.name, address: a.address });
 
@@ -33,7 +34,7 @@ export function buildMime(mail: OutgoingMail, opts: { keepBcc?: boolean } = {}):
     disableFileAccess: true, disableUrlAccess: true,
   }).compile();
   (node as unknown as { keepBcc: boolean }).keepBcc = !!opts.keepBcc;
-  return new Promise((resolve, reject) => node.build((err, buf) => (err ? reject(err) : resolve(buf))));
+  return new Promise((resolve, reject) => node.build((err, buf) => (err ? reject(err) : resolve(mail.smime ? protectMail(buf, mail.smime) : buf))));
 }
 
 function addresses(value: AddressObject | AddressObject[] | undefined): Address[] {
@@ -66,7 +67,7 @@ export async function parseMime(source: Buffer, fallbackDate = 0): Promise<Parse
     importance: /^(high|[12])/.test(importance) ? 'high' : /^(low|[45])/.test(importance) ? 'low' : 'normal',
     attachments: mail.attachments.map((a, i) => ({
       remoteId: String(i), filename: a.filename || (a.contentType === 'message/rfc822' ? t('Message.eml') : `${t('Attachment')}-${i + 1}`),
-      contentType: a.contentType, size: a.size, inline: !!a.related || (a.contentDisposition === 'inline' && !a.filename),
+      contentType: a.contentType, size: a.size, inline: !!a.related || /pkcs7-signature/i.test(a.contentType) || (a.contentDisposition === 'inline' && !a.filename),
     })),
     ics: calendar ? calendar.content.toString('utf8') : null,
     headers,

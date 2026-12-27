@@ -32,6 +32,8 @@ export interface Account {
   username: string;
   /** A mailbox of someone else, opened with the user's own sign-in (`username`). */
   shared: boolean;
+  /** Further addresses that belong to this mailbox and may be used as the sender. */
+  aliases: Address[];
   /** Calendar and address book next to an IMAP mailbox. */
   dav: DavConfig | null; davError: string | null;
   state: 'connecting' | 'online' | 'offline' | 'auth-error';
@@ -117,7 +119,25 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
   cc: Address[]; bcc: Address[]; replyTo: Address[]; folderRole: FolderRole; folderName: string;
   html: string | null; text: string; hasRemoteImages: boolean;
   attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null; suggestions: Suggestion[];
+  /** Signs that the sender may not be who they seem to be. */
+  warnings: string[];
+  /** How to leave the mailing list: with one click, by a mail that ChatLook sends, or on a web page. */
+  unsubscribe: { kind: 'click' | 'mail' | 'web'; target: string } | null;
+  /** sealed: the text is only readable after decrypting or unpacking. */
+  smime: 'signed' | 'sealed' | null;
 }
+
+/** What S/MIME says about a mail; checked when it is opened. */
+export interface SmimeInfo {
+  encrypted: boolean;
+  signature: { state: 'valid' | 'unknown' | 'other' | 'changed'; name: string; email: string; issuer: string; reason: string } | null;
+  /** The content of a sealed mail. It is never stored. */
+  content: { text: string; html: boolean; attachments: { filename: string; contentType: string; size: number }[] } | null;
+}
+export interface CertificateInfo { id: number; own: boolean; name: string; emails: string[]; issuer: string; until: number; trusted: boolean; encrypts: boolean }
+
+/** A piece of text for messages that are written again and again. */
+export interface Template { id: number; name: string; html: string }
 
 export type ComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
 
@@ -125,6 +145,8 @@ export interface OutgoingAttachment { filename: string; contentType: string; con
 
 export interface ComposePayload {
   accountId: number;
+  /** One of the further addresses of the account; otherwise its main address. */
+  from?: string | null;
   mode: ComposeMode;
   to: Address[]; cc: Address[]; bcc: Address[];
   subject: string;
@@ -138,6 +160,8 @@ export interface ComposePayload {
   requestReadReceipt: boolean;
   /** Remind the user if nobody has answered after this many days. */
   remindDays?: number | null;
+  /** S/MIME */
+  sign?: boolean; encrypt?: boolean;
 }
 
 export interface LocalDraft { id: number; updatedAt: number; payload: ComposePayload }
@@ -253,12 +277,15 @@ export interface Settings {
   mcpServers: McpServer[];
   aiAboutMe: string;               // role, company …
   aiStyle: string;                 // tone and rules
+  aiLearnedStyle: string;          // how the user writes, taken from their sent mail
+  aiCheckSending: boolean;         // let the AI read every mail once more before it goes out
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
   aiAttachments: boolean;          // hand over the text of attachments
   aiSuggestions: boolean;          // look for appointments, tasks and contacts in new mail
   aiFollowUps: boolean;            // read sent mail for open questions and promises
   aiDailyLimit: number;
+  smimeSign: boolean;              // sign whenever there is a certificate for the sender
   undoSeconds: number;
   syncDays: number;
   loadRemoteImages: boolean;

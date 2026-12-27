@@ -1,10 +1,11 @@
-import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
-import { answer, api, emptyMail, longDate, nameOf, refresh, size, time, useGet, when } from './api.ts';
+import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FILE, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import type { Action } from './mail.tsx';
+import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Button, IconButton, Menu, useUi } from './ui.tsx';
 
@@ -25,7 +26,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   if (!thread || !m) return <div className="reader" />;
 
   // The newest message that carries a result of the AI leads.
-  const withAi = [...thread].reverse().find((x) => x.ai && x.from.address.toLowerCase() !== boot.accounts.find((a) => a.id === x.accountId)?.email.toLowerCase());
+  const withAi = [...thread].reverse().find((x) => x.ai && !isOwn(boot, x.accountId, x.from.address));
   const others = m.to.length + m.cc.length > 1;
   const draft = m.folderRole === 'drafts';
   return (
@@ -55,7 +56,8 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
 
 function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
   const [details, setDetails] = useState(false);
-  const files = m.attachments.filter((a) => !a.inline || !m.html);
+  const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
+  const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><b>{nameOf(m.from)}</b><span>{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
   return (
@@ -67,17 +69,32 @@ function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: bool
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
           {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
+        {m.unsubscribe && !m.warnings.length && <Unsubscribe m={m} />}
         <time>{longDate(m.date)}</time>
         {!single && <IconButton label={t('Collapse')} onClick={onToggle}><ChevronUp size={16} /></IconButton>}
       </header>
+      {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul></div></div>}
       {m.invite && <Invite m={m} />}
       {files.length > 0 && <ul className="files">{files.map((a) => {
         const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
         return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
       })}</ul>}
-      {m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>}
+      {m.smime ? <Smime m={m}>{(inner) => (!inner ? m.smime === 'sealed' ? null : body : inner.html ? <HtmlBody m={{ ...m, hasRemoteImages: false }} /> : <div className="text-body"><Linked text={inner.text} /></div>)}</Smime> : body}
     </section>
   );
+}
+
+function Unsubscribe({ m }: { m: MessageFull }) {
+  const ui = useUi();
+  const [done, setDone] = useState(false);
+  const { kind, target } = m.unsubscribe!;
+  if (done) return <span className="soft">{t('Unsubscribed')}</span>;
+  if (kind === 'web') return <a className="text-btn" href={target} target="_blank" rel="noreferrer">{t('Unsubscribe')}</a>;
+  const leave = async () => {
+    if (!confirm(kind === 'click' ? t('Unsubscribe from {name}? ChatLook tells the sender with a single request.', { name: nameOf(m.from) }) : t('Unsubscribe from {name}? ChatLook sends the sender a short message for this.', { name: nameOf(m.from) }))) return;
+    if (await ui.attempt(api('POST', `/messages/${m.id}/unsubscribe`), t('Unsubscribed. It can take a few days until no more messages arrive.'))) setDone(true);
+  };
+  return <button type="button" className="text-btn" onClick={() => void leave()}>{t('Unsubscribe')}</button>;
 }
 
 function Linked({ text }: { text: string }) {

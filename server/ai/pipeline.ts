@@ -3,7 +3,7 @@ import type { AiConnection, AiInfo, AiProvider, AiSource } from '../../shared/ty
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { isAutomated } from '../mail/automation.ts';
-import { htmlToText } from '../mail/html.ts';
+import { htmlToText, stripQuoted } from '../mail/html.ts';
 import type { MailService } from '../mail/service.ts';
 import type { SettingsStore } from '../settings.ts';
 import { isExcluded, isHidden } from './access.ts';
@@ -17,7 +17,7 @@ import { describe, draftSchema, draftShape, draftSystem, fence, limit, triageSch
 
 const PARALLEL = 2, MAX_ATTEMPTS = 4, MAIL_CHARS = 24_000, HISTORY_CHARS = 4_000, HISTORY = 5;
 /** Characters per attachment: enough to sort a mail, and enough to answer it. */
-const FILE_GLANCE = 1_500, FILE_CHARS = 12_000, RELATED = 4, RELATED_CHARS = 1_200;
+const FILE_GLANCE = 1_500, FILE_CHARS = 12_000, RELATED = 4, RELATED_CHARS = 1_200, EXAMPLES = 3, EXAMPLE_CHARS = 700;
 /** Value of `forced` for “only look for appointments, tasks and contacts”. */
 const SORT_ONLY = 2;
 
@@ -50,7 +50,7 @@ export class AiPipeline {
   get #engine(): AiEngine { return this.engines[this.#settings.get().aiProvider]; }
 
   #excluded(m: Row): boolean {
-    const list = this.#settings.get().aiExcluded, own = m.from_addr.toLowerCase() === this.#mail.account(m.account_id).email.toLowerCase();
+    const list = this.#settings.get().aiExcluded, own = this.#mail.isOwn(m.account_id, m.from_addr);
     return isExcluded(m.from_addr, list) || (own && isHidden(m, list));
   }
 
@@ -66,8 +66,8 @@ export class AiPipeline {
     if (!s.aiEnabled || !s.aiAuto) return;
     for (const id of ids) {
       const m = this.#mail.store.row(id);
-      if (!m || m.from_addr.toLowerCase() === this.#mail.account(m.account_id).email.toLowerCase()) continue;
-      const skip = this.#excluded(m) ? t('The sender is excluded from the AI.') : isAutomated(m) ? t('Automatically sent message.') : null;
+      if (!m || this.#mail.isOwn(m.account_id, m.from_addr)) continue;
+      const skip = this.#excluded(m) ? t('The sender is excluded from the AI.') : isAutomated(m) ? t('Automatically sent message.') : this.#mail.store.smime(m) === 'sealed' ? t('Encrypted messages are not given to the AI.') : null;
       this.#put(id, skip ? 'skipped' : 'queued', skip, null, 0);
     }
     this.#pump();
@@ -78,6 +78,7 @@ export class AiPipeline {
     if (!m) throw new Error(t('The message no longer exists.'));
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
     if (this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
+    if (this.#mail.store.smime(m) === 'sealed') throw new Error(t('Encrypted messages are not given to the AI.'));
     if (this.#active.has(id)) throw new Error(t('A draft for this message is already being written.'));
     this.#put(id, 'queued', null, instruction, sortOnly ? SORT_ONLY : 1);
     this.#pump();
@@ -133,7 +134,7 @@ export class AiPipeline {
         const suggest = this.#settings.get().aiSuggestions || job.forced === SORT_ONLY;
         const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(suggest), user: await this.#triageInput(m, suggest), schema: triageSchema(suggest), validate: triageShape });
         if (!this.#mail.store.row(id)) return;
-        this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
+        this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, warning: t.value.warning.trim().slice(0, 300) || null, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
         if (suggest) this.#suggestions.found(m, t.value);
         if ((!t.value.needsReply && !job.forced) || job.forced === SORT_ONLY) return this.#set(id, { status: 'not-needed' });
         queries = t.value.searchQueries;
@@ -169,7 +170,7 @@ export class AiPipeline {
 
   #persona(accountId: number): Persona {
     const a = this.#mail.account(accountId), s = this.#settings.get();
-    return { name: a.name, email: a.email, aboutMe: s.aiAboutMe, style: s.aiStyle, signature: htmlToText(a.signature) };
+    return { name: a.name, email: a.email, aboutMe: s.aiAboutMe, style: s.aiStyle, learned: s.aiLearnedStyle, signature: htmlToText(a.signature) };
   }
   #attachmentNames(id: number) { return this.#db.all('SELECT filename FROM attachments WHERE message_id = ? AND inline = 0', id).map((r) => r.filename as string); }
 
@@ -187,6 +188,16 @@ export class AiPipeline {
   #related(accountId: number, people: string[], queries: string[], exceptThread: string | undefined, mark: Mark): string {
     const rows = people.slice(0, 3).flatMap((person) => this.#mailbox.find(queries, { accountId, person, exceptThread }, RELATED)).slice(0, RELATED);
     return rows.length ? `Earlier messages with ${people.length > 1 ? 'these people' : 'this person'} that may help:\n${rows.map((r) => mark('Earlier message', describe(r, RELATED_CHARS))).join('\n\n')}` : '';
+  }
+
+  /** What the user wrote to this person before shows how the two talk to each other. Nobody else's mail is used for this. */
+  #examples(accountId: number, person: string | undefined, exceptThread: string | undefined, mark: Mark): string {
+    if (!person) return '';
+    const excluded = this.#settings.get().aiExcluded;
+    const rows = this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'sent' AND m.account_id = ? AND m.thread_id <> ?
+      AND EXISTS (SELECT 1 FROM json_each(m.to_json) x WHERE json_extract(x.value, '$.address') = ? COLLATE NOCASE) ORDER BY m.date DESC LIMIT 12`, accountId, exceptThread ?? '', person)
+      .filter((r) => !isHidden(r, excluded)).map((r) => (stripQuoted(r.text) || String(r.text)).trim()).filter((x) => x.length > 40).slice(0, EXAMPLES);
+    return rows.length ? `Earlier messages of the person to this recipient. Take over salutation, closing and tone from them, not their contents:\n${rows.map((r) => mark('Own message', limit(r, EXAMPLE_CHARS))).join('\n\n')}` : '';
   }
 
   #calendar(): string {
@@ -225,7 +236,7 @@ export class AiPipeline {
     const earlier = this.#mail.store.thread(m.id).filter((r) => r.id !== m.id && r.date <= m.date && !isHidden(r, excluded)).slice(-HISTORY);
     const mark = fence(), files = await this.#fileTexts(m, mark, FILE_CHARS);
     return this.#generate(m.account_id, [m.subject, ...queries], mark, [
-      this.#related(m.account_id, [m.from_addr], [m.subject, ...queries], m.thread_id, mark),
+      this.#related(m.account_id, [m.from_addr], [m.subject, ...queries], m.thread_id, mark), this.#examples(m.account_id, m.from_addr, m.thread_id, mark),
       earlier.length ? `Conversation so far, oldest first:\n${earlier.map((r) => mark('Earlier message', describe(r, HISTORY_CHARS))).join('\n\n')}` : '',
       `Reply to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files))}`, files,
       revise ? `Current draft:\n<draft>\n${revise.previous}\n</draft>\nRevise it according to this request of the person: ${revise.instruction}` : wish ? `Request of the person for the reply: ${wish}` : '',
@@ -237,9 +248,10 @@ export class AiPipeline {
     const m = relatedMessageId ? this.#mail.store.row(relatedMessageId) : undefined, excluded = this.#settings.get().aiExcluded;
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
     if (m && this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
+    if (m && this.#mail.store.smime(m) === 'sealed') throw new Error(t('Encrypted messages are not given to the AI.'));
     const mark = fence(), files = m ? await this.#fileTexts(m, mark, FILE_CHARS) : '';
     return this.#generate(accountId, [prompt, m?.subject ?? ''], mark, [
-      this.#related(accountId, recipients.filter((r) => !isExcluded(r, excluded)), [prompt, m?.subject ?? ''], m?.thread_id, mark),
+      this.#related(accountId, recipients.filter((r) => !isExcluded(r, excluded)), [prompt, m?.subject ?? ''], m?.thread_id, mark), this.#examples(accountId, recipients.find((r) => !isExcluded(r, excluded)), m?.thread_id, mark),
       m ? `It refers to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files))}` : 'This is a new email, not a reply.', files,
       current.trim() ? `Current text:\n<draft>\n${current}\n</draft>` : '',
       `Instruction of the person: ${prompt}`,

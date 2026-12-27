@@ -19,6 +19,7 @@ export function createDemoProvider(): Provider {
     async setFlags() {},
     async move(_f, ids) { return new Map(ids.map((id) => [id, id])); },
     async remove() {},
+    async source() { throw new Error(t('Not available in the demo.')); },
     async getAttachment(_f, message) { return DEMO_FILES[message]?.() ?? Buffer.from('Sample content of the demo attachment.\n'); },
     async send() {}, async saveDraft() { return null; },
   };

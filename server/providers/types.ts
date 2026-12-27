@@ -1,6 +1,8 @@
 // The one interface every mailbox backend implements. The sync engine, outbox,
 // rules and AI pipeline only ever talk to this, so IMAP, Exchange (EWS) and
 // Microsoft 365 (Graph) behave the same everywhere above this line.
+import type { X509Certificate } from 'node:crypto';
+import type { Identity } from '../mail/smime.ts';
 import type { CalDav } from './dav.ts';
 import type {
   Address, Attendee, AttendeeStatus, AutoReply, Capabilities, ContactInput, EventInput, EventScope, FolderRole, TaskInput,
@@ -37,7 +39,7 @@ export interface RemoteMessage {
   attachments: RemoteAttachment[];
   /** Raw text/calendar part of an invitation, if any. */
   ics: string | null;
-  /** Lower-cased header names. Must contain, when present: list-unsubscribe, list-id, precedence, auto-submitted, x-auto-response-suppress, return-path. */
+  /** Lower-cased header names. Must contain, when present: list-unsubscribe, list-id, precedence, auto-submitted, x-auto-response-suppress, return-path, list-unsubscribe-post, authentication-results (the topmost). */
   headers: Record<string, string>;
 }
 
@@ -79,6 +81,8 @@ export interface OutgoingMail {
   attachments: { filename: string; contentType: string; content: Buffer; cid?: string }[];
   /** iMIP part for invitations and their answers. */
   ics?: { method: 'REQUEST' | 'REPLY' | 'CANCEL'; content: string };
+  /** Signs and encrypts the finished mail. */
+  smime?: { sign?: Identity; encrypt?: X509Certificate[] };
   /** Extra headers, e.g. Auto-Submitted. */
   headers?: Record<string, string>;
 }
@@ -125,6 +129,8 @@ export interface Provider {
   move(folderRemoteId: string, ids: string[], targetRemoteId: string): Promise<Map<string, string | null>>;
   /** Permanent deletion. Moving to trash is done with move(). */
   remove(folderRemoteId: string, ids: string[]): Promise<void>;
+  /** The whole mail as it was sent, for checking signatures and decrypting. */
+  source(folderRemoteId: string, messageRemoteId: string): Promise<Buffer>;
   getAttachment(folderRemoteId: string, messageRemoteId: string, attachmentRemoteId: string): Promise<Buffer>;
 
   /**

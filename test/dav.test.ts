@@ -22,7 +22,7 @@ function device() {
   db.run("INSERT INTO folders (id, account_id, remote_id, name, path, role) VALUES (1, 1, 'INBOX', 'INBOX', 'INBOX', 'inbox')");
   const sent: { to: { address: string }[]; subject: string; extra: { ics: { method: string; content: string } } }[] = [];
   const store = new MailStore(db);
-  const mail = { account: () => ({ id: 1, name: 'Otto', email: 'otto@company.test', username: '', dav: null }), provider: () => ({ caldav }), store };
+  const mail = { account: () => ({ id: 1, name: 'Otto', email: 'otto@company.test', username: '', dav: null, aliases: [] }), isOwn: (_: number, a: string) => a.toLowerCase() === 'otto@company.test', provider: () => ({ caldav }), store };
   const cal = new CalendarService(db, mail as never, { enqueue: (p: any, _at: number, extra: any) => { sent.push({ ...p, extra }); return 1; } } as never, new EventBus());
   const all = () => cal.list(at('2027-01-01T00:00Z'), at('2027-03-01T00:00Z'));
   const receive = (from: string, ics: string) => store.upsert(1, 1, {

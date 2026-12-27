@@ -58,6 +58,7 @@ export async function createDraft(client: GraphClient, mail: OutgoingMail, whole
   if (tooBig) throw new NotSentError(t('An attachment is larger than 150 MB. Microsoft 365 does not accept files of that size.'), true);
 
   const mime = wholeMime ?? await buildMime(mail);
+  if (mail.smime && mime.length > MAX_REQUEST) throw new NotSentError(t('Signed or encrypted messages must not be larger than 3 MB with Microsoft 365.'), true);
   const separate = mime.length > MAX_REQUEST ? mail.attachments : [];
   const body = mimeBody(separate.length ? await buildMime({ ...mail, attachments: [] }) : mime);
   const draft = await client.send('POST', '/me/messages', { body, timeoutMs: 180_000 });

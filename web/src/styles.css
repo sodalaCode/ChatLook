@@ -245,7 +245,7 @@ input[type='color'] { width: 36px; height: 30px; padding: 2px; border: 1px solid
 .dropzone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 20px; border: 1.5px dashed var(--soft); border-radius: 12px; } .dropzone svg { color: var(--plum); } .dropzone .btn { margin-inline-start: auto; } .dropzone small { flex-basis: 100%; } .dropzone.over { background: var(--tint); border-color: var(--plum); }
 .docs li { display: flex; align-items: center; gap: 11px; padding: 6px 0; border-bottom: 1px solid var(--line); } .docs svg { flex: none; color: var(--soft); } .docs span { flex: 1; overflow-wrap: anywhere; } .page.narrow .search { padding: 0; } .hits { display: grid; gap: 14px; } .hits p { color: var(--soft); font-size: 14px; }
 .settings { gap: 22px; } .tabs { display: flex; flex-wrap: wrap; gap: 4px 20px; border-bottom: 1px solid var(--line); } .tabs a { padding: 6px 0 8px; text-decoration: none; color: var(--soft); font-weight: 600; } .tabs a[aria-current] { color: var(--ink); box-shadow: 0 2px 0 var(--plum); }
-.items li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 11px 0; border-bottom: 1px solid var(--line); } .items li > div { flex: 1 1 200px; display: grid; min-width: 0; overflow-wrap: anywhere; }
+.items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; padding: 11px 0; border-bottom: 1px solid var(--line); } .items li > div { flex: 1 1 200px; display: grid; min-width: 0; overflow-wrap: anywhere; }
 .providers { grid-template-columns: 1fr 1fr; } .provider { display: grid; gap: 11px; align-content: start; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; font-size: 14.5px; } .provider.chosen { background: var(--paper); border-color: var(--plum); box-shadow: 0 0 0 1px var(--plum); } .provider b { overflow-wrap: anywhere; }
 .mcp { display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); } .mcp-head { display: flex; align-items: center; gap: 8px; } .mcp-head .check { margin-inline-end: auto; } .tools { display: grid; gap: 8px; max-height: 300px; overflow: auto; } .mcp > .text-btn { width: fit-content; }
 .more-settings { border-top: 1px solid var(--line); padding-top: 14px; } .more-settings summary { cursor: pointer; font-weight: 600; } .more-settings[open] { display: grid; gap: 14px; } .more-settings::details-content { display: grid; gap: 14px; }
@@ -302,3 +302,12 @@ input[type='color'] { width: 36px; height: 30px; padding: 2px; border: 1px solid
 .legend > span { display: flex; align-items: center; gap: 2px; }
 .times { display: grid; gap: 7px; margin: -4px 0 14px; font-size: 14px; } .times ul { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 0; padding: 0; list-style: none; color: var(--soft); } .times li.busy { color: var(--bad); } .times li.free { color: var(--good); }
 .times div { display: flex; flex-wrap: wrap; gap: 6px; } .times button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); } .times button:hover, .times button[aria-pressed='true'] { background: var(--tint); }
+
+/* Warnings, S/MIME, templates and the check before sending */
+.warnings { display: flex; gap: 10px; margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 10px; font-size: 14px; }
+.warnings > svg { flex: none; margin-top: 1px; color: var(--bad); } .warnings b { color: var(--bad); } .warnings li { margin-top: 4px; overflow-wrap: anywhere; }
+.seal { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; font-size: 13.5px; color: var(--soft); overflow-wrap: anywhere; } .seal svg { flex: none; } .seal.good svg { color: var(--good); }
+.problems { display: grid; gap: 8px; padding-inline-start: 18px; list-style: disc; overflow-wrap: anywhere; }
+.preview { font-size: 13.5px; color: var(--soft); } .preview ul { padding-inline-start: 18px; list-style: disc; } .preview li { overflow-wrap: anywhere; }
+.learned { display: grid; justify-items: start; gap: 6px; } .learned .field { width: 100%; }
+.compose > .notice { margin: 0 14px 8px; }

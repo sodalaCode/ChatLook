@@ -65,6 +65,12 @@ export class Automation {
     return noAi;
   }
 
+  /** Which mail in the inboxes a rule would catch, before it is stored. */
+  preview(rule: Omit<Rule, 'id'>): { total: number; found: number; examples: string[] } {
+    const rows = this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' ORDER BY m.date DESC LIMIT 2000`), found = rows.filter((m) => matches({ id: 0, ...rule }, m));
+    return { total: rows.length, found: found.length, examples: found.slice(0, 4).map((m) => `${m.from_name || m.from_addr}: ${m.subject || t('(No subject)')}`) };
+  }
+
   /** Out-of-office answers for accounts whose server cannot do it (IMAP). Works while the app is running. */
   async autoReply(ids: number[]) {
     for (const id of ids) {
@@ -75,9 +81,10 @@ export class Automation {
       const config: AutoReply = await this.#mail.getAutoReply(account.id);
       const now = Date.now();
       if (!config.enabled || !config.text.trim() || (config.from && now < config.from) || (config.until && now > config.until) || (config.from && m.date < config.from)) continue;
-      const own = account.email.toLowerCase(), sender = String(m.from_addr).toLowerCase();
+      const own = [account.email, ...account.aliases.map((a) => a.address)].map((a) => a.toLowerCase()), sender = String(m.from_addr).toLowerCase();
       const suppress = (JSON.parse(m.headers) as Record<string, string>)['x-auto-response-suppress'] ?? '';
-      if (sender === own || /all|oof|autoreply/i.test(suppress) || !`${m.to_json} ${m.cc_json}`.toLowerCase().includes(own)) continue;
+      const people = `${m.to_json} ${m.cc_json}`.toLowerCase();
+      if (own.includes(sender) || /all|oof|autoreply/i.test(suppress) || !own.some((a) => people.includes(a))) continue;
       // Once per sender: this also ends any loop between two auto-responders.
       if (!this.#db.run('INSERT OR IGNORE INTO auto_replied VALUES (?, ?, ?)', account.id, sender, now).changes) continue;
       const payload: ComposePayload = {

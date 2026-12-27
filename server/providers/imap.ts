@@ -80,6 +80,11 @@ export function createImapProvider(opts: ImapOptions): Provider {
     const lock = await c.getMailboxLock(path);
     try { return await fn(c); } catch (e) { throw readable(e, imap.host); } finally { lock.release(); }
   }
+  const source = (folder: string, id: string) => inFolder(folder, async (c) => {
+    const m = await c.fetchOne(id, { source: true }, { uid: true });
+    if (!m || !m.source) throw new Error(t('The message no longer exists on the server.'));
+    return m.source;
+  });
 
   const range = (ids: string[]) => ids.join(',');
 
@@ -296,11 +301,8 @@ export function createImapProvider(opts: ImapOptions): Provider {
     remove: (folder, ids) => inFolder(folder, async (c) => {
       if (!(await c.messageDelete(range(ids), { uid: true }))) throw new Error(t('The server refused to delete the message.'));
     }),
-    getAttachment: (folder, id, index) => inFolder(folder, async (c) => {
-      const m = await c.fetchOne(id, { source: true }, { uid: true });
-      if (!m || !m.source) throw new Error(t('The message no longer exists on the server.'));
-      return attachmentFromMime(m.source, Number(index));
-    }),
+    source,
+    getAttachment: async (folder, id, index) => attachmentFromMime(await source(folder, id), Number(index)),
     send,
     async saveDraft(folder, mail, previous) {
       const c = await client();

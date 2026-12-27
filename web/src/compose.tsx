@@ -1,19 +1,20 @@
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Bold, CalendarClock, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, Paperclip, Quote, Sparkles, Strikethrough, Underline, X } from 'lucide-react';
+import { Bold, CalendarClock, Italic, Link2, List, ListOrdered, Lock, LockOpen, Maximize2, Minimize2, Paperclip, Quote, ShieldCheck, Sparkles, SpellCheck, Strikethrough, TextQuote, Underline, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { REMIND } from './reader.tsx';
+import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
 import { Button, Check, Dialog, Field, IconButton, Menu, useUi } from './ui.tsx';
 
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
 const MAX_BYTES = 25 * 1024 * 1024;
 
 export function Compose({ state, onClose }: { state: ComposeState; onClose: () => void }) {
-  const { boot, send } = useApp();
+  const { boot, send, check, go } = useApp();
   const ui = useUi();
   const [p, setP] = useState(state.payload);
   const [copies, setCopies] = useState(state.payload.cc.length + state.payload.bcc.length > 0);
@@ -21,10 +22,23 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
   const [over, setOver] = useState(false);
+  const [keep, setKeep] = useState<string | null>(null);
+  const templates = useTemplates();
   const draftId = useRef(state.draftId), touched = useRef(false), closed = useRef(false), saving = useRef<Promise<unknown>>(Promise.resolve());
   const files = useRef<HTMLInputElement>(null);
   const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = true; setP((x) => ({ ...x, ...patch })); }, []);
   const source = useGet<MessageFull>('source', p.relatedMessageId ? `/messages/${p.relatedMessageId}` : null).data;
+
+  // S/MIME is only offered to those who have a certificate for the sender.
+  const account = boot.accounts.find((a) => a.id === p.accountId)!, sender = p.from ?? account.email, everyone = [...p.to, ...p.cc].map((a) => a.address);
+  const [ready, setReady] = useState<{ own: boolean; missing: string[] } | null>(null);
+  const names = everyone.join('\n');
+  useEffect(() => {
+    let current = true;
+    void api<{ own: boolean; missing: string[] }>('POST', '/certificates/ready', { sender, recipients: names ? names.split('\n') : [] }).then((r) => { if (current) setReady(r); }, () => {});
+    return () => { current = false; };
+  }, [sender, names]);
+  const sign = p.sign ?? (boot.settings.smimeSign && !!ready?.own);
 
   const editor = useEditor({
     extensions: [StarterKit.configure({ link: { openOnClick: false, defaultProtocol: 'https' } })], content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
@@ -48,18 +62,14 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   };
 
   const submit = async (sendAt: number | null = null) => {
-    const everyone = [...p.to, ...p.cc, ...p.bcc], bad = everyone.find((a) => !validAddress(a.address));
+    const all = [...p.to, ...p.cc, ...p.bcc], bad = all.find((a) => !validAddress(a.address));
     if (bad) return ui.toast(t('“{address}” is not a valid address.', { address: bad.address }), { error: true });
-    if (!everyone.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
-    const text = editor?.getText() ?? '';
-    if (!p.subject.trim() && !confirm(t('Send without a subject?'))) return;
-    if (/\b(attached|attachment|enclosed|anbei|angehängt|im Anhang|als Anlage|adjunt[oa]s?|ci-joints?|pi[èe]ces? jointes?|in allegato|allegat[oaie])\b/i.test(text) && !p.attachments.length && !p.forwardAttachmentIds.length && !confirm(t('The text mentions an attachment, but nothing is attached. Send anyway?'))) return;
-    const gap = /\[[^\]\n]{2,120}\]/.exec(text);
-    if (gap && !confirm(t('The text still contains a placeholder: {gap}. Send anyway?', { gap: gap[0] }))) return;
+    if (!all.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
+    if (p.encrypt && ready && (!ready.own || ready.missing.length)) return ui.toast(ready.own ? t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing[0]! }) : t('There is no valid certificate for {address}. You can add one in the settings.', { address: sender }), { error: true });
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back
-    if (await send({ ...p, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
+    if (await send({ ...p, sign, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
     else { closed.current = false; setBusy(false); }
   };
   const close = async () => { if (touched.current || draftId.current) await save(touched.current ? { ...p, html: editor?.getHTML() ?? p.html } : p, true); refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved as a draft')); };
@@ -86,12 +96,14 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
       onDrop={(e) => { setOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); void attach(e.dataTransfer.files); } }}>
       <header><h2>{title}</h2><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={() => setLarge(!large)}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></header>
       <div className="compose-fields">
-        {boot.accounts.length > 1 && <label className="line"><span>{t('From')}</span><select value={p.accountId} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
-          const next = Number(e.target.value), before = boot.accounts.find((a) => a.id === p.accountId)?.signature, after = boot.accounts.find((a) => a.id === next)?.signature ?? '';
+        {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
+          const [id, from] = e.target.value.split(' '), next = Number(id);
+          if (next === p.accountId) return change({ from: from || null });
+          const before = boot.accounts.find((a) => a.id === p.accountId)?.signature, after = boot.accounts.find((a) => a.id === next)?.signature ?? '';
           const html = editor?.getHTML() ?? p.html;
           if (before && editor && html.endsWith(before)) editor.commands.setContent(html.slice(0, -before.length) + after);
-          change({ accountId: next });
-        }}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.name ? `${a.name} <${a.email}>` : a.email}</option>)}</select></label>}
+          change({ accountId: next, from: from || null });
+        }}>{boot.accounts.flatMap((a) => [{ name: a.name, address: a.email, from: '' }, ...a.aliases.map((x) => ({ name: x.name || a.name, address: x.address, from: x.address }))].map((x) => <option key={`${a.id} ${x.from}`} value={`${a.id} ${x.from}`}>{x.name ? `${x.name} <${x.address}>` : x.address}</option>))}</select></label>}
         <div className="line"><span id="to">{t('To')}</span><People label={t('To')} value={p.to} onChange={(to) => change({ to })} autoFocus={!p.to.length} />{!copies && <button type="button" className="text-btn" onClick={() => setCopies(true)}>{t('Cc/Bcc')}</button>}</div>
         {copies && <><div className="line"><span>Cc</span><People label="Cc" value={p.cc} onChange={(cc) => change({ cc })} /></div><div className="line"><span>{t('Bcc')}</span><People label={t('Bcc')} value={p.bcc} onChange={(bcc) => change({ bcc })} /></div></>}
         <label className="line"><span>{t('Subject')}</span><input value={p.subject} onChange={(e) => change({ subject: e.target.value })} /></label>
@@ -108,12 +120,20 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
       {ai.open && <form className="wishes" onSubmit={(e) => { e.preventDefault(); void askAi(); }}>
         <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder={t('e.g. Ask politely to move the meeting to next week')} aria-label={t('Instruction for the AI')} />
         <Button type="submit" disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? t('Writing …') : t('Write')}</Button>{ai.note && <small>{ai.note}</small>}</form>}
+      {p.encrypt && ready && ready.missing.length > 0 && <p className="notice"><Lock size={15} />{t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing.join(', ') })}</p>}
       <footer>
         <Button kind="main" disabled={busy} onClick={() => void submit()}>{t('Send')}</Button>
         <Menu label={t('Send later')} icon={<CalendarClock size={17} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu>
         <IconButton label={t('Attach file')} onClick={() => files.current?.click()}><Paperclip size={17} /></IconButton>
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
+        <Menu label={t('Insert template')} icon={<TextQuote size={17} />}>{(done) => <>
+          {templates.map((x) => <button key={x.id} type="button" onClick={() => { done(); editor?.chain().focus().insertContent(fillIn(x.html, p.to)).run(); }}><bdi>{x.name}</bdi></button>)}
+          <button type="button" className="soft" disabled={!editor || editor.isEmpty} onClick={() => { done(); const html = editor!.getHTML(); setKeep(account.signature && html.endsWith(account.signature) ? html.slice(0, -account.signature.length) : html); }}>{t('Save this text as a template')}</button>
+          {templates.length > 0 && <button type="button" className="soft" onClick={() => { done(); void close(); go('settings', 'templates'); }}>{t('Manage templates')}</button>}</>}</Menu>
+        {boot.settings.aiEnabled && <IconButton label={t('Check before sending')} onClick={() => void check({ ...p, html: editor?.getHTML() ?? p.html }, false)}><SpellCheck size={17} /></IconButton>}
+        {(ready?.own || p.encrypt) && <><IconButton label={t('Sign')} on={sign} onClick={() => change({ sign: !sign })}><ShieldCheck size={17} /></IconButton>
+          <IconButton label={p.encrypt ? t('Encrypted. The subject stays readable.') : t('Encrypt')} on={!!p.encrypt} onClick={() => change({ encrypt: !p.encrypt })}>{p.encrypt ? <Lock size={17} /> : <LockOpen size={17} />}</IconButton></>}
         <Menu label={t('Options')} icon={<span className="dots">…</span>}>{() => <div className="menu-form">
           <Check label={t('High importance')} checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
           <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
@@ -121,6 +141,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         </div>}</Menu>
         <Button kind="quiet" className="push" onClick={() => void discard()}>{t('Discard')}</Button>
       </footer>
+      {keep !== null && <TemplateDialog value={{ id: null, name: '', html: keep }} onClose={() => setKeep(null)} />}
     </section>
   );
 }

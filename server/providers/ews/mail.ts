@@ -1,7 +1,7 @@
 // Messages: synchronization, reading, flags, moving and sending.
 import { t } from '../../../shared/i18n.ts';
 import type { Address } from '../../../shared/types.ts';
-import { attachmentFromMime, buildMime, parseMime, type ParsedContent } from '../../mail/mime.ts';
+import { KEPT_HEADERS, attachmentFromMime, buildMime, parseMime, type ParsedContent } from '../../mail/mime.ts';
 import {
   AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type RemoteMessage, type SearchTerms, type SyncBatch, type SyncContext,
 } from '../types.ts';
@@ -77,7 +77,6 @@ function toMessage(item: XmlNode, state: State, content: ParsedContent): RemoteM
   };
 }
 
-const KEPT_HEADERS = new Set(['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'return-path']);
 
 /** Content assembled from properties instead of MIME. */
 function contentFromProps(item: XmlNode): ParsedContent {
@@ -86,7 +85,7 @@ function contentFromProps(item: XmlNode): ParsedContent {
   const headers: Record<string, string> = {};
   for (const h of find(item, 'InternetMessageHeaders')?.children ?? []) {
     const name = (h.attrs.HeaderName ?? '').toLowerCase();
-    if (KEPT_HEADERS.has(name)) headers[name] = h.text;
+    if (KEPT_HEADERS.includes(name)) headers[name] ??= h.text;
   }
   return {
     messageId: textAt(item, 'InternetMessageId'), inReplyTo: textAt(item, 'InReplyTo'),
@@ -393,8 +392,10 @@ export class EwsMail {
       const data = textAt(file, 'Content') || (file?.children.map((c) => textAt(c, 'MimeContent')).find(Boolean) ?? '');
       return Buffer.from(data, 'base64');
     }
-    const item = itemOf(await this.#client.one(getItem([itemId(message)], { mime: true }), { idempotent: true }));
-    return attachmentFromMime(Buffer.from(textAt(item, 'MimeContent'), 'base64'), Number(attachment));
+    return attachmentFromMime(await this.source(message), Number(attachment));
+  }
+  async source(message: string): Promise<Buffer> {
+    return Buffer.from(textAt(itemOf(await this.#client.one(getItem([itemId(message)], { mime: true }), { idempotent: true })), 'MimeContent'), 'base64');
   }
 
   // --- sending ---

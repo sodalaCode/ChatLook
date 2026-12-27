@@ -104,6 +104,12 @@ export class Drafts {
       if (this.#stopped) return;
       if (!r || (!now && r.updated_at > Date.now() - QUIET + 1000) || (this.#notBefore.get(id) ?? 0) > Date.now()) continue;
       const folder = this.#mail.store.folderByRole(r.account_id, 'drafts');
+      if ((JSON.parse(r.payload) as ComposePayload).encrypt) {
+        // What will be encrypted must not lie on the server in plain text.
+        this.#forget(r.account_id, r.remote_id);
+        this.#db.run('UPDATE drafts SET remote_id = NULL, remote_hash = NULL, pushed_at = ? WHERE id = ?', r.updated_at, id);
+        continue;
+      }
       if (!folder || this.#mail.account(r.account_id).kind === 'demo') continue;
       try {
         const provider = this.#mail.provider(r.account_id);
@@ -119,6 +125,7 @@ export class Drafts {
     }
     for (const a of accounts) await this.#mail.sync(a, 'all');
     for (const d of this.#db.all('SELECT * FROM drafts WHERE remote_hash IS NULL AND pushed_at IS NOT NULL')) {
+      if ((JSON.parse(d.payload) as ComposePayload).encrypt) continue;
       const folder = this.#mail.store.folderByRole(d.account_id, 'drafts');
       const m = folder && this.#db.get('SELECT * FROM messages WHERE folder_id = ? AND (remote_id = ? OR (? IS NULL AND message_id = ?))', folder.id, d.remote_id, d.remote_id, d.message_id);
       if (m) this.#db.run('UPDATE drafts SET remote_hash = ?, remote_id = ? WHERE id = ?', print(m), m.remote_id, d.id);

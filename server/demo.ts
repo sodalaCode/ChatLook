@@ -85,6 +85,12 @@ const MAILS: DemoMail[] = [
   },
   { key: 'thanks', from: ['Sommer Medical Practice', 'reception@sommer-practice.example'], subject: 'Thank you for the quick assembly', ago: 4 * DAY, seen: true, category: 'Customers', text: 'Hello,\n\nthe reception desk is in place and looks wonderful. Please pass on our thanks to the assembly team.\n\nWarm regards\nThe team of the Sommer practice' },
   { key: 'project', folder: 'Projects', from: ['North Architects', 'mail@north-architects.example'], subject: 'Library floor plan, version 3', ago: 6 * DAY, seen: true, files: [['Floor plan version 3.pdf', 2_210_000]], text: 'Hello,\n\nplease find attached the current floor plan for the shelf wall.\n\nKind regards\nNorth Architects' },
+  {
+    key: 'fraud', from: ['Sofia Lindner', 'sofia.lindner@office-desk.example'], subject: 'Quick request, please keep it to yourself', ago: 4 * DAY + 2 * HOUR, seen: true,
+    text: 'Hi Alex,\n\nI am in a meeting and need a transfer of 4,860 euros today. Please log in here and confirm it: https://portal.office-desk.example\n\nThanks\nSofia',
+    html: '<p>Hi Alex,</p><p>I am in a meeting and need a transfer of 4,860 euros today. Please log in here and confirm it: <a href="https://portal.office-desk.example">www.lindner-furniture.example</a></p><p>Thanks<br>Sofia</p>',
+    ai: { status: 'not-needed', priority: 'normal', topic: 'Transfer', summary: 'Asks for an urgent transfer and to keep it confidential.', reason: 'The sender should first be checked by phone.' },
+  },
   { key: 'spam', folder: 'Junk', from: ['Prize Center', 'info@prize.example'], subject: 'Your prize is waiting', ago: 3 * DAY, text: 'Click now.' },
 ];
 
@@ -108,7 +114,7 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
       const mail: RemoteMessage = {
         remoteId: m.key, messageId: `<${m.key}@demo.example>`, inReplyTo: '', references: [], from: { name: m.from[0], address: m.from[1] }, to: [ME], cc: [], bcc: [], replyTo: [],
         subject: m.subject, date: now - m.ago, text: m.text, html: m.html ?? null, seen: !!m.seen, flagged: !!m.flagged, answered: !!m.reply, isDraft: false, importance: m.high ? 'high' : 'normal',
-        categories: m.category ? [m.category] : [], ics: m.ics?.(now) ?? null, headers: m.list ? { 'list-id': 'newsletter' } : {},
+        categories: m.category ? [m.category] : [], ics: m.ics?.(now) ?? null, headers: m.list ? { 'list-id': 'newsletter', 'list-unsubscribe': '<https://furniture-news.example/unsubscribe>', 'list-unsubscribe-post': 'List-Unsubscribe=One-Click' } : {},
         attachments: (m.files ?? []).map(([filename, size], i) => ({ remoteId: String(i), filename, size, contentType: filename.endsWith('.pdf') ? 'application/pdf' : filename.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream', inline: false })),
       };
       const id = store.upsert(account, folder(m.folder ?? 'Inbox'), mail)!;
@@ -153,6 +159,10 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
     ] as const) db.run(`INSERT INTO contacts (name, email, phone, company, job_title, address, notes) VALUES (?,?,?,?,?,'','')`, name, email, phone, company, title);
     const task = (title: string, due: number | null, priority: string, done = 0) => db.run(`INSERT INTO tasks (title, notes, due, priority, done, created_at) VALUES (?, '', ?, ?, ?, ?)`, title, due === null ? null : utcToLocal(now + due * DAY, tz).slice(0, 10), priority, done, now - DAY);
     task('Check catalog pages 12 to 19', 2, 'high'); task('Update quote 2417', 1, 'normal'); task('Reorder oak planks', null, 'normal'); task('Fire safety briefing', -1, 'low', 1);
+    for (const [name, html] of [
+      ['Directions to the showroom', '<p>Hello {name},</p><p>our showroom is at 12 Mill Street. You can park in the yard; the entrance is next to the workshop.</p>'],
+      ['Delivery is on its way', '<p>Hello {name},</p><p>your furniture is ready. We will deliver it on [date] between [time] and [time].</p>'],
+    ] as const) db.run('INSERT INTO templates (name, html) VALUES (?, ?)', name, html);
     for (const [name, text] of Object.entries(DOCS)) {
       const doc = db.run('INSERT INTO docs (name, bytes, added_at) VALUES (?, ?, ?)', name, Buffer.byteLength(text), now).id;
       const c = db.run('INSERT INTO chunks (doc_id, seq, text) VALUES (?, 0, ?)', doc, text).id;

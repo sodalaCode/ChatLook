@@ -1,6 +1,6 @@
 import { t } from '../../../shared/i18n.ts';
 import type { Address, FolderRole } from '../../../shared/types.ts';
-import { parseMime } from '../../mail/mime.ts';
+import { KEPT_HEADERS, parseMime } from '../../mail/mime.ts';
 import type { FlagUpdate, RemoteAttachment, RemoteFolder, RemoteMessage, SearchTerms, SyncBatch, SyncContext } from '../types.ts';
 import { failure, GraphError, query, seg, type BatchRequest, type GraphClient } from './client.ts';
 import { htmlToText } from './text.ts';
@@ -32,7 +32,6 @@ const EXTRAS = `singleValueExtendedProperties($filter=${[LAST_VERB, IN_REPLY_TO,
 const LIGHT = 'id,isRead,flag,categories';
 const FULL = `${LIGHT},internetMessageId,subject,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,sentDateTime,createdDateTime,`
   + 'body,isDraft,importance,hasAttachments,internetMessageHeaders';
-const KEPT_HEADERS = new Set(['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'return-path']);
 const HTML_BODY = 'outlook.body-content-type="html"';
 const PAGE = { prefer: [HTML_BODY, 'odata.maxpagesize=50'] };
 
@@ -129,7 +128,7 @@ function toRemote(m: GraphMessage, html: string | null, text: string, attachment
   let references = extra(m, REFERENCES); let inReplyTo = extra(m, IN_REPLY_TO);
   for (const { name, value } of m.internetMessageHeaders ?? []) {
     const key = name.toLowerCase();
-    if (KEPT_HEADERS.has(key)) headers[key] ??= value.replace(/\r?\n\s+/g, ' ').trim();
+    if (KEPT_HEADERS.includes(key)) headers[key] ??= value.replace(/\r?\n\s+/g, ' ').trim();
     else if (key === 'references') references = value;
     else if (key === 'in-reply-to') inReplyTo = value;
   }
@@ -409,6 +408,7 @@ export async function remove(client: GraphClient, ids: string[]): Promise<void> 
   await forEach(client, rest, (id) => ({ method: 'DELETE', path: message(id) }));
 }
 
+export const getSource = (client: GraphClient, messageId: string): Promise<Buffer> => client.bytes(`${message(messageId)}/$value`);
 export async function getAttachment(client: GraphClient, messageId: string, attachmentId: string): Promise<Buffer> {
   try {
     return await client.bytes(`${message(messageId)}/attachments/${seg(attachmentId)}/$value`);

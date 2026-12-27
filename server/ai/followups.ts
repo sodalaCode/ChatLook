@@ -41,10 +41,9 @@ export class FollowUps {
   #settle() {
     let changed = 0;
     for (const r of this.#db.all(`SELECT * FROM followups WHERE state = 'open' AND kind = 'waiting'`)) {
-      const own = this.#mail.account(r.account_id).email.toLowerCase();
-      const answers = this.#db.all(`SELECT * FROM messages WHERE account_id = ?1 AND lower(from_addr) <> ?3 AND (in_reply_to = ?4
-        OR date > ?2 AND thread_id IN (SELECT thread_id FROM messages WHERE account_id = ?1 AND message_id = ?4))`, r.account_id, r.sent_at, own, r.rfc_id);
-      if (answers.some((m) => !isAutomated(m))) changed += this.#db.run(`UPDATE followups SET state = 'done' WHERE id = ?`, r.id).changes;
+      const answers = this.#db.all(`SELECT * FROM messages WHERE account_id = ?1 AND (in_reply_to = ?3
+        OR date > ?2 AND thread_id IN (SELECT thread_id FROM messages WHERE account_id = ?1 AND message_id = ?3))`, r.account_id, r.sent_at, r.rfc_id);
+      if (answers.some((m) => !isAutomated(m) && !this.#mail.isOwn(r.account_id, m.from_addr))) changed += this.#db.run(`UPDATE followups SET state = 'done' WHERE id = ?`, r.id).changes;
     }
     if (changed) this.#bus.emit({ type: 'followups' });
   }

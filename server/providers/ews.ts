@@ -35,6 +35,7 @@ export function createEwsProvider(opts: EwsOptions, tuning: Partial<Tuning> = {}
     setCategories: (_folder, id, categories) => mail.setCategories(id, categories),
     move: (_folder, ids, target) => mail.move(ids, target),
     remove: (_folder, ids) => mail.remove(ids),
+    source: (_folder, message) => mail.source(message),
     getAttachment: (_folder, message, attachment) => mail.getAttachment(message, attachment),
     send: (message) => mail.send(message),
     saveDraft: (folder, message, previous) => mail.saveDraft(folder, message, previous),

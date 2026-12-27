@@ -1,7 +1,7 @@
 // Microsoft 365, Exchange Online and Outlook.com through Microsoft Graph.
 import { query, seg, createGraphClient } from './graph/client.ts';
 import { createCalendar } from './graph/calendar.ts';
-import { createCategoryWriter, createMessageReader, getAttachment, listFolders, move, remove, setFlags } from './graph/messages.ts';
+import { createCategoryWriter, createMessageReader, getAttachment, listFolders, getSource, move, remove, setFlags } from './graph/messages.ts';
 import { createAutoReply, createContacts, createTasks } from './graph/people.ts';
 import { saveDraft, sendMail } from './graph/send.ts';
 import { watch } from './graph/watch.ts';
@@ -35,6 +35,7 @@ export function createGraphProvider(opts: {
     setCategories: (_folder, id, categories) => setCategories(id, categories),
     move: (_folder, ids, target) => move(client, ids, target),
     remove: (_folder, ids) => remove(client, ids),
+    source: (_folder, messageId) => getSource(client, messageId),
     getAttachment: (_folder, messageId, attachmentId) => getAttachment(client, messageId, attachmentId),
 
     send: (mail) => sendMail(client, mail),

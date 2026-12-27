@@ -5,7 +5,8 @@ import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
-import type { ComposePayload, MessageSummary } from '../shared/types.ts';
+import type { ComposePayload, MessageFull, MessageSummary } from '../shared/types.ts';
+import { certificate } from './support/certs.ts';
 import { fakeDav } from './support/dav.ts';
 import { app, until } from './support/app.ts';
 
@@ -202,4 +203,56 @@ test('Calendar and contacts next to the mailbox', { skip }, async () => {
     await otto.api('PUT', `/accounts/${id}/dav`, { ...form, calendarUrl: '', contactsUrl: '' });
     assert.deepEqual([(await otto.boot()).calendars.length, (await otto.api('GET', '/contacts')).length], [1, 0]);
   } finally { await dav.stop(); }
+});
+
+test('S/MIME: sign, trust, encrypt; the draft stays here and the AI gets nothing', { skip }, async () => {
+  const id = async (a: typeof anna) => (await a.boot()).accounts[0]!.id, full = (a: typeof anna, m: number) => a.api<MessageFull>('GET', `/messages/${m}`);
+  const ca = certificate('Test CA', undefined, { ca: true }), ownAnna = certificate('anna@company.test', ca), ownOtto = certificate('otto@company.test', ca);
+  const post = (a: typeof anna, body: object) => a.api('POST', '/certificates', { own: true, password: '', ...body });
+  for (const name of ['Sent', 'Drafts']) await otto.api('POST', '/folders', { type: 'create', accountId: await id(otto), parentId: null, name });
+  await assert.rejects(post(anna, { file: ownAnna.p12('pw').toString('base64'), password: 'wrong' }));
+  await post(anna, { file: ownAnna.p12('pw').toString('base64'), password: 'pw' });
+  await post(otto, { file: ownOtto.p12('pw').toString('base64'), password: 'pw' });
+  assert.ok(!JSON.stringify(anna.sql('SELECT * FROM identities')).includes('PRIVATE KEY'));
+
+  // Signed: readable by everyone, unknown at first, trusted by choice.
+  await anna.api('POST', '/send', { payload: mail(await id(anna), { to: [{ name: '', address: 'otto@company.test' }], subject: 'Signed by Anna', html: '<p>Hello Otto</p>', sign: true }), sendAt: null, draftId: null });
+  const signed = await full(otto, (await find(otto, 'inbox', /Signed by Anna/)).id);
+  assert.deepEqual([signed.smime, signed.text.trim()], ['signed', 'Hello Otto']);
+  const info = () => otto.api('GET', `/messages/${signed.id}/smime`);
+  assert.deepEqual([(await info()).signature.state, (await info()).encrypted], ['unknown', false]);
+  await assert.rejects(otto.api('POST', '/send', { payload: mail(await id(otto), { to: [{ name: '', address: 'anna@company.test' }], subject: 'x', html: 'x', encrypt: true }), sendAt: null, draftId: null }).then(() => until('refused', async () => { const o = (await otto.api('GET', '/outbox'))[0]; if (o?.error) { await otto.api('POST', `/outbox/${o.id}/cancel`); throw new Error(o.error); } return null; })), /no trusted certificate for anna@company\.test/);
+  await otto.api('POST', `/messages/${signed.id}/smime/trust`);
+  assert.equal((await info()).signature.state, 'valid');
+  assert.deepEqual(await otto.api('POST', '/certificates/ready', { sender: 'otto@company.test', recipients: ['anna@company.test', 'x@y.example'] }), { own: true, missing: ['x@y.example'] });
+
+  // Encrypted: the draft never reaches the server, the text is nowhere in the database of the recipient.
+  const reply = mail(await id(otto), { mode: 'reply', to: [{ name: '', address: 'anna@company.test' }], subject: 'RE: Signed by Anna', html: '<p>The safe code is 4711.</p><img src="https://tracker.example/x.png">', relatedMessageId: signed.id, includeQuote: true, sign: true, encrypt: true, attachments: [{ filename: 'plan.txt', contentType: 'text/plain', contentBase64: Buffer.from('Room 12').toString('base64') }] });
+  const { id: draftId } = await otto.api('POST', '/drafts', { id: null, payload: { ...reply, encrypt: false }, done: true });
+  await find(otto, 'drafts', /Signed by Anna/); // not encrypted yet, so it is on the server like any other
+  await otto.api('POST', '/drafts', { id: draftId, payload: reply, done: true });
+  await until('taken off the server', async () => !(await list(otto, 'drafts')()).some((m) => /Signed by Anna/.test(m.subject)));
+  await new Promise((ok) => setTimeout(ok, 1_000));
+  assert.ok(!(await list(otto, 'drafts')()).some((m) => /Signed by Anna/.test(m.subject)));
+  await otto.api('POST', '/send', { payload: reply, sendAt: null, draftId });
+  const got = await full(anna, (await find(anna, 'inbox', /RE: Signed by Anna/)).id);
+  assert.equal(got.smime, 'sealed');
+  const open = await anna.api('GET', `/messages/${got.id}/smime`);
+  assert.equal(open.encrypted, true); assert.match(open.content.text, /4711[\s\S]*Hello Otto/);
+  assert.deepEqual(open.content.attachments.map((a: any) => a.filename), ['plan.txt']);
+  assert.equal(await (await anna.raw('GET', `/api/messages/${got.id}/smime/0`)).text(), 'Room 12');
+  const page = await anna.raw('GET', `/api/messages/${got.id}/body?images=1`);
+  assert.match(await page.text(), /4711/); assert.doesNotMatch(page.headers.get('content-security-policy')!, /img-src[^;]*https?:/);
+  assert.ok(!JSON.stringify(anna.sql('SELECT * FROM messages')).includes('4711'));
+  await assert.rejects(anna.api('POST', `/messages/${got.id}/ai`, { instruction: 'Answer' }));
+  // The sender can still read their own copy.
+  const copy = await find(otto, 'sent', /RE: Signed by Anna/);
+  assert.match((await otto.api('GET', `/messages/${copy.id}/smime`)).content.text, /4711/);
+});
+
+test('Further addresses: replies come from the address that was written to', { skip }, async () => {
+  const a = (await anna.boot()).accounts[0]!;
+  await anna.api('PATCH', `/accounts/${a.id}`, { name: a.name, signature: '', aliases: [{ name: 'Sales', address: 'sales@company.test' }] });
+  await anna.api('POST', '/send', { payload: mail(a.id, { from: 'sales@company.test', to: [{ name: '', address: 'otto@company.test' }], subject: 'From sales', html: '<p>Hello</p>' }), sendAt: null, draftId: null });
+  assert.deepEqual((await find(otto, 'inbox', /From sales/)).from, { name: 'Sales', address: 'sales@company.test' });
 });

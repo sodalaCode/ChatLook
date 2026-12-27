@@ -5,6 +5,7 @@ import type { Account, Bootstrap, MessageFull, Settings } from '../shared/types.
 import type { Assistant } from './ai/assistant.ts';
 import type { ClaudeEngine } from './ai/claude.ts';
 import type { FollowUps } from './ai/followups.ts';
+import type { Helper } from './ai/helper.ts';
 import type { Knowledge } from './ai/knowledge.ts';
 import { checkMcpUrl, listMcpTools } from './ai/mcp.ts';
 import type { AiPipeline } from './ai/pipeline.ts';
@@ -15,8 +16,12 @@ import type { Db } from './db.ts';
 import { discover, discoverDav } from './discovery.ts';
 import type { EventBus } from './events.ts';
 import type { Automation } from './mail/automation.ts';
+import type { Certificates } from './mail/certificates.ts';
+import { localProblems } from './mail/check.ts';
 import type { Drafts } from './mail/drafts.ts';
-import { textToHtml } from './mail/html.ts';
+import { cleanHtml, textToHtml } from './mail/html.ts';
+import { attachmentFromMime } from './mail/mime.ts';
+import { unsubscribeByPost, unsubscribeMail } from './mail/unsubscribe.ts';
 import type { Outbox } from './mail/outbox.ts';
 import type { AccountInput, MailService } from './mail/service.ts';
 import { beginAuth, finishAuth, type OAuthVendor } from './oauth.ts';
@@ -27,7 +32,7 @@ import type { Updater } from './update.ts';
 
 export interface Services {
   db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; drafts: Drafts; calendar: CalendarService; pim: Pim;
-  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; claude: ClaudeEngine; automation: Automation; updater: Updater;
+  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; helper: Helper; certificates: Certificates; claude: ClaudeEngine; automation: Automation; updater: Updater;
   applyLanguage: () => Promise<void>; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
@@ -41,9 +46,10 @@ const nullableId = id.nullable();
 const occurrence = z.object({ scope: z.enum(['occurrence', 'series']), occurrenceStart: z.number().nullable() });
 
 const composeShape = z.object({
-  accountId: id, mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
+  accountId: id, from: line.nullish(), mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
   subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), forwardAttachmentIds: z.array(id),
   attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(), remindDays: z.number().int().min(1).max(365).nullish(),
+  sign: z.boolean().optional(), encrypt: z.boolean().optional(),
 });
 const actionShape = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'delete', 'unsnooze']) }),
@@ -69,7 +75,7 @@ const ruleShape = z.object({
 const settingsShape = z.object({
   aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
   claudeTools: z.array(line), mcpServers: z.array(z.object({ id: z.string().regex(/^[a-z0-9]{1,20}$/), label: line, url: line, enabled: z.boolean(), allowedTools: z.array(line) })),
-  aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
+  aiAboutMe: text, aiStyle: text, aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
@@ -80,7 +86,7 @@ const autoReplyShape = z.object({ enabled: z.boolean(), from: z.number().nullabl
 const INLINE = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i;
 
 export function registerRoutes(app: FastifyInstance, s: Services) {
-  const { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant } = s;
+  const { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, certificates } = s;
   const full = (messageId: number): MessageFull => {
     const row = mail.store.row(messageId);
     if (!row) throw new Error(t('The message no longer exists.'));
@@ -109,12 +115,14 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
   app.get('/api/messages/:id/thread', (req) => mail.store.thread(params.parse(req.params).id).map((r) => mail.store.full(r, calendar.invite(r))));
   /** The body as a page of its own: no scripts, no access to anything, remote images only on request. */
-  app.get('/api/messages/:id/body', (req, reply) => {
-    const m = full(params.parse(req.params).id);
-    const { images } = z.object({ images: z.string().optional() }).parse(req.query);
+  app.get('/api/messages/:id/body', async (req, reply) => {
+    const m = full(params.parse(req.params).id), sealed = m.smime === 'sealed';
+    // Images could carry the text of an encrypted mail to whoever tampered with it, so there are none.
+    const images = !sealed && z.object({ images: z.string().optional() }).parse(req.query).images;
+    const inner = sealed ? (await certificates.open(m.id)).inner : null, html = inner ? inner.html && cleanHtml(inner.html) : m.html;
     reply.header('content-security-policy', `default-src 'none'; img-src data:${images ? ' https:' : ''}; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox${images ? '; upgrade-insecure-requests' : ''}`)
       .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8');
-    return `<!doctype html><html><head><meta charset="utf-8"><style>html{overflow:hidden}body{margin:0;padding:2px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b1b1b;overflow-wrap:break-word}img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${m.html ?? textToHtml(m.text)}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html{overflow:hidden}body{margin:0;padding:2px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b1b1b;overflow-wrap:break-word}img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${html || textToHtml(inner?.text ?? m.text)}</body></html>`;
   });
   app.post('/api/search', async (req) => {
     const b = z.object({ q: line.min(1), folderId: nullableId }).parse(req.body);
@@ -138,6 +146,30 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     const file = await mail.attachment(params.parse(req.params).id);
     return sendFile(reply, file, 'inline' in (req.query as object) && INLINE.test(file.contentType));
   });
+  /** S/MIME: checked and unpacked on demand. */
+  app.get('/api/messages/:id/smime', async (req) => (await certificates.open(params.parse(req.params).id)).info);
+  app.get('/api/messages/:id/smime/:index', async (req, reply) => {
+    const p = params.extend({ index: z.coerce.number().int().min(0) }).parse(req.params), { mime, inner } = await certificates.open(p.id), a = inner.attachments[p.index];
+    if (!a) throw new Error(t('The attachment no longer exists.'));
+    return sendFile(reply, { ...a, content: await attachmentFromMime(mime, p.index) }, 'inline' in (req.query as object) && INLINE.test(a.contentType));
+  });
+  app.post('/api/messages/:id/smime/trust', async (req) => { await certificates.trust(params.parse(req.params).id); return ok; });
+  app.get('/api/certificates', () => certificates.list());
+  app.post('/api/certificates', (req) => {
+    const b = z.object({ own: z.boolean(), file: z.string().max(5_000_000), password: line }).parse(req.body), file = Buffer.from(b.file, 'base64');
+    if (b.own) certificates.addOwn(file, b.password); else certificates.addOthers(file);
+    return ok;
+  });
+  app.delete('/api/certificates/:id', (req) => { certificates.remove(params.parse(req.params).id, 'own' in (req.query as object)); return ok; });
+  app.post('/api/certificates/ready', (req) => { const b = z.object({ sender: line, recipients: z.array(line).max(500) }).parse(req.body); return certificates.ready(b.sender, b.recipients); });
+  app.post('/api/messages/:id/unsubscribe', async (req) => {
+    const m = full(params.parse(req.params).id), way = m.unsubscribe;
+    if (!way || way.kind === 'web') throw new Error(t('This sender can only be unsubscribed from on their website.'));
+    if (s.demo) return ok;
+    if (way.kind === 'click') await unsubscribeByPost(way.target);
+    else outbox.enqueue(unsubscribeMail(way.target, m.accountId, [...m.to, ...m.cc].find((a) => mail.isOwn(m.accountId, a.address))?.address ?? mail.account(m.accountId).email), Date.now());
+    return ok;
+  });
   app.post('/api/folders', async (req) => {
     await mail.folderOp(z.discriminatedUnion('type', [
       z.object({ type: z.literal('create'), accountId: id, parentId: nullableId, name: line.min(1) }),
@@ -156,6 +188,19 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     bus.emit({ type: 'mail' });
     return { id: out };
   });
+  /** Looks for slips before a mail goes out. A failing AI never stands in the way. */
+  app.post('/api/check', async (req) => {
+    const b = z.object({ payload: composeShape, ai: z.boolean() }).parse(req.body);
+    const problems = localProblems(b.payload, mail);
+    if (!b.ai) return { problems, error: null };
+    try { const found = await s.helper.check(b.payload); return { problems: [...problems, ...(found ?? [])], error: found ? null : t('The AI did not read this message, because it is encrypted or involves someone you excluded.') }; }
+    catch (e) { return { problems, error: (e as Error).message }; }
+  });
+  app.get('/api/templates', () => db.all('SELECT * FROM templates ORDER BY name COLLATE NOCASE'));
+  const templateShape = z.object({ name: line.min(1), html: text });
+  app.post('/api/templates', (req) => { const b = templateShape.parse(req.body); return { id: db.run('INSERT INTO templates (name, html) VALUES (?, ?)', b.name, b.html).id }; });
+  app.put('/api/templates/:id', (req) => { const b = templateShape.parse(req.body); db.run('UPDATE templates SET name = ?, html = ? WHERE id = ?', b.name, b.html, params.parse(req.params).id); return ok; });
+  app.delete('/api/templates/:id', (req) => { db.run('DELETE FROM templates WHERE id = ?', params.parse(req.params).id); return ok; });
   app.post('/api/outbox/:id/cancel', (req) => ({ payload: outbox.cancel(params.parse(req.params).id) }));
   app.post('/api/outbox/:id/retry', (req) => { outbox.retry(params.parse(req.params).id); return ok; });
   app.get('/api/drafts', () => drafts.list());
@@ -185,6 +230,9 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     });
     return s.automation.rules();
   });
+  /** From a sentence to a rule, and what a rule would catch. Neither stores anything. */
+  app.post('/api/rules/draft', (req) => s.helper.rule(z.object({ wish: z.string().trim().min(3).max(2_000) }).parse(req.body).wish));
+  app.post('/api/rules/preview', (req) => s.automation.preview(ruleShape.parse(req.body)));
   /** Applies all active rules to the mail already in the inboxes. */
   app.post('/api/rules/run', async () => {
     const ids = db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox'`).map((r) => r.id as number);
@@ -243,7 +291,12 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   };
   app.post('/api/accounts', (req) => saveAccount(null, req.body));
   app.put('/api/accounts/:id', (req) => saveAccount(params.parse(req.params).id, req.body));
-  app.patch('/api/accounts/:id', (req) => { const b = z.object({ name: line, signature: text }).parse(req.body); mail.updateProfile(params.parse(req.params).id, b.name, b.signature); return ok; });
+  app.patch('/api/accounts/:id', (req) => { 
+    const b = z.object({ name: line, signature: text, aliases: z.array(address).max(50).default([]) }).parse(req.body), wrong = b.aliases.find((a) => !/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(a.address));
+    if (wrong) throw new Error(t('“{address}” is not a valid address.', { address: wrong.address }));
+    mail.updateProfile(params.parse(req.params).id, b.name, b.signature, b.aliases);
+    return ok;
+  });
   app.delete('/api/accounts/:id', async (req) => { await mail.remove(params.parse(req.params).id); bus.emit({ type: 'calendar' }); bus.emit({ type: 'contacts' }); bus.emit({ type: 'tasks' }); return ok; });
   /** Calendar and address book next to an IMAP mailbox. */
   app.get('/api/accounts/:id/dav', async (req) => { const a = mail.account(params.parse(req.params).id); return a.dav ?? { username: '', ...await discoverDav(a.email, a.imapHost) }; });
@@ -367,6 +420,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(50).default([]) }).parse(req.body);
     return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients);
   });
+  app.post('/api/ai/style', async () => { const aiLearnedStyle = await s.helper.style(); settings.update({ aiLearnedStyle }); bus.emit({ type: 'settings' }); return { style: aiLearnedStyle }; });
   app.get('/api/ask', () => assistant.chats());
   app.get('/api/ask/:id', (req) => assistant.turns(params.parse(req.params).id));
   app.delete('/api/ask/:id', (req) => { assistant.remove(params.parse(req.params).id); return ok; });

@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts';
-import type { Account, AccountKind, AuthKind, AutoReply, DavConfig, FolderRole } from '../../shared/types.ts';
+import type { Account, AccountKind, Address, AuthKind, AutoReply, DavConfig, FolderRole } from '../../shared/types.ts';
 import { marks, type Db, type Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { createTokenSource, type OAuthClient, type OAuthTokens } from '../oauth.ts';
@@ -16,9 +16,9 @@ import { parseSearch, type MailStore } from './store.ts';
 export interface AccountConfig {
   imapHost: string; imapPort: number; imapSecure: boolean;
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
-  ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null;
+  ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null; aliases: Address[];
 }
-const EXTRAS = { shared: false, dav: null };
+const EXTRAS: Pick<AccountConfig, 'shared' | 'dav' | 'aliases'> = { shared: false, dav: null, aliases: [] };
 export interface AccountSecret { password?: string; tokens?: OAuthTokens; davPassword?: string }
 export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, Partial<Pick<AccountConfig, keyof typeof EXTRAS>> {
   kind: AccountKind; auth: AuthKind; email: string; name: string; signature: string;
@@ -71,6 +71,8 @@ export class MailService {
   }
   accounts(): Account[] { return this.#db.all('SELECT * FROM accounts ORDER BY id').map((r) => this.#toAccount(r)); }
   account(id: number): Account { return this.#toAccount(this.#row(id)); }
+  /** Whether an address belongs to the user, including further addresses of the account. */
+  isOwn(id: number, address: string): boolean { const a = this.account(id), x = address.toLowerCase(); return x === a.email.toLowerCase() || a.aliases.some((y) => y.address.toLowerCase() === x); }
   provider(id: number): Provider {
     const live = this.#live.get(id);
     if (!live) throw new Error(t('The account is not connected.'));
@@ -123,7 +125,7 @@ export class MailService {
     const before = { ...EXTRAS, ...(old ? JSON.parse(old.config) as AccountConfig : {}) };
     const config: AccountConfig = {
       imapHost: rest.imapHost, imapPort: rest.imapPort, imapSecure: rest.imapSecure, smtpHost: rest.smtpHost,
-      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username, shared: rest.shared ?? before.shared, dav: rest.dav === undefined ? before.dav : rest.dav,
+      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username, shared: rest.shared ?? before.shared, dav: rest.dav === undefined ? before.dav : rest.dav, aliases: rest.aliases ?? before.aliases,
     };
     const values = [kind, auth, email, name, signature, JSON.stringify(config), this.#box.seal(fresh)];
     if (id) this.#db.run('UPDATE accounts SET kind=?, auth=?, email=?, name=?, signature=?, config=?, secret=? WHERE id=?', ...values, id);
@@ -133,14 +135,15 @@ export class MailService {
     return this.account(id);
   }
   /** Name and signature do not need a new connection test. */
-  updateProfile(id: number, name: string, signature: string) {
-    this.#db.run('UPDATE accounts SET name = ?, signature = ? WHERE id = ?', name, signature, id);
+  updateProfile(id: number, name: string, signature: string, aliases: Address[]) {
+    const config: AccountConfig = { ...EXTRAS, ...(JSON.parse(this.#row(id).config) as AccountConfig), aliases };
+    this.#db.run('UPDATE accounts SET name = ?, signature = ?, config = ? WHERE id = ?', name, signature, JSON.stringify(config), id);
     this.#bus.emit({ type: 'accounts' });
   }
   /** Another mailbox the user may open with the sign-in of an existing Exchange account. */
   addShared(id: number, email: string, name: string): Promise<Account> {
     const r = this.#row(id), config = JSON.parse(r.config) as AccountConfig;
-    return this.save(null, { ...config, kind: r.kind, auth: r.auth, email, name, signature: '', username: config.username || r.email, shared: true }, this.#secret(r));
+    return this.save(null, { ...config, kind: r.kind, auth: r.auth, email, name, signature: '', username: config.username || r.email, shared: true, aliases: [] }, this.#secret(r));
   }
   /** Connects or disconnects the calendar and address book of an IMAP account. Without a password the stored one stays in use. */
   async saveDav(id: number, dav: DavConfig | null, password: string | null) {
@@ -429,6 +432,8 @@ export class MailService {
     if (!a) throw new Error(t('The attachment no longer exists.'));
     return { filename: a.filename, contentType: a.content_type, content: await this.provider(a.account_id).getAttachment(a.fid, a.mid, a.remote_id) };
   }
+
+  source(m: Row): Promise<Buffer> { return this.provider(m.account_id).source(this.store.folderRow(m.folder_id)!.remote_id, m.remote_id); }
 
   // ---- automatic replies ----
   async getAutoReply(id: number): Promise<AutoReply> {

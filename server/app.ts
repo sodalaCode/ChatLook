@@ -14,6 +14,7 @@ import type { AiEngine } from './ai/engine.ts';
 import { Assistant } from './ai/assistant.ts';
 import { AttachmentReader } from './ai/attachments.ts';
 import { FollowUps, remindAt } from './ai/followups.ts';
+import { Helper } from './ai/helper.ts';
 import { Knowledge } from './ai/knowledge.ts';
 import { Mailbox } from './ai/mailbox.ts';
 import { AiPipeline } from './ai/pipeline.ts';
@@ -24,6 +25,7 @@ import { Db } from './db.ts';
 import { fillDemo } from './demo.ts';
 import { EventBus } from './events.ts';
 import { Automation } from './mail/automation.ts';
+import { Certificates } from './mail/certificates.ts';
 import { Drafts } from './mail/drafts.ts';
 import { Outbox } from './mail/outbox.ts';
 import { MailService } from './mail/service.ts';
@@ -86,8 +88,11 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const followUps = new FollowUps(db, mail, settings, bus, ai);
   const day = new DayView(db, mail, calendar, pim, settings, followUps, mailbox, ai);
   const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
+  const helper = new Helper(db, mail, settings, ai);
+  const certificates = new Certificates(db, box, mail);
   ai.busy = (from, to) => calendar.busy(from, to);
-
+  outbox.protection = (p, sender) => certificates.protection(p, sender);
+  outbox.unsealed = async (m) => (await certificates.open(m.id)).inner;
 
   const updater = new Updater(VERSION, opts.dataDir, settings, bus, { ...opts.updates, auto: !!opts.updates?.auto && !opts.demo });
 
@@ -144,7 +149,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, certificates, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,

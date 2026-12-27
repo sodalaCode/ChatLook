@@ -5,6 +5,7 @@ import type {
 import { marks, type Db, type Row } from '../db.ts';
 import type { FlagUpdate, RemoteFolder, RemoteMessage, SearchTerms } from '../providers/types.ts';
 import { cleanHtml, hasRemoteImages } from './html.ts';
+import { unsubscribeWay, warnings } from './warnings.ts';
 
 const PALETTE = ['#c2410c', '#b45309', '#4d7c0f', '#0f766e', '#0369a1', '#4338ca', '#7e22ce', '#be185d'];
 const MESSAGE_ID = /<[^<>\s]+>/g;
@@ -195,6 +196,21 @@ export class MailStore {
     });
   }
 
+  /** Whether a mail carries an S/MIME signature, or its text only becomes readable by unpacking or decrypting it. */
+  smime(r: Row): 'signed' | 'sealed' | null {
+    if (!r.has_attachments && !this.#db.get('SELECT 1 FROM attachments WHERE message_id = ?', r.id)) return null;
+    const files = this.#db.all(`SELECT lower(filename) AS name, lower(content_type) AS type FROM attachments WHERE message_id = ?`, r.id), is = (x: RegExp) => files.some((f) => x.test(`${f.name} ${f.type}`));
+    return is(/\.p7m\b|pkcs7-mime/) ? (String(r.text).trim() ? 'signed' : 'sealed') : is(/\.p7s\b|pkcs7-signature/) ? 'signed' : null;
+  }
+  /** Whether the user knows an address: it is in the contacts, or they have written to it. */
+  knows(address: string): boolean {
+    return !!this.#db.get('SELECT 1 FROM contacts WHERE email = ? COLLATE NOCASE', address) || !!this.#db.get(`SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id AND f.role = 'sent', json_each(m.to_json) x WHERE json_extract(x.value, '$.address') = ? COLLATE NOCASE LIMIT 1`, address);
+  }
+  /** Addresses the user has written to or keeps in the contacts. */
+  known(): Address[] {
+    return this.#db.all(`SELECT name, email AS address FROM contacts WHERE email <> '' UNION SELECT json_extract(x.value, '$.name'), lower(json_extract(x.value, '$.address')) FROM messages m JOIN folders f ON f.id = m.folder_id AND f.role = 'sent', json_each(m.to_json) x LIMIT 5000`)
+      .map((r) => ({ name: r.name ?? '', address: String(r.address) }));
+  }
   full(r: Row, invite: InviteInfo | null): MessageFull {
     const folder = this.folderRow(r.folder_id)!;
     return {
@@ -204,6 +220,7 @@ export class MailStore {
       attachments: this.#db.all('SELECT * FROM attachments WHERE message_id = ? ORDER BY id', r.id)
         .map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, inline: !!a.inline })),
       invite, ai: this.ai(r.id), suggestions: this.#db.all(`SELECT * FROM suggestions WHERE message_id = ? AND state = 'open' ORDER BY id`, r.id).map(suggestion),
+      warnings: warnings(r, folder.role, this, this.#db), unsubscribe: folder.role === 'junk' ? null : unsubscribeWay(r), smime: this.smime(r),
     };
   }
   openSuggestions(max: number): (Suggestion & { from: string; subject: string })[] {

@@ -112,7 +112,7 @@ const MIGRATIONS = [
   );
   CREATE INDEX chat_turns_chat ON chat_turns (chat_id, id);
   `,
-  // 0.3: suggestions, follow-ups, the day at a glance, several calendars
+  // 0.3: suggestions, follow-ups, the day at a glance, several calendars, templates, S/MIME
   `
   CREATE TABLE suggestions (
     id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, kind TEXT NOT NULL,
@@ -137,6 +137,10 @@ const MIGRATIONS = [
     calendar_id INTEGER NOT NULL REFERENCES calendars ON DELETE CASCADE, href TEXT NOT NULL, uid TEXT NOT NULL, etag TEXT NOT NULL, ics TEXT NOT NULL,
     PRIMARY KEY (calendar_id, href)
   );
+  CREATE TABLE templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL, html TEXT NOT NULL);
+  CREATE TABLE identities (id INTEGER PRIMARY KEY, pem TEXT NOT NULL, chain TEXT NOT NULL, secret TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE);
+  CREATE TABLE certificates (id INTEGER PRIMARY KEY, pem TEXT NOT NULL, trusted INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL UNIQUE);
+  ALTER TABLE ai ADD COLUMN warning TEXT;
   CREATE TABLE briefs (day TEXT PRIMARY KEY, text TEXT NOT NULL, refs TEXT NOT NULL, created_at INTEGER NOT NULL);
   `,
 ];
