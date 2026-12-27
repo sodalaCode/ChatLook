@@ -40,10 +40,9 @@ export class Outbox {
   async stop() { this.#stopped = true; clearTimeout(this.#timer); await this.#busy; }
 
   items(): OutboxItem[] {
-    return this.#db.all('SELECT * FROM outbox ORDER BY send_at').map((r) => {
-      const p = JSON.parse(r.payload) as ComposePayload;
-      return { id: r.id, sendAt: r.send_at, status: r.status, error: r.error, subject: p.subject, to: p.to };
-    });
+    // All of this is in an index: together with their attachments, waiting messages can be hundreds of megabytes large.
+    return this.#db.all(`SELECT id, send_at, status, error, json_extract(payload, '$.subject') AS subject, json_extract(payload, '$.to') AS recipients FROM outbox ORDER BY send_at`)
+      .map((r) => ({ id: r.id, sendAt: r.send_at, status: r.status, error: r.error, subject: r.subject, to: JSON.parse(r.recipients) }));
   }
 
   enqueue(payload: ComposePayload, sendAt: number, extra: SendExtra = {}): number {

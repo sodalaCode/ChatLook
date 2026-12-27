@@ -190,6 +190,8 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS messages_snoozed ON messages (snoozed_until) WHERE snoozed_until IS NOT NULL;
   CREATE INDEX IF NOT EXISTS messages_flagged ON messages (folder_id) WHERE flagged = 1;
   CREATE INDEX IF NOT EXISTS messages_unsorted ON messages (id) WHERE bulk IS NULL;
+  CREATE INDEX IF NOT EXISTS outbox_due ON outbox (status, send_at);
+  CREATE INDEX IF NOT EXISTS outbox_items ON outbox (send_at, status, error, json_extract(payload, '$.subject'), json_extract(payload, '$.to'));
   CREATE INDEX IF NOT EXISTS outbox_answers ON outbox (${ANSWERS}, account_id, status, send_at);
   CREATE INDEX IF NOT EXISTS tasks_message ON tasks (message_id) WHERE message_id IS NOT NULL;
 `;
