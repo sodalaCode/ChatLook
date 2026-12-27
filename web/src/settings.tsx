@@ -2,9 +2,9 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { LANGUAGES, msg, t } from '../../shared/i18n.ts';
+import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
-import { AccountWizard, AutoReplyForm } from './accounts.tsx';
+import { AccountWizard, AutoReplyForm, LanguageSelect } from './accounts.tsx';
 import { api, folderTree, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Avatar, Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
@@ -311,7 +311,7 @@ function General() {
       <section><h2 id="appearance">{t('Appearance')}</h2><div className="themes" role="radiogroup" aria-labelledby="appearance">{([['system', t('Same as the system')], ['light', t('Light')], ['dark', t('Dark')]] as const).map(([k, l]) => (
         <label key={k}><input type="radio" name="theme" checked={s.theme === k} onChange={() => void save({ theme: k })} /><span className="preview" aria-hidden>{(k === 'system' ? ['light', 'dark'] : [k]).map((scheme) => <span key={scheme} className={scheme}><i /><i /><i /></span>)}</span>{l}</label>))}</div></section>
       <div className="group">
-      <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><select value={s.language} onChange={(e) => void save({ language: e.target.value as Settings['language'] })}><option value="system">{t('Same as the system')}</option>{Object.entries(LANGUAGES).map(([k, l]) => <option key={k} value={k} lang={k}>{l}</option>)}</select></Field>
+      <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />

@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, longDate, nameOf, refresh, size, textToHtml, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { darken } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
 import { Avatar, Button, IconButton, Menu, useUi } from './ui.tsx';
 
@@ -79,6 +80,11 @@ function Linked({ text }: { text: string }) {
 }
 
 /** HTML mail is a document of its own without scripts; the frame is only sized and its links are watched from here. */
+function useDark(theme: string): boolean {
+  const system = useSyncExternalStore((f) => { const q = matchMedia('(prefers-color-scheme: dark)'); q.addEventListener('change', f); return () => q.removeEventListener('change', f); }, () => matchMedia('(prefers-color-scheme: dark)').matches);
+  return theme === 'dark' || (theme !== 'light' && system);
+}
+
 function HtmlBody({ m }: { m: MessageFull }) {
   const { boot, compose } = useApp();
   const [images, setImages] = useState(boot.settings.loadRemoteImages);
@@ -86,9 +92,12 @@ function HtmlBody({ m }: { m: MessageFull }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const observer = useRef<ResizeObserver>(undefined);
   useEffect(() => () => observer.current?.disconnect(), []);
+  const dark = useDark(boot.settings.theme);
+  const [adapted, setAdapted] = useState(dark); // until it is known, so that no white area flashes
   const onLoad = () => {
     const doc = ref.current?.contentDocument;
     if (!doc?.body) return;
+    setAdapted(dark && darken(doc));
     const measure = () => setHeight(Math.min(Math.max(doc.body.scrollHeight, doc.documentElement.offsetHeight) + 6, 30_000));
     measure();
     observer.current?.disconnect();
@@ -106,8 +115,8 @@ function HtmlBody({ m }: { m: MessageFull }) {
   };
   return (
     <>
-      {m.hasRemoteImages && !images && <p className="notice"><Image size={15} />{t('External images are blocked. Loading them tells the sender that you are opening the message.')} <button type="button" onClick={() => setImages(true)}>{t('Load images')}</button></p>}
-      <iframe ref={ref} className="html-body" title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body${images ? '?images=1' : ''}`} style={{ height }} onLoad={onLoad} />
+      {m.hasRemoteImages && !images && <p className="notice"><Image size={16} /><span>{t('External images are blocked. Loading them tells the sender that you are opening the message.')}</span><button type="button" onClick={() => setImages(true)}>{t('Load images')}</button></p>}
+      <iframe key={String(dark)} ref={ref} className={`html-body${adapted ? ' dark' : ''}`} title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body${images ? '?images=1' : ''}`} style={{ height }} onLoad={onLoad} />
     </>
   );
 }

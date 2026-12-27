@@ -3,13 +3,15 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
 import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot, useGet } from './api.ts';
-import { Compose, type ComposeState } from './compose.tsx';
+import type { ComposeState } from './compose.tsx';
 import { TitleBar } from './frame.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
 import { Find } from './palette.tsx';
 import { useUi } from './ui.tsx';
 
+const editor = () => import('./compose.tsx');
+const Compose = lazy(() => editor().then((m) => ({ default: m.Compose })));
 const CalendarPage = lazy(() => import('./calendar.tsx'));
 const ContactsPage = lazy(() => import('./contacts.tsx'));
 const TasksPage = lazy(() => import('./tasks.tsx'));
@@ -58,6 +60,8 @@ export function App() {
   const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null) => setCompose({ key: Date.now(), payload, draftId }), []);
 
   const loaded = !!boot;
+  // The editor is large: it loads after the mail is on the screen, but before anyone needs it.
+  useEffect(() => { if (!loaded) return; const timer = setTimeout(() => void editor(), 1500); return () => clearTimeout(timer); }, [loaded]);
   useEffect(() => {
     if (!loaded) return;
     const read = () => {
@@ -137,7 +141,7 @@ export function App() {
           {route.page === 'knowledge' && <KnowledgePage />}
           {route.page === 'settings' && <SettingsPage />}
         </Suspense>
-        {compose && <Compose key={compose.key} state={compose} onClose={() => setCompose(null)} />}
+        {compose && <Suspense><Compose key={compose.key} state={compose} onClose={() => setCompose(null)} /></Suspense>}
       </div>
     </Context.Provider>
   );
