@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, Check, IconButton, Menu, useUi } from './ui.tsx';
+import { Button, Check, Dialog, Field, IconButton, Menu, useUi } from './ui.tsx';
 
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -132,7 +132,13 @@ function Later({ onPick }: { onPick: (t: number) => void }) {
 function Toolbar({ editor }: { editor: Editor }) {
   const s = useEditorState({ editor, selector: ({ editor: e }) => ({ bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), quote: e.isActive('blockquote'), link: e.isActive('link') }) });
   const c = () => editor.chain().focus();
-  const link = () => { if (s.link) return void c().unsetLink().run(); const url = prompt('Adresse des Links', 'https://'); if (url && /^(https?:|mailto:)/i.test(url)) c().extendMarkRange('link').setLink({ href: url }).run(); };
+  const [asking, setAsking] = useState(false);
+  const link = () => { if (s.link) c().extendMarkRange('link').unsetLink().run(); else setAsking(true); };
+  const setLink = (href: string) => {
+    setAsking(false);
+    if (editor.state.selection.empty) c().insertContent({ type: 'text', text: href.replace(/^mailto:/, ''), marks: [{ type: 'link', attrs: { href } }] }).run();
+    else c().setLink({ href }).run();
+  };
   const i = { size: 16 };
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatierung">
@@ -140,7 +146,20 @@ function Toolbar({ editor }: { editor: Editor }) {
       <IconButton label="Unterstrichen" on={s.underline} onClick={() => c().toggleUnderline().run()}><Underline {...i} /></IconButton><IconButton label="Durchgestrichen" on={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough {...i} /></IconButton>
       <IconButton label="Aufzählung" on={s.ul} onClick={() => c().toggleBulletList().run()}><List {...i} /></IconButton><IconButton label="Nummerierung" on={s.ol} onClick={() => c().toggleOrderedList().run()}><ListOrdered {...i} /></IconButton>
       <IconButton label="Zitat" on={s.quote} onClick={() => c().toggleBlockquote().run()}><Quote {...i} /></IconButton><IconButton label="Link" on={s.link} onClick={link}><Link2 {...i} /></IconButton>
+      {asking && <LinkDialog onClose={() => setAsking(false)} onPick={setLink} />}
     </div>
+  );
+}
+
+/** Own dialog, because window.prompt does not exist in the desktop app. */
+function LinkDialog({ onClose, onPick }: { onClose: () => void; onPick: (href: string) => void }) {
+  const [value, setValue] = useState('');
+  const text = value.trim();
+  const href = !text || /\s/.test(text) ? '' : /^(https?:\/\/|mailto:)./i.test(text) ? text : validAddress(text) ? `mailto:${text}` : /^[^:/]+\.[^:/]+(:\d+)?(\/|$)/.test(text) ? `https://${text}` : '';
+  return (
+    <Dialog title="Link einfügen" onClose={onClose} footer={<><Button onClick={onClose}>Abbrechen</Button><Button kind="main" disabled={!href} onClick={() => onPick(href)}>Einfügen</Button></>}>
+      <Field label="Adresse"><input autoFocus value={value} placeholder="https://" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && href) { e.preventDefault(); onPick(href); } }} /></Field>
+    </Dialog>
   );
 }
 

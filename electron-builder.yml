@@ -1,0 +1,80 @@
+# Verpackung der Desktop-Version, siehe docs/desktop.md
+appId: de.sodala.chatlook
+productName: ChatLook
+copyright: ChatLook
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+directories:
+  output: dist/release
+  buildResources: build
+# Alles Nötige steckt gebündelt in dist/desktop/main.cjs, node_modules wird nicht gebraucht.
+files:
+  - "!node_modules"
+  - package.json
+  - dist/desktop/main.cjs
+  - dist/desktop/main.cjs.LEGAL.txt
+  - dist/web/**/*
+  - build/icons/256x256.png
+  - build/tray/*.png
+  - "!**/*.map"
+extraMetadata:
+  main: dist/desktop/main.cjs
+  desktopName: chatlook.desktop
+asar: true
+npmRebuild: false
+electronLanguages: [de, en-US]
+# Fuses, AppRun (Linux) und Ad-hoc-Signatur (macOS)
+afterPack: scripts/desktop/after-pack.mjs
+publish: null
+# mailto: nur anbieten; Standardprogramm wird ChatLook erst, wenn der Benutzer es auswählt.
+protocols:
+  - name: E-Mail
+    schemes: [mailto]
+toolsets:
+  # Statische Laufzeit: braucht kein libfuse2 auf dem Zielsystem.
+  appimage: 1.0.3
+  nsis: 1.2.1
+  winCodeSign: 1.1.0
+
+win:
+  icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
+  extraResources:
+    - from: build/icons/256x256.png
+      to: icon.png # Symbol für Windows-Benachrichtigungen
+  target:
+    # Technisch das NSIS-Ziel, aber mit eigenem Startskript statt eines Installationsprogramms.
+    - target: nsis
+      arch: [x64, arm64]
+nsis:
+  script: scripts/desktop/portable.nsi
+  artifactName: ${productName}-${version}-windows-${arch}.exe
+  buildUniversalInstaller: false
+  differentialPackage: false
+  packElevateHelper: false
+  perMachine: false
+  warningsAsErrors: false
+
+linux:
+  icon: build/icons
+  executableName: chatlook
+  category: Office
+  artifactName: ${productName}-${version}-linux-${arch}.AppImage
+  synopsis: E-Mail mit vorbereiteten Antworten
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+  desktop:
+    entry:
+      Name: ChatLook
+      Comment: E-Mail, Kalender, Kontakte und Aufgaben mit vorbereiteten Antworten
+      Keywords: E-Mail;Mail;Kalender;Kontakte;Aufgaben;
+      StartupWMClass: ChatLook
+
+mac:
+  icon: build/icon.icns
+  category: public.app-category.productivity
+  artifactName: ${productName}-${version}-macos-${arch}.${ext}
+  hardenedRuntime: true
+  target:
+    - target: zip
+      arch: [x64, arm64]

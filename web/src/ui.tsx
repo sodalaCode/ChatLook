@@ -51,7 +51,8 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
   return (
-    <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+    <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onKeyDown={(e) => e.stopPropagation() /* shortcuts of the window behind stay out of it */}>
       <header><h2>{title}</h2><IconButton label="Schließen" onClick={onClose}><X size={18} /></IconButton></header>
       <div className="dialog-body">{children}</div>
       {footer && <footer>{footer}</footer>}
