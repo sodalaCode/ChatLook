@@ -103,7 +103,8 @@ export function App() {
   }, [loaded, newer, go, ui]);
 
   const theme = boot?.settings.theme ?? 'system';
-  useEffect(() => { document.documentElement.dataset['theme'] = theme; }, [theme]);
+  const accent = boot?.settings.accent ?? 'plum';
+  useEffect(() => { Object.assign(document.documentElement.dataset, { theme, accent }); }, [theme, accent]);
   const unread = boot?.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0) ?? 0;
   useEffect(() => { document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
 
