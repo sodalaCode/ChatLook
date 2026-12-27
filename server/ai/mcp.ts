@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import pkg from '../../package.json' with { type: 'json' };
 import type { McpServer, McpToolInfo } from '../../shared/types.ts';
 import type { SettingsStore } from '../settings.ts';
 import type { AiTool } from './engine.ts';
@@ -11,7 +12,7 @@ export function checkMcpUrl(url: string) {
 
 async function withClient<T>(server: McpServer, token: string | null, fn: (c: Client) => Promise<T>): Promise<T> {
   checkMcpUrl(server.url);
-  const client = new Client({ name: 'ChatLook', version: '0.1.2' });
+  const client = new Client({ name: 'ChatLook', version: pkg.version });
   const transport = new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } });
   try { await client.connect(transport, { timeout: 20_000 }); return await fn(client); }
   finally { await client.close().catch(() => {}); }

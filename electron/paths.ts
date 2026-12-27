@@ -38,6 +38,8 @@ export function portableDataDir(input: PathInput): string | undefined {
 export interface Flags {
   demo: boolean;
   smokeTest?: string;
+  /** Nur zusammen mit smokeTest: Adresse, die beim Prüfen der Update-Funktion GitHub ersetzt. */
+  smokeUpdate?: string;
   dataDir?: string;
   hidden: boolean;
   mailto?: string;
@@ -50,6 +52,7 @@ export function parseFlags(argv: string[], cwd = process.cwd()): Flags {
   return {
     demo: argv.includes('--demo'),
     smokeTest: smokeTest ? resolve(cwd, smokeTest) : undefined,
+    smokeUpdate: smokeTest ? value('smoke-update') : undefined,
     dataDir: dataDir ? resolve(cwd, dataDir) : undefined,
     hidden: argv.includes('--hidden'),
     mailto: argv.find(isMailto),

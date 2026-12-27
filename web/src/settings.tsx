@@ -2,14 +2,14 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings } from '../../shared/types.ts';
+import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm } from './accounts.tsx';
-import { api, folderTree, refresh, useGet } from './api.ts';
+import { api, folderTree, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
 const TABS = [['konten', 'Konten'], ['ki', 'KI'], ['regeln', 'Regeln'], ['kategorien', 'Kategorien'], ['allgemein', 'Allgemein']] as const;
-type Patch = Omit<Partial<Settings>, 'mcpServers'> & { mcpServers?: Omit<McpServer, 'hasToken'>[]; googleClientSecret?: string | null; mcpTokens?: Record<string, string | null> };
+type Patch = Omit<Partial<Settings>, 'mcpServers'> & { mcpServers?: Omit<McpServer, 'hasToken'>[]; googleClientSecret?: string | null; githubToken?: string | null; mcpTokens?: Record<string, string | null> };
 
 export default function SettingsPage() {
   const { detail, boot } = useApp();
@@ -261,6 +261,41 @@ function Categories() {
     </>
   );
 }
+function Updates() {
+  const { boot } = useApp();
+  const ui = useUi();
+  const save = useSave();
+  const u = useGet<UpdateStatus>('update', '/update').data;
+  if (!u) return null;
+  const post = async (step: string) => { await ui.attempt(api('POST', `/update/${step}`)); refresh('update'); };
+  const s = boot.settings;
+  return (
+    <section className="updates">
+      <h2>Updates</h2>
+      <p role="status">{{
+        unknown: `Installiert ist ChatLook ${boot.version}.`, checking: 'Es wird nach Updates gesucht …', current: `ChatLook ${boot.version} ist die neueste Version.`,
+        available: `ChatLook ${u.version} ist da. Installiert ist ${boot.version}.`, downloading: `ChatLook ${u.version} wird geladen: ${u.progress} %`,
+        ready: `ChatLook ${u.version} ist geladen und geprüft.`, installing: 'ChatLook wird aktualisiert und startet gleich neu …',
+      }[u.state]}{u.state === 'current' && u.checkedAt && <span className="soft"> Zuletzt geprüft: {when(u.checkedAt)}</span>}</p>
+      {u.state === 'downloading' && <progress value={u.progress} max={100} aria-label="Fortschritt" />}
+      {u.error && <p className="notice">{u.error}</p>}
+      {u.state === 'available' && u.manual && <p className="notice">{u.manual}</p>}
+      <div className="row-actions">
+        {(u.state === 'unknown' || u.state === 'current') && <Button onClick={() => void post('check')}>Nach Updates suchen</Button>}
+        {u.state === 'available' && !u.manual && <Button kind="main" onClick={() => void post('download')}>Update laden</Button>}
+        {u.state === 'ready' && <Button kind="main" onClick={() => void post('install')}>Neu starten und aktualisieren</Button>}
+        {u.url && <a href={u.url} target="_blank" rel="noreferrer">{u.manual ? 'Von GitHub herunterladen' : 'Was ist neu?'}</a>}
+      </div>
+      {(u.needsKey || s.hasGithubToken) && (
+        <Field label="GitHub-Zugriffsschlüssel" hint="Nur nötig, solange das Projekt auf GitHub privat ist. Es genügt ein Schlüssel für dieses eine Repository mit Leserecht auf „Contents“.">
+          <Saved type="password" value="" placeholder={s.hasGithubToken ? 'Gespeichert' : ''} onSave={(v) => void save({ githubToken: v.trim() || null }).then((saved) => { if (saved) void post('check'); })} />
+        </Field>
+      )}
+      {s.hasGithubToken && <Button onClick={() => void save({ githubToken: null }, 'Schlüssel entfernt')}>Schlüssel entfernen</Button>}
+      <Check label="Einmal am Tag nach Updates suchen" hint="Fragt bei GitHub nach der neuesten Version. Geladen wird erst, wenn du es willst." checked={s.updateCheck} onChange={(updateCheck) => void save({ updateCheck })} />
+    </section>
+  );
+}
 function General() {
   const { boot } = useApp();
   const save = useSave();
@@ -273,6 +308,7 @@ function General() {
       <Field label="Mails abrufen" hint="Gilt für neu eingerichtete Konten; ältere Mails bleiben auf dem Server."><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, 'Letzter Monat'], [90, 'Letzte 3 Monate'], [365, 'Letztes Jahr'], [1095, 'Letzte 3 Jahre'], [36500, 'Alle']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       <Check label="Externe Bilder immer laden" hint="Absender erkennen daran, wann du eine Mail öffnest." checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
       {permission === 'granted' ? <p className="soft">Benachrichtigungen sind eingeschaltet.</p> : permission === 'denied' ? <p className="soft">Benachrichtigungen sind im System oder Browser gesperrt.</p> : <Button onClick={() => void Notification.requestPermission().then(setPermission)}>Benachrichtigungen einschalten</Button>}
+      <Updates />
       <section><h2>Tastenkürzel</h2><dl className="keys">{[['Strg+N', 'Neue E-Mail'], ['Strg+R', 'Antworten'], ['Strg+Umschalt+R', 'Allen antworten'], ['Strg+Umschalt+F', 'Weiterleiten'], ['Strg+Enter', 'Senden'], ['Strg+F oder /', 'Suchen'], ['↑ ↓', 'Vorige oder nächste Mail'], ['E', 'Archivieren'], ['Entf', 'Löschen'], ['M', 'Markieren'], ['U', 'Als ungelesen kennzeichnen']].map(([k, l]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{l}</dd></div>)}</dl></section>
     </>
   );

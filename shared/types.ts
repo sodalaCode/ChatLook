@@ -224,6 +224,17 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
+  updateCheck: boolean;            // ask GitHub once a day for a newer release
+  hasGithubToken: boolean;         // only needed while the repository is private
+}
+
+export interface UpdateStatus {
+  state: 'unknown' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing';
+  version: string | null; url: string | null; checkedAt: number | null;
+  progress: number;                // percent
+  error: string | null;
+  needsKey: boolean;               // GitHub shows no releases without (another) key
+  manual: string | null;           // why ChatLook cannot install the update itself
 }
 
 export interface Bootstrap {
@@ -234,6 +245,6 @@ export interface Bootstrap {
 
 export type ServerEvent =
   | { type: 'mail' } | { type: 'accounts' } | { type: 'outbox' } | { type: 'calendar' }
-  | { type: 'contacts' } | { type: 'tasks' } | { type: 'settings' }
+  | { type: 'contacts' } | { type: 'tasks' } | { type: 'settings' } | { type: 'update' }
   | { type: 'ai'; messageId: number }
   | { type: 'notify'; kind: 'mail' | 'reminder' | 'snooze' | 'error' | 'ai'; title: string; body: string; messageId?: number };

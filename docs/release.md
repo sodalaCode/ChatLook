@@ -2,18 +2,16 @@ E-Mail, Kalender, Kontakte und Aufgaben mit vorbereiteten Antwortentwürfen. Ein
 
 | System | Datei |
 | --- | --- |
-| Windows (Intel/AMD) | `ChatLook-0.1.2-windows-x64.exe` |
-| Windows (ARM) | `ChatLook-0.1.2-windows-arm64.exe` |
-| macOS (Apple-Chip) | `ChatLook-0.1.2-macos-arm64.zip` |
-| macOS (Intel) | `ChatLook-0.1.2-macos-x64.zip` |
-| Linux (Intel/AMD) | `ChatLook-0.1.2-linux-x86_64.AppImage` |
-| Linux (ARM) | `ChatLook-0.1.2-linux-arm64.AppImage` |
+| Windows (Intel/AMD) | `ChatLook-VERSION-windows-x64.exe` |
+| Windows (ARM) | `ChatLook-VERSION-windows-arm64.exe` |
+| macOS (Apple-Chip) | `ChatLook-VERSION-macos-arm64.zip` |
+| macOS (Intel) | `ChatLook-VERSION-macos-x64.zip` |
+| Linux (Intel/AMD) | `ChatLook-VERSION-linux-x86_64.AppImage` |
+| Linux (ARM) | `ChatLook-VERSION-linux-arm64.AppImage` |
 
-**Seit 0.1.0**
+**Neu**
 
-- Lehnt OpenAI die Anmeldung ab, zeigt ChatLook den Grund an.
-- Claude lässt sich Schritt für Schritt einrichten. Claude Code wird unter Windows auch nach einer Installation mit npm oder WinGet gefunden.
-- Nach einer erfolgreichen Anmeldung wechselt ChatLook zu diesem Dienst, falls der andere nicht angemeldet ist.
+- ChatLook sucht einmal am Tag auf GitHub nach einer neuen Version und aktualisiert sich auf Klick selbst (Einstellungen → Allgemein). Auf diese Version musst du noch von Hand wechseln.
 
 **Bekannte Grenzen**
 

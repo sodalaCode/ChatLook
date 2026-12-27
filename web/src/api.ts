@@ -15,7 +15,7 @@ export const useBoot = () => useGet<Bootstrap>('boot', '/bootstrap').data;
 
 const AFFECTED: Record<ServerEvent['type'], string[]> = {
   mail: ['boot', 'list', 'thread', 'drafts'], accounts: ['boot'], outbox: ['outbox', 'boot'], calendar: ['calendar', 'thread'], contacts: ['contacts'],
-  tasks: ['tasks'], settings: ['boot', 'ai'], ai: ['list', 'thread', 'boot'], notify: [],
+  tasks: ['tasks'], settings: ['boot', 'ai'], update: ['update'], ai: ['list', 'thread', 'boot'], notify: [],
 };
 export function listen(onNotify: (n: Extract<ServerEvent, { type: 'notify' }>) => void): () => void {
   let pending = new Set<string>(), timer: number | undefined, opened = false;

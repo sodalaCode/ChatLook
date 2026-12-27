@@ -1,7 +1,7 @@
 import { BookOpen, CalendarDays, CheckSquare, Mail, Settings as Cog, Users } from 'lucide-react';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { Bootstrap, ComposePayload } from '../../shared/types.ts';
-import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot } from './api.ts';
+import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
+import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot, useGet } from './api.ts';
 import { Compose, type ComposeState } from './compose.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
@@ -74,6 +74,15 @@ export function App() {
     } else ui.toast(`${n.title}: ${n.body}`, { error: n.kind === 'error', ms: n.kind === 'reminder' ? 20_000 : 7_000, action: open && { label: 'Öffnen', run: open } });
   }), [go, ui]);
 
+  const update = useGet<UpdateStatus>('update', '/update').data;
+  const newer = update?.version ?? null;
+  useEffect(() => {
+    // Once per version; after that the mark on "Einstellungen" is reminder enough.
+    if (!newer || localStorage.getItem('update') === newer) return;
+    localStorage.setItem('update', newer);
+    ui.toast(`ChatLook ${newer} ist da.`, { ms: 15_000, action: { label: 'Ansehen', run: () => go('einstellungen', 'allgemein') } });
+  }, [newer, go, ui]);
+
   const theme = boot?.settings.theme ?? 'system';
   useEffect(() => { document.documentElement.dataset['theme'] = theme; }, [theme]);
   const unread = boot?.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0) ?? 0;
@@ -104,6 +113,7 @@ export function App() {
             <a key={page} href={`#/${page}`} aria-current={route.page === page ? 'page' : undefined} className={page === 'einstellungen' ? 'last' : ''}>
               <Icon size={21} strokeWidth={1.75} /><span>{label}</span>
               {page === 'mail' && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}
+              {page === 'einstellungen' && newer && <b aria-label="Update verfügbar">1</b>}
             </a>
           ))}
         </nav>

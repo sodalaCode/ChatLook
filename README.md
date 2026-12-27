@@ -66,6 +66,8 @@ Am einfachsten mit einem App-Passwort. Für die Google-Anmeldung in der Google C
 
 ChatLook besteht aus einem Server, der nur auf `127.0.0.1` lauscht, und einer Oberfläche mit zufälligem Zugangsschlüssel. Passwörter und Anmeldungen liegen verschlüsselt in der Datenbank. Die Mails selbst liegen dort unverschlüsselt, wie bei Outlook; schütze den Computer mit Festplattenverschlüsselung. HTML-Mails werden bereinigt und ohne Skripte in einem abgeschotteten Rahmen angezeigt, externe Bilder erst auf Wunsch geladen.
 
+Einmal am Tag fragt ChatLook bei GitHub nach einer neuen Version (abschaltbar unter **Einstellungen › Allgemein**). Geladen und eingesetzt wird sie erst auf Klick, siehe [docs/desktop.md](docs/desktop.md#updates).
+
 ## Entwicklung
 
 ```sh

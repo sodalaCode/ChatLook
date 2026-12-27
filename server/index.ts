@@ -14,7 +14,7 @@ const openExternal = (url: string) => {
 const dataDir = join(values.data ?? process.env.CHATLOOK_DATA ?? join(homedir(), '.chatlook'), values.demo ? 'demo' : '');
 const devOrigin = process.env.CHATLOOK_DEV_ORIGIN;
 const server = await startServer({
-  dataDir, port: Number(values.port ?? 4390), token: values.token ?? process.env.CHATLOOK_TOKEN, demo: values.demo, openExternal, devOrigin,
+  dataDir, port: Number(values.port ?? 4390), token: values.token ?? process.env.CHATLOOK_TOKEN, demo: values.demo, openExternal, devOrigin, updates: { auto: true },
   webDir: join(import.meta.dirname, '../dist/web'),
 });
 const url = `${devOrigin ? `${devOrigin}/` : server.url}?token=${server.token}`;
