@@ -70,6 +70,7 @@ export class CalendarService {
     }
     return out;
   }
+  uidOf(id: number): string { return baseUid(this.#event(id).uid); }
   /** Only on this computer; the whole series shares one category. */
   setCategory(id: number, categoryId: number | null) { this.#categorize(baseUid(this.#event(id).uid), categoryId); this.#bus.emit({ type: 'calendar' }); }
   #categorize(uid: string, categoryId: number | null) {

@@ -168,7 +168,7 @@ test('planning the day: only known items at free times, titles from here', async
 test('meetings and people: references that were shown, and nothing of excluded people', async () => {
   let id = 0;
   const t = await demo(() => ({ json: { answer: `They ask for a price [M${id}] [M99999].` } }));
-  const meeting = (people: object[], description = '') => t.api('POST', '/ai/meeting', { title: 'Quote 2417', description, location: '', start: Date.now() + DAY, end: Date.now() + DAY + 3_600_000, people });
+  const meeting = (people: object[], description = '') => t.api('POST', '/ai/meeting', { eventId: null, title: 'Quote 2417', description, location: '', start: Date.now() + DAY, end: Date.now() + DAY + 3_600_000, people });
   try {
     const m = await t.find(/2417/), other = (await t.api('GET', '/messages?view=inbox')).find((x: any) => x.from.address !== m.from.address);
     id = m.id;
@@ -176,6 +176,8 @@ test('meetings and people: references that were shown, and nothing of excluded p
     assert.deepEqual([r.text, r.refs.map((x: any) => x.id)], [`They ask for a price [M${id}] .`, [id]]);
     assert.deepEqual((await t.api('POST', '/ai/person', { address: m.from.address })).refs.map((x: any) => x.id), [id]);
     assert.ok(t.ai.requests.at(-1).input[0].content.includes(m.subject));
+    const kept = (address: string) => t.api('GET', `/ai/person?address=${address}`).then((x) => x.note);
+    assert.match((await kept(m.from.address.toUpperCase())).text, /ask for a price/); assert.equal(await kept('x@y.example'), null);
     // Online sources and tools play no part here.
     assert.ok(t.ai.requests.every((x: any) => !x.tools?.length));
     const count = t.ai.requests.length;

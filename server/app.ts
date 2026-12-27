@@ -109,7 +109,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const certificates = new Certificates(db, box, mail);
   if (opts.feeds) calendar.feeds = opts.feeds;
   calendar.birthdays = () => settings.get().showBirthdays;
-  const planner = new Planner(mail, calendar, pim, settings, followUps, mailbox, knowledge, ai);
+  const planner = new Planner(db, mail, calendar, pim, settings, followUps, mailbox, knowledge, ai);
   ai.busy = (from, to) => calendar.busy(from, to);
   outbox.protection = (p, sender) => certificates.protection(p, sender);
   outbox.unsealed = async (m) => (await certificates.open(m.id)).inner;

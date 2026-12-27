@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { t } from '../../shared/i18n.ts';
-import type { Address, DayPlan, MailRef, Understood } from '../../shared/types.ts';
+import type { Address, AiNote, DayPlan, MailRef, Understood } from '../../shared/types.ts';
 import type { CalendarService } from '../calendar/service.ts';
 import type { MailService } from '../mail/service.ts';
 import type { Pim } from '../pim.ts';
@@ -12,16 +12,16 @@ import type { Knowledge } from './knowledge.ts';
 import { mailRef, type Mailbox, type Mark } from './mailbox.ts';
 import type { AiPipeline } from './pipeline.ts';
 import { askSchema, askShape, fence, limit, list, object, str, uiLanguage, UNTRUSTED, who } from './prompts.ts';
-import type { Row } from '../db.ts';
+import type { Db, Row } from '../db.ts';
 
 const DAY = 86_400_000, MINUTE = 60_000;
 /** Working hours into which the day is planned, and the grid it is planned on. */
 const OPENS = 8, CLOSES = 18, STEP = 5;
+const KEEP = 90 * DAY;
 const PEOPLE = 6, MAIL_CHARS = 1_500;
 
-export interface Noted { text: string; refs: MailRef[] }
 type PlanBlock = DayPlan['blocks'][number];
-export interface MeetingInfo { title: string; description: string; location: string; start: number; end: number; people: Address[] }
+export interface MeetingInfo { title: string; description: string; location: string; start: number; end: number; people: Address[]; /** Empty for an event that is not saved yet. */ uid: string }
 
 const FOREIGN = () => UNTRUSTED.replace('in “reason” or “openQuestions”', 'in the answer');
 const notes = `- Back up statements from messages with their identifier in square brackets right behind them, for example [M12]. Only use identifiers that were shown to you.
@@ -83,11 +83,29 @@ const real = (s: string) => { const d = /^(\d{4}-\d{2}-\d{2})(T([01]\d|2[0-3]):[
 
 /** Help with time and people. Runs only when the user asks for it, and only proposes: the user stores what they like. */
 export class Planner {
-  #mail: MailService; #calendar: CalendarService; #pim: Pim; #settings: SettingsStore; #followUps: FollowUps; #mailbox: Mailbox; #knowledge: Knowledge; #ai: AiPipeline;
-  constructor(mail: MailService, calendar: CalendarService, pim: Pim, settings: SettingsStore, followUps: FollowUps, mailbox: Mailbox, knowledge: Knowledge, ai: AiPipeline) {
-    this.#mail = mail; this.#calendar = calendar; this.#pim = pim; this.#settings = settings; this.#followUps = followUps; this.#mailbox = mailbox; this.#knowledge = knowledge; this.#ai = ai;
+  #db: Db; #mail: MailService; #calendar: CalendarService; #pim: Pim; #settings: SettingsStore; #followUps: FollowUps; #mailbox: Mailbox; #knowledge: Knowledge; #ai: AiPipeline;
+  constructor(db: Db, mail: MailService, calendar: CalendarService, pim: Pim, settings: SettingsStore, followUps: FollowUps, mailbox: Mailbox, knowledge: Knowledge, ai: AiPipeline) {
+    this.#db = db; this.#mail = mail; this.#calendar = calendar; this.#pim = pim; this.#settings = settings; this.#followUps = followUps; this.#mailbox = mailbox; this.#knowledge = knowledge; this.#ai = ai;
   }
   get #excluded() { return this.#settings.get().aiExcluded; }
+  /** What was written down stays with the person or event for a while, only on this computer. */
+  #save(about: string, kind: 'person' | 'meeting', stamp: string, { text, refs }: { text: string; refs: MailRef[] }): AiNote {
+    const at = Date.now();
+    if (about) this.#db.tx(() => {
+      this.#db.run(`DELETE FROM ai_notes WHERE kind IN ('person', 'meeting') AND created_at < ?`, at - KEEP);
+      this.#db.run('INSERT OR REPLACE INTO ai_notes (about, kind, text, refs, stamp, created_at) VALUES (?, ?, ?, ?, ?, ?)', about, kind, text, JSON.stringify(refs), stamp, at);
+    });
+    return { kind, text, refs, createdAt: at, outdated: false };
+  }
+  #note(about: string, kind: 'person' | 'meeting', stamp: string): AiNote | null {
+    const r = this.#db.get('SELECT * FROM ai_notes WHERE about = ? AND kind = ?', about, kind);
+    return r ? { kind, text: r.text, refs: JSON.parse(r.refs) as MailRef[], createdAt: r.created_at, outdated: r.stamp !== stamp } : null;
+  }
+  #last(address: string) { return String(this.#mailbox.latest(address, 1)[0]?.id ?? ''); }
+  /** Needs no AI. */
+  personNote(address: string): AiNote | null { return this.#note(`p${address.toLowerCase()}`, 'person', this.#last(address)); }
+  /** Only for the date it was written for; the next one of a series is another meeting. */
+  meetingNote(uid: string, start: number): AiNote | null { const n = this.#note(`e${uid}`, 'meeting', String(start)); return n?.outdated ? null : n; }
   #own(address: string) { return this.#mail.accounts().some((a) => this.#mail.isOwn(a.id, address)); }
   #show(rows: Row[], seen: Map<number, MailRef>) { return [...new Map(rows.map((r) => [r.id as number, r])).values()].map((r) => { seen.set(r.id, mailRef(r)); return this.#mailbox.line(r, MAIL_CHARS); }).join('\n\n'); }
   /** Matters that are still open with someone, from messages the AI may see. */
@@ -101,7 +119,7 @@ export class Planner {
   }
 
   /** What to know before a meeting: only mail with the people who take part, and the user's own documents. */
-  async meeting(e: MeetingInfo): Promise<Noted> {
+  async meeting(e: MeetingInfo): Promise<AiNote> {
     const all = e.people.filter((p) => p.address && !this.#own(p.address)), people = all.filter((p) => !isExcluded(p.address, this.#excluded)).slice(0, PEOPLE);
     // The text of the appointment comes from the organizer, who may be one of those the AI must not see.
     if (all.length && !people.length) throw new Error(t('Everyone in this event is excluded from the AI in the settings.'));
@@ -118,11 +136,11 @@ export class Planner {
     ].filter(Boolean).join('\n\n');
     // 'ask' keeps online sources out.
     const r = await this.#ai.run({ purpose: 'ask', system: meetingSystem(), user, schema: askSchema, validate: askShape });
-    return cite(r.value.answer, seen);
+    return this.#save(e.uid && `e${e.uid}`, 'meeting', String(e.start), cite(r.value.answer, seen));
   }
 
   /** Where things stand with one person. */
-  async person(address: string): Promise<Noted> {
+  async person(address: string): Promise<AiNote> {
     if (isExcluded(address, this.#excluded)) throw new Error(t('This sender is excluded from the AI in the settings.'));
     const mark = fence(), seen = new Map<number, MailRef>(), rows = this.#mailbox.latest(address, 12);
     if (!rows.length) throw new Error(t('There are no messages with this person yet.'));
@@ -134,7 +152,7 @@ export class Planner {
       events.length ? `Appointments with this person:\n${mark('Calendar', events.map((e) => `${new Date(e.start).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}: ${e.title}`).join('\n'))}` : '',
     ].filter(Boolean).join('\n\n');
     const r = await this.#ai.run({ purpose: 'ask', system: personSystem(), user, schema: askSchema, validate: askShape });
-    return cite(r.value.answer, seen);
+    return this.#save(`p${address.toLowerCase()}`, 'person', this.#last(address), cite(r.value.answer, seen));
   }
 
   /** The rest of today, or the next working day once today is over. */

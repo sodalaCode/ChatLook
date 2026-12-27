@@ -527,3 +527,11 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .reader-head { border-bottom: 1px solid transparent; transition: border-color .16s; } .past .reader-head { border-color: var(--line); } @container (max-width: 560px) { .running { visibility: hidden; margin: 0; } }
 /* Rows out of sight are not laid out; that keeps long lists quick. */
 .list > [role=presentation] { content-visibility: auto; contain-intrinsic-size: auto 82px; } .list .row:focus-visible { outline-offset: -2px; }
+/* agenda, birthdays, steps, plan of the day */
+:root { --birthday: light-dark(#a8336b, #f0a3c4); }
+.agenda-list { display: grid; align-content: start; gap: 14px; padding: 14px 18px 30px; } .agenda-list .declined { text-decoration: line-through; opacity: .62; } .grid .hours span small { display: block; font-size: 11px; opacity: .75; } .grid-head .axis { overflow: hidden; text-overflow: ellipsis; }
+.btn.join { width: fit-content; text-decoration: none; } .from-title { display: inline-flex; align-items: center; gap: 6px; width: fit-content; font-size: 14px; } .brief .actions { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; }
+.tasks em { margin-inline-start: 8px; color: var(--soft); font-size: 13px; font-style: normal; } .tasks li > button > svg { flex: none; color: var(--soft); } .steps li > svg { flex: none; color: var(--soft); } .steps li input:not([type='checkbox']) { background: none; } .steps .done input { text-decoration: line-through; color: var(--soft); }
+.plan { display: grid; gap: 8px; margin-top: 6px; } .plan h2 { font-size: 14px; font-weight: 650; } .plan li { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 7px 0; } .plan li + li { border-top: 1px solid var(--line); } .plan li :is(span, time) { display: grid; } .plan time { font-variant-numeric: tabular-nums; } .plan small { color: var(--soft); font-size: 13px; }
+.list-pane > .segments { margin: 8px 14px 10px; } .steps { padding: 0; }
+.brief > div { flex: 1; } .card-view > .btn { justify-self: start; width: fit-content; }
