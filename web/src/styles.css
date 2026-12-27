@@ -660,3 +660,6 @@ input:not(:focus) { text-overflow: ellipsis; }
 .own-font .prose { font-family: var(--mail-font); font-size: var(--mail-size); }
 .mentions { position: fixed; inset: auto; width: 340px; margin: 0; border: 0; color: var(--ink); animation: appear .12s; } .prose a[href^='mailto:'] { text-decoration: none; }
 .mentions button { min-width: 0; } .mentions b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; } .mentions span:not(.avatar) { white-space: nowrap; }
+/* Once the AI has something to show, the pile makes room for it. */
+.several:has(.gather :is(table, .answer, .placed)) .pile { display: none; } .gather > small { text-align: center; text-wrap: balance; } .gather .working { display: flex; align-items: center; gap: 8px; color: var(--soft); } .gather .working svg { color: var(--plum); animation: pulse 1.4s ease-in-out infinite; }
+.gather .buttons.file { position: sticky; bottom: -32px; width: 100%; max-width: 640px; padding: 10px 0; border-radius: 0; background: linear-gradient(transparent, var(--paper) 10px); }
