@@ -126,3 +126,21 @@ test('what is due today is not reminded of at once', () => {
   assert.equal(iso(dayOf('2027-03-09', at('2027-03-02T14:00'))), '2027-03-09 09:00');
   assert.equal(dayOf('soon', 0), null);
 });
+
+test('the opinion on a suspicious message: real targets of the links, and quick for a crafted one', async () => {
+  const t = await setup(), url = `/messages/${t.mail.id}/check`;
+  try {
+    t.at.hook = () => ({ json: { answer: 'Be careful.' } });
+    t.run('UPDATE messages SET html = ? WHERE id = ?', '<p><a class="b" href="https://evil.example/login"><b>Your</b> bank</a></p>', t.mail.id);
+    assert.equal((await t.api('POST', url)).text, 'Be careful.');
+    assert.match(t.ai.requests.at(-1).input[0].content, /“Your bank” leads to https:\/\/evil\.example\/login/);
+    for (const part of ['<a href="x', '<a href="x" ', '<a x href="']) {
+      t.run('UPDATE messages SET html = ? WHERE id = ?', part.repeat(30_000), t.mail.id);
+      const from = performance.now();
+      await t.api('POST', url);
+      assert.ok(performance.now() - from < 2_500, part);
+    }
+    await t.api('PATCH', '/settings', { aiExcluded: [t.mail.from.address] });
+    await assert.rejects(t.api('POST', url), /excluded/);
+  } finally { await t.stop(); }
+});
