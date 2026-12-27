@@ -23,17 +23,19 @@ import { cleanHtml, textToHtml } from './mail/html.ts';
 import { attachmentFromMime } from './mail/mime.ts';
 import { unsubscribeByPost, unsubscribeMail } from './mail/unsubscribe.ts';
 import type { Outbox } from './mail/outbox.ts';
+import type { MailTools } from './mail/tools.ts';
 import type { AccountInput, MailService } from './mail/service.ts';
 import { beginAuth, finishAuth, type OAuthVendor } from './oauth.ts';
 import type { Pim } from './pim.ts';
 import { discoverEwsUrl } from './providers/ews.ts';
 import type { SettingsStore } from './settings.ts';
+import { registerToolRoutes } from './routes-tools.ts';
 import type { Updater } from './update.ts';
 
 export interface Services {
   db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; drafts: Drafts; calendar: CalendarService; pim: Pim;
   knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; helper: Helper; certificates: Certificates; claude: ClaudeEngine; automation: Automation; updater: Updater;
-  applyLanguage: () => Promise<void>; applyTheme: () => void; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
+  tools: MailTools; applyLanguage: () => Promise<void>; applyTheme: () => void; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
 const id = z.coerce.number().int().positive();
@@ -53,7 +55,7 @@ const composeShape = z.object({
 });
 const actionShape = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'delete', 'unsnooze']) }),
-  z.object({ type: z.literal('move'), folderId: id }), z.object({ type: z.literal('snooze'), until: z.number() }),
+  z.object({ type: z.literal('due'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }), z.object({ type: z.literal('move'), folderId: id }), z.object({ type: z.literal('snooze'), until: z.number() }),
   z.object({ type: z.enum(['category', 'uncategory']), categoryId: id }),
 ]);
 const accountShape = z.object({
@@ -63,14 +65,15 @@ const accountShape = z.object({
 const wall = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/);
 const eventShape = z.object({
   accountId: nullableId, calendarId: nullableId.optional(), title: line, location: line, description: text, start: wall, end: wall, tz: line, allDay: z.boolean(), rrule: line.nullable(),
-  reminderMinutes: z.number().int().min(0).nullable(), showAs: z.enum(['busy', 'free', 'tentative', 'oof']), attendees: z.array(address),
+  reminderMinutes: z.number().int().min(0).nullable(), showAs: z.enum(['busy', 'free', 'tentative', 'oof']), attendees: z.array(address), categoryId: nullableId.optional(),
 }).refine((e) => e.start.length === (e.allDay ? 10 : 16) && e.end.length === e.start.length);
-const contactShape = z.object({ accountId: nullableId, name: line, email: line, phone: line, company: line, jobTitle: line, address: line, notes: text });
-const taskShape = z.object({ accountId: nullableId, title: line, notes: text, due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), priority: importance, done: z.boolean(), messageId: nullableId });
+const contactShape = z.object({ accountId: nullableId, name: line, email: line, phone: line, company: line, jobTitle: line, address: line, notes: text, birthday: z.string().regex(/^((\d{4}|-)-\d{2}-\d{2})?$/).optional() });
+const taskShape = z.object({ accountId: nullableId, title: line, notes: text, due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), priority: importance, done: z.boolean(), messageId: nullableId,
+  steps: z.array(z.object({ text: line, done: z.boolean() })).max(100).optional(), repeat: z.enum(['daily', 'weekdays', 'weekly', 'monthly', 'yearly']).nullish(), remindAt: z.number().nullish() });
 const ruleShape = z.object({
   name: line, enabled: z.boolean(), match: z.enum(['all', 'any']), stop: z.boolean(),
-  conditions: z.array(z.object({ field: z.enum(['from', 'to', 'subject', 'body', 'attachment']), value: line })),
-  actions: z.array(z.object({ type: z.enum(['move', 'category', 'markRead', 'flag', 'delete', 'noAi']), value: line })),
+  conditions: z.array(z.object({ field: z.enum(['from', 'to', 'subject', 'body', 'attachment', 'topic', 'bulk', 'important', 'cc']), value: line, not: z.boolean().optional() })),
+  actions: z.array(z.object({ type: z.enum(['move', 'category', 'markRead', 'flag', 'archive', 'delete', 'noAi']), value: line })),
 });
 const settingsShape = z.object({
   aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
@@ -78,6 +81,7 @@ const settingsShape = z.object({
   aiAboutMe: text, aiStyle: text, aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
+  focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
   googleClientSecret: line.nullable(), mcpTokens: z.record(z.string(), line.nullable()),
 }).partial();
@@ -93,10 +97,11 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     return mail.store.full(row, calendar.invite(row));
   };
   const ok = { ok: true };
+  registerToolRoutes(app, s, composeShape);
 
   app.get('/api/bootstrap', (): Bootstrap => ({
     accounts: mail.accounts(), folders: mail.store.folders(), categories: mail.store.categories(), calendars: calendar.calendars(), settings: settings.get(),
-    counts: mail.store.counts(), demo: s.demo, version: s.version, language: language(), locale: region(),
+    counts: mail.store.counts(), demo: s.demo, version: s.version, language: language(), locale: region(), quickSteps: s.tools.quickSteps(), searches: s.tools.searches(), groups: s.tools.groups(),
   }));
   app.get('/api/events', (_req, reply) => {
     reply.hijack();
@@ -111,6 +116,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/messages', (req) => mail.store.list(z.object({
     folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai', 'important']).optional(), categoryId: id.optional(),
     filter: z.enum(['unread', 'flagged', 'attachments', 'ai']).optional(), q: line.optional(), before: z.coerce.number().optional(), limit: z.coerce.number().int().min(1).optional(),
+    part: z.enum(['focused', 'other']).optional(), sort: z.enum(['newest', 'oldest', 'from', 'subject']).optional(),
   }).parse(req.query)));
   app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
   app.get('/api/messages/:id/thread', (req) => mail.store.thread(params.parse(req.params).id).map((r) => mail.store.full(r, calendar.invite(r))));
@@ -223,7 +229,8 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.delete('/api/categories/:id', (req) => { db.run('DELETE FROM categories WHERE id = ?', params.parse(req.params).id); bus.emit({ type: 'mail' }); return ok; });
   app.get('/api/rules', () => s.automation.rules());
   app.put('/api/rules', (req) => {
-    const rules = z.array(ruleShape).parse(req.body);
+    const rules = z.array(ruleShape).max(500).parse(req.body);
+    if (rules.some((r) => r.conditions.some((c) => c.field === 'topic') && r.actions.some((a) => a.type === 'delete'))) throw new Error(t('A rule with a topic cannot delete messages, because the AI can be wrong. Let it move them to a folder.'));
     db.tx(() => {
       db.run('DELETE FROM rules');
       rules.forEach((r, i) => db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, ?, ?, ?, ?, ?)', i, r.name, Number(r.enabled), r.match, JSON.stringify(r.conditions), JSON.stringify(r.actions), Number(r.stop)));
@@ -235,8 +242,8 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.post('/api/rules/preview', (req) => s.automation.preview(ruleShape.parse(req.body)));
   /** Applies all active rules to the mail already in the inboxes. */
   app.post('/api/rules/run', async () => {
-    const ids = db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox'`).map((r) => r.id as number);
-    await s.automation.applyRules(ids);
+    const ids = db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' ORDER BY m.date DESC`).map((r) => r.id as number);
+    await s.automation.applyNow(ids);
     return { checked: ids.length };
   });
 

@@ -51,7 +51,7 @@ export interface AccountDefaults {
 
 export interface Folder {
   id: number; accountId: number; name: string; path: string; role: FolderRole;
-  parentId: number | null; unread: number; total: number;
+  parentId: number | null; unread: number; total: number; favorite: boolean;
 }
 
 export interface Category { id: number; name: string; color: string }
@@ -95,6 +95,8 @@ export interface MessageSummary {
   seen: boolean; flagged: boolean; answered: boolean; hasAttachments: boolean;
   importance: 'high' | 'normal' | 'low';
   categoryIds: number[]; snoozedUntil: number | null;
+  /** Day by which a flagged message should be dealt with. */
+  flagDue: string | null;
   /** Number of messages in the conversation, within the listed scope. */
   threadCount: number; threadUnread: number;
   ai: Pick<AiInfo, 'status' | 'priority' | 'summary' | 'topic' | 'confidence'> | null;
@@ -103,6 +105,8 @@ export interface MessageSummary {
 export interface InviteInfo {
   method: string; uid: string; title: string; start: number; end: number; allDay: boolean;
   location: string; organizer: Address | null; recurring: boolean; myStatus: AttendeeStatus | null;
+  /** Address of the online meeting, if there is one. */
+  join: string | null;
 }
 
 /** Something the user can add with one click. Until then it has no effect. */
@@ -125,7 +129,29 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
   unsubscribe: { kind: 'click' | 'mail' | 'web'; target: string } | null;
   /** sealed: the text is only readable after decrypting or unpacking. */
   smime: 'signed' | 'sealed' | null;
+  /** New messages of this conversation go straight to the trash. */
+  ignored: boolean;
+  /** Which lists the sender is on. */
+  senderLists: SenderList[];
 }
+
+/** blocked: straight to junk. images: remote images are loaded. focused, other: where their mail is shown in the inbox. */
+export type SenderList = 'blocked' | 'images' | 'focused' | 'other';
+export interface SenderEntry { address: string; list: SenderList }
+
+/** Several steps on one click. Whatever writes a message only opens the editor. */
+export interface QuickAction {
+  type: 'read' | 'unread' | 'flag' | 'archive' | 'delete' | 'move' | 'category' | 'task' | 'reply' | 'replyAll' | 'forward' | 'aiReply'; value: string;
+}
+export interface QuickStep { id: number; name: string; actions: QuickAction[] }
+/** A search that is kept like a folder. */
+export interface SavedSearch { id: number; name: string; query: string }
+/** An attachment, wherever in the mailbox it is. */
+export interface FileEntry { id: number; filename: string; contentType: string; size: number; messageId: number; from: Address; subject: string; date: number }
+
+/** Something the AI has written down about a message, a file, a person or an event. */
+export interface AiNote { kind: NoteKind; text: string; refs: MailRef[]; createdAt: number; /** Something was added since. */ outdated: boolean }
+export type NoteKind = 'conversation' | 'translation' | 'file' | 'person' | 'meeting' | 'digest';
 
 /** What S/MIME says about a mail; checked when it is opened. */
 export interface SmimeInfo {
@@ -176,7 +202,18 @@ export interface Brief { text: string; refs: MailRef[]; createdAt: number }
 export interface Today {
   events: CalendarOccurrence[]; important: MessageSummary[]; drafts: MessageSummary[]; followUps: FollowUp[]; tasks: Task[];
   suggestions: (Suggestion & { from: string; subject: string })[]; brief: Brief | null;
+  /** Flagged messages that are due. */
+  flagged: MessageSummary[];
 }
+/** A proposal for the day. Nothing is in the calendar until the user puts it there. */
+export interface DayPlan { day: string; blocks: { title: string; start: string; end: string; why: string; taskId: number | null; messageId: number | null }[]; note: string }
+
+/** What a sentence such as “lunch with Anna on Friday at noon” means. */
+export type Understood =
+  | { kind: 'event'; title: string; start: string; end: string; allDay: boolean; location: string; rrule: string | null; attendees: Address[] }
+  | { kind: 'task'; title: string; due: string | null; notes: string; priority: 'high' | 'normal' | 'low' };
+/** Advice on a message before it is sent. */
+export interface Advice { verdict: string; hints: { quote: string; better: string; why: string }[] }
 
 export interface OutboxItem {
   id: number; sendAt: number; status: 'queued' | 'sending' | 'failed' | 'uncertain';
@@ -186,7 +223,11 @@ export interface OutboxItem {
 export type AttendeeStatus = 'accepted' | 'tentative' | 'declined' | 'needs-action';
 export interface Attendee { name: string; address: string; status: AttendeeStatus }
 
-export interface Calendar { id: number; accountId: number | null; name: string; color: string; writable: boolean; main: boolean; visible: boolean }
+export interface Calendar {
+  id: number; accountId: number | null; name: string; color: string; writable: boolean; main: boolean; visible: boolean;
+  /** Subscribed from the internet: read again regularly, never written. */
+  url: string | null; error: string | null;
+}
 /** Whether people have time, and when all of them do. `busy: null`: not known. */
 export interface Availability { people: { address: string; busy: boolean | null }[]; slots: { start: number; end: number }[] }
 
@@ -198,6 +239,9 @@ export interface CalendarOccurrence {
   allDay: boolean; recurring: boolean; rrule: string | null; tz: string;
   reminderMinutes: number | null; showAs: 'busy' | 'free' | 'tentative' | 'oof';
   organizer: Address | null; attendees: Attendee[]; isOrganizer: boolean; myStatus: AttendeeStatus | null;
+  categoryId: number | null;
+  /** Set for a birthday, which comes from the contacts. */
+  contactId: number | null;
 }
 
 export interface EventInput {
@@ -212,19 +256,29 @@ export interface EventInput {
   reminderMinutes: number | null;
   showAs: 'busy' | 'free' | 'tentative' | 'oof';
   attendees: Address[];
+  /** Only kept on this computer. */
+  categoryId?: number | null;
 }
 export type EventScope = 'occurrence' | 'series';
 
 export interface ContactInput {
   accountId: number | null;
   name: string; email: string; phone: string; company: string; jobTitle: string; address: string; notes: string;
+  /** YYYY-MM-DD, or --MM-DD without a year. Accounts with a server of Microsoft keep it on this computer only. */
+  birthday?: string;
 }
 export interface Contact extends ContactInput { id: number }
 
+export interface ContactGroup { id: number; name: string; members: Address[] }
+
+export interface TaskStep { text: string; done: boolean }
+export type TaskRepeat = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly';
 export interface TaskInput {
   accountId: number | null;
   title: string; notes: string; due: string | null; // YYYY-MM-DD
   priority: 'high' | 'normal' | 'low'; done: boolean; messageId: number | null;
+  /** These three are only kept on this computer. */
+  steps?: TaskStep[]; repeat?: TaskRepeat | null; remindAt?: number | null;
 }
 export interface Task extends TaskInput { id: number; createdAt: number }
 
@@ -233,10 +287,13 @@ export interface AutoReply {
 }
 
 export interface RuleCondition {
-  field: 'from' | 'to' | 'subject' | 'body' | 'attachment'; value: string;
+  /** topic: the AI decides whether the message is about the value. bulk: newsletters and automatic mail. cc: the user is only in copy. */
+  field: 'from' | 'to' | 'subject' | 'body' | 'attachment' | 'topic' | 'bulk' | 'important' | 'cc'; value: string;
+  /** The rule applies if this is not the case. */
+  not?: boolean;
 }
 export interface RuleAction {
-  type: 'move' | 'category' | 'markRead' | 'flag' | 'delete' | 'noAi'; value: string;
+  type: 'move' | 'category' | 'markRead' | 'flag' | 'archive' | 'delete' | 'noAi'; value: string;
 }
 export interface Rule {
   id: number; name: string; enabled: boolean; match: 'all' | 'any';
@@ -293,6 +350,11 @@ export interface Settings {
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
+  focusedInbox: boolean;           // split the inbox into what matters and the rest
+  showBirthdays: boolean;
+  secondZone: string;              // second time zone in the calendar; '': none
+  notifyMail: 'all' | 'focused' | 'none';
+  quietFrom: string; quietUntil: string; // no notifications about mail in between, “HH:MM”; '': always
   updateCheck: boolean;            // ask GitHub once a day for a newer release
   hasGithubToken: boolean;         // only needed while the repository is private
 }
@@ -308,7 +370,8 @@ export interface UpdateStatus {
 
 export interface Bootstrap {
   accounts: Account[]; folders: Folder[]; categories: Category[]; calendars: Calendar[]; settings: Settings;
-  counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number };
+  counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number; other: number };
+  quickSteps: QuickStep[]; searches: SavedSearch[]; groups: ContactGroup[];
   demo: boolean; version: string;
   /** What 'system' stands for is up to the server, so that both sides speak the same language. */
   language: Language; locale: string;

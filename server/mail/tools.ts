@@ -1,0 +1,126 @@
+import { t } from '../../shared/i18n.ts';
+import type { Address, ContactGroup, QuickAction, QuickStep, SavedSearch, SenderEntry, SenderList } from '../../shared/types.ts';
+import type { Db, Row } from '../db.ts';
+import type { EventBus } from '../events.ts';
+import { stripQuoted } from './html.ts';
+import type { MailService, Moved } from './service.ts';
+
+/** Servers get the messages of large jobs in portions. */
+const PORTION = 500, OLD = 10 * 86_400_000;
+const flat = (s: string) => s.replace(/^[\s>]+/gm, '').replace(/\s+/g, ' ').trim();
+export interface Sweep { messageId: number; what: 'all' | 'latest' | 'old'; to: 'delete' | 'archive' | number; always: boolean }
+
+/** Tidying up on request: whole senders, conversations and folders at once, and the lists behind it. */
+export class MailTools {
+  #db: Db; #mail: MailService; #bus: EventBus;
+  constructor(db: Db, mail: MailService, bus: EventBus) { this.#db = db; this.#mail = mail; this.#bus = bus; }
+
+  #row(id: number): Row { const m = this.#mail.store.row(id); if (!m) throw new Error(t('The message no longer exists.')); return m; }
+  #changed() { this.#bus.emit({ type: 'mail' }); }
+  async #actAll(ids: number[], action: Parameters<MailService['act']>[1]): Promise<Moved[]> {
+    const moved: Moved[] = [];
+    for (let i = 0; i < ids.length; i += PORTION) moved.push(...await this.#mail.act(ids.slice(i, i + PORTION), action));
+    return moved;
+  }
+
+  // ---- quick steps, search folders, groups ----
+  quickSteps(): QuickStep[] { return this.#db.all('SELECT * FROM quick_steps ORDER BY id').map((r) => ({ id: r.id, name: r.name, actions: JSON.parse(r.actions) as QuickAction[] })); }
+  saveQuickStep(id: number | null, name: string, actions: QuickAction[]) {
+    if (id) this.#db.run('UPDATE quick_steps SET name = ?, actions = ? WHERE id = ?', name, JSON.stringify(actions), id);
+    else this.#db.run('INSERT INTO quick_steps (name, actions) VALUES (?, ?)', name, JSON.stringify(actions));
+    this.#changed();
+  }
+  searches(): SavedSearch[] { return this.#db.all('SELECT * FROM searches ORDER BY name COLLATE NOCASE') as SavedSearch[]; }
+  saveSearch(id: number | null, name: string, query: string) {
+    if (id) this.#db.run('UPDATE searches SET name = ?, query = ? WHERE id = ?', name, query, id);
+    else this.#db.run('INSERT INTO searches (name, query) VALUES (?, ?)', name, query);
+    this.#changed();
+  }
+  groups(): ContactGroup[] { return this.#db.all('SELECT * FROM contact_groups ORDER BY name COLLATE NOCASE').map((r) => ({ id: r.id, name: r.name, members: JSON.parse(r.members) as Address[] })); }
+  saveGroup(id: number | null, name: string, members: Address[]) {
+    if (id) this.#db.run('UPDATE contact_groups SET name = ?, members = ? WHERE id = ?', name, JSON.stringify(members), id);
+    else this.#db.run('INSERT INTO contact_groups (name, members) VALUES (?, ?)', name, JSON.stringify(members));
+    this.#bus.emit({ type: 'accounts' });
+  }
+  remove(table: 'quick_steps' | 'searches' | 'contact_groups', id: number) { this.#db.run(`DELETE FROM ${table} WHERE id = ?`, id); this.#bus.emit({ type: 'accounts' }); }
+
+  // ---- senders ----
+  senders(): SenderEntry[] { return this.#db.all('SELECT * FROM senders ORDER BY list, address').map((r) => ({ address: r.address, list: r.list })); }
+  setSender(address: string, list: SenderList, on: boolean) {
+    const a = address.trim().toLowerCase();
+    if (!/^[^\s@<>,;]*@[^\s@<>,;]+$/.test(a)) throw new Error(t('“{address}” is not a valid address.', { address }));
+    this.#db.tx(() => {
+      this.#db.run('DELETE FROM senders WHERE address = ? AND (list = ? OR (? AND list IN (\'focused\', \'other\')))', a, list, Number(list === 'focused' || list === 'other'));
+      if (on) this.#db.run('INSERT INTO senders (address, list) VALUES (?, ?)', a, list);
+    });
+    this.#changed();
+  }
+  /** Blocks a sender and puts what is in the inbox into junk. */
+  async block(messageId: number): Promise<number | null> {
+    const m = this.#row(messageId);
+    if (this.#mail.isOwn(m.account_id, m.from_addr)) throw new Error(t('This is your own address.'));
+    this.setSender(m.from_addr, 'blocked', true);
+    return this.#mail.remember(await this.#actAll(this.#fromSender(m).map((r) => r.id), { type: 'junk' }));
+  }
+
+  /** New mail of blocked senders and ignored conversations. Returns what is no longer in the inbox. */
+  async arrived(ids: number[]): Promise<Set<number>> {
+    const gone = new Set<number>();
+    for (const id of ids) {
+      const m = this.#mail.store.row(id);
+      if (!m) continue;
+      const ignored = this.#db.get('SELECT 1 FROM ignored_threads WHERE account_id = ? AND thread_id = ?', m.account_id, m.thread_id);
+      const type = ignored ? 'delete' : this.#mail.store.lists(m.from_addr).includes('blocked') && !this.#mail.isOwn(m.account_id, m.from_addr) ? 'junk' : null;
+      if (!type) continue;
+      try { await this.#mail.act([id], { type }); gone.add(id); } catch (e) { console.error('Blocked sender:', (e as Error).message); }
+    }
+    return gone;
+  }
+
+  // ---- tidying up ----
+  #fromSender(m: Row): Row[] {
+    return this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.account_id = ? AND m.from_addr = ? COLLATE NOCASE AND m.flagged = 0 ORDER BY m.date DESC`, m.account_id, m.from_addr);
+  }
+  /** How many messages of the same sender are in the inbox; flagged ones are left alone. */
+  sweepInfo(messageId: number) { const m = this.#row(messageId), all = this.#fromSender(m); return { sender: { name: m.from_name as string, address: m.from_addr as string }, all: all.length, latest: Math.max(0, all.length - 1), old: all.filter((r) => r.date < Date.now() - OLD).length }; }
+  async sweep(o: Sweep): Promise<{ moved: number; undo: number | null }> {
+    const m = this.#row(o.messageId), all = this.#fromSender(m);
+    const folder = typeof o.to === 'number' ? this.#mail.store.folderRow(o.to) : null;
+    if (typeof o.to === 'number' && !folder) throw new Error(t('The folder no longer exists on the server.'));
+    const rows = o.what === 'latest' ? all.slice(1) : o.what === 'old' ? all.filter((r) => r.date < Date.now() - OLD) : all;
+    const moved = await this.#actAll(rows.map((r) => r.id), typeof o.to === 'number' ? { type: 'move', folderId: o.to } : { type: o.to });
+    if (o.always && o.what === 'all') {
+      const at = this.#db.get('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM rules')!.n as number;
+      const action = folder ? { type: 'move', value: folder.path } : { type: o.to, value: '' };
+      this.#db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, 1, ?, ?, ?, 0)', at, t('Clean up {name}', { name: m.from_name || m.from_addr }), 'all', JSON.stringify([{ field: 'from', value: m.from_addr }]), JSON.stringify([action]));
+    }
+    return { moved: rows.length, undo: this.#mail.remember(moved) };
+  }
+
+  /** The conversation goes to the trash, and so does everything that still comes. */
+  async ignore(messageId: number, on: boolean): Promise<number | null> {
+    const m = this.#row(messageId);
+    if (!on) { this.#db.run('DELETE FROM ignored_threads WHERE account_id = ? AND thread_id = ?', m.account_id, m.thread_id); this.#changed(); return null; }
+    this.#db.run('INSERT OR IGNORE INTO ignored_threads VALUES (?, ?)', m.account_id, m.thread_id);
+    const ids = this.#db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.thread_id = ? AND (f.role = 'inbox' OR f.id = ?) AND f.role IS NOT 'trash'`, m.account_id, m.thread_id, m.folder_id).map((r) => r.id as number);
+    return this.#mail.remember(await this.#actAll(ids, { type: 'delete' }));
+  }
+
+  /** Messages whose whole text is quoted in a later one. Flagged ones and those with attachments stay. */
+  redundant(messageId: number): number[] {
+    const m = this.#row(messageId);
+    const rows = this.#mail.store.thread(m.id).map((r) => ({ r, all: flat(String(r.text).slice(0, 200_000)), own: flat((stripQuoted(r.text) || String(r.text)).slice(0, 100_000)) }));
+    return rows.filter(({ r, own }, i) => r.folder_id === m.folder_id && !r.flagged && !r.has_attachments && own.length > 15 && rows.slice(i + 1).some((later) => later.all.length > own.length && later.all.includes(own))).map(({ r }) => r.id as number);
+  }
+  async cleanUp(messageId: number): Promise<{ moved: number; undo: number | null }> {
+    const ids = this.redundant(messageId);
+    return { moved: ids.length, undo: this.#mail.remember(await this.#actAll(ids, { type: 'delete' })) };
+  }
+
+  // ---- folders ----
+  #inFolder(id: number, where = '1'): number[] { return this.#db.all(`SELECT id FROM messages WHERE folder_id = ? AND ${where}`, id).map((r) => r.id as number); }
+  readFolder(id: number) { return this.#actAll(this.#inFolder(id, 'seen = 0'), { type: 'read' }); }
+  /** From the trash for good, from everywhere else into the trash. */
+  async emptyFolder(id: number): Promise<number | null> { return this.#mail.remember(await this.#actAll(this.#inFolder(id), { type: 'delete' })); }
+  favorite(id: number, on: boolean) { this.#db.run('UPDATE folders SET favorite = ? WHERE id = ?', Number(on), id); this.#changed(); }
+}

@@ -29,7 +29,7 @@ export class DayView {
       ? new Date(e.start).toISOString().slice(0, 10) <= today && new Date(e.end).toISOString().slice(0, 10) > today : e.start < next.getTime() && e.end > start.getTime()) && e.myStatus !== 'declined');
     return {
       events, important: this.#mail.store.list({ view: 'important', limit: 15 }), drafts: this.#mail.store.list({ view: 'ai', limit: 15 }),
-      followUps: this.#followUps.list(), tasks: this.#pim.tasks().filter((x) => !x.done && x.due && x.due <= today), suggestions: this.#mail.store.openSuggestions(20),
+      followUps: this.#followUps.list(), tasks: this.#pim.tasks().filter((x) => !x.done && x.due && x.due <= today), suggestions: this.#mail.store.openSuggestions(20), flagged: this.#mail.store.dueFlags(today),
     };
   }
   get(): Today { return { ...this.#parts(), brief: this.#brief() }; }

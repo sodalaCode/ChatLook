@@ -5,8 +5,8 @@ import type { EventBus } from './events.ts';
 import type { MailService } from './mail/service.ts';
 import { parseVcards, toVcard } from './vcard.ts';
 
-const contact = (r: Row): Contact => ({ id: r.id, accountId: r.account_id, name: r.name, email: r.email, phone: r.phone, company: r.company, jobTitle: r.job_title, address: r.address, notes: r.notes });
-const task = (r: Row): Task => ({ id: r.id, accountId: r.account_id, title: r.title, notes: r.notes, due: r.due, priority: r.priority, done: !!r.done, messageId: r.message_id, createdAt: r.created_at });
+const contact = (r: Row): Contact => ({ id: r.id, accountId: r.account_id, name: r.name, email: r.email, phone: r.phone, company: r.company, jobTitle: r.job_title, address: r.address, notes: r.notes, birthday: r.birthday });
+const task = (r: Row): Task => ({ id: r.id, accountId: r.account_id, title: r.title, notes: r.notes, due: r.due, priority: r.priority, done: !!r.done, messageId: r.message_id, createdAt: r.created_at, steps: JSON.parse(r.steps), repeat: r.repeat, remindAt: r.remind_at });
 const contactValues = (c: Omit<ContactInput, 'accountId'>) => [c.name, c.email, c.phone, c.company, c.jobTitle, c.address, c.notes];
 const taskValues = (task: Omit<TaskInput, 'accountId' | 'messageId'>) => [task.title, task.notes, task.due, task.priority, Number(task.done)];
 

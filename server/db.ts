@@ -146,6 +146,29 @@ const MIGRATIONS = [
   `,
   // The addresses a certificate was trusted for, separated by spaces; empty means all it contains
   `ALTER TABLE certificates ADD COLUMN addresses TEXT NOT NULL DEFAULT '';`,
+  // 0.3: focused inbox, quick steps, search folders, senders, calendar subscriptions, groups, notes of the AI
+  `
+  ALTER TABLE messages ADD COLUMN bulk INTEGER;
+  ALTER TABLE messages ADD COLUMN flag_due TEXT;
+  ALTER TABLE folders ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE senders (address TEXT NOT NULL COLLATE NOCASE, list TEXT NOT NULL, PRIMARY KEY (address, list)) WITHOUT ROWID;
+  CREATE TABLE ignored_threads (account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE, thread_id TEXT NOT NULL, PRIMARY KEY (account_id, thread_id)) WITHOUT ROWID;
+  CREATE TABLE quick_steps (id INTEGER PRIMARY KEY, name TEXT NOT NULL, actions TEXT NOT NULL);
+  CREATE TABLE searches (id INTEGER PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL);
+  CREATE TABLE topic_hits (message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, topic TEXT NOT NULL, hit INTEGER NOT NULL, PRIMARY KEY (message_id, topic)) WITHOUT ROWID;
+  CREATE TABLE ai_notes (about TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, refs TEXT NOT NULL DEFAULT '[]', stamp TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY (about, kind));
+  CREATE TRIGGER ai_notes_message AFTER DELETE ON messages BEGIN DELETE FROM ai_notes WHERE about = 'm' || old.id; END;
+  CREATE TRIGGER ai_notes_file AFTER DELETE ON attachments BEGIN DELETE FROM ai_notes WHERE about = 'a' || old.id; END;
+  ALTER TABLE calendars ADD COLUMN url TEXT;
+  ALTER TABLE calendars ADD COLUMN fetched_at INTEGER;
+  ALTER TABLE calendars ADD COLUMN error TEXT;
+  CREATE TABLE event_categories (uid TEXT PRIMARY KEY, category_id INTEGER NOT NULL REFERENCES categories ON DELETE CASCADE) WITHOUT ROWID;
+  ALTER TABLE contacts ADD COLUMN birthday TEXT NOT NULL DEFAULT '';
+  CREATE TABLE contact_groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL, members TEXT NOT NULL);
+  ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE tasks ADD COLUMN repeat TEXT;
+  ALTER TABLE tasks ADD COLUMN remind_at INTEGER;
+  `,
 ];
 
 export type Row = Record<string, any>;

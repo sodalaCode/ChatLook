@@ -25,6 +25,7 @@ export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, 
 }
 export type MessageAction =
   | { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' }
+  | { type: 'due'; day: string | null }
   | { type: 'move'; folderId: number } | { type: 'snooze'; until: number }
   | { type: 'category' | 'uncategory'; categoryId: number };
 
@@ -383,6 +384,7 @@ export class MailService {
     const flag = async (column: 'seen' | 'flagged', on: boolean) => {
       await provider.setFlags(folder.remote_id, remote, { [column]: on });
       this.#db.tx(() => rows.forEach((r) => this.#db.run(`UPDATE messages SET ${column} = ? WHERE id = ?`, Number(on), r.id)));
+      if (column === 'flagged') this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET flag_due = NULL WHERE id = ?', r.id)));
     };
     // Whoever deletes or files a draft does not want to find its local copy again.
     if (folder.role === 'drafts' && ['delete', 'archive', 'junk', 'move'].includes(action.type)) this.#db.run(`DELETE FROM drafts WHERE account_id = ? AND remote_id IN (${marks(remote)})`, folder.account_id, ...remote);
@@ -391,6 +393,9 @@ export class MailService {
       case 'unread': return flag('seen', false);
       case 'flag': return flag('flagged', true);
       case 'unflag': return flag('flagged', false);
+      case 'due':
+        if (rows.some((r) => !r.flagged)) await flag('flagged', true);
+        return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET flag_due = ? WHERE id = ?', action.day, r.id)));
       case 'snooze': return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET snoozed_until = ? WHERE id = ?', action.until, r.id)));
       case 'unsnooze': return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET snoozed_until = NULL WHERE id = ?', r.id)));
       case 'category': case 'uncategory': {

@@ -30,6 +30,7 @@ import { Drafts } from './mail/drafts.ts';
 import { Outbox } from './mail/outbox.ts';
 import { MailService } from './mail/service.ts';
 import { MailStore } from './mail/store.ts';
+import { MailTools } from './mail/tools.ts';
 import { Pim } from './pim.ts';
 import { registerRoutes } from './routes.ts';
 import { SecretBox } from './secrets.ts';
@@ -76,12 +77,14 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const applyTheme = () => opts.onTheme?.(settings.get().theme);
   applyTheme();
   const store = new MailStore(db);
+  store.sortOld();
   const mail = new MailService(db, box, settings, bus, store);
   const outbox = new Outbox(db, mail, bus);
   const drafts = new Drafts(db, mail, outbox, bus);
   const calendar = new CalendarService(db, mail, outbox, bus);
   const pim = new Pim(db, mail, bus);
   const automation = new Automation(db, mail, outbox);
+  const tools = new MailTools(db, mail, bus);
   const knowledge = new Knowledge(db);
   const claude = new ClaudeEngine(settings, opts.dataDir);
   const engines: Record<'chatgpt' | 'claude', AiEngine> = { chatgpt: new ChatGptEngine(settings, { openExternal, ...opts.chatgpt }), claude };
@@ -101,6 +104,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const updater = new Updater(VERSION, opts.dataDir, settings, bus, { ...opts.updates, auto: !!opts.updates?.auto && !opts.demo });
 
   mail.onArrival = async (ids, first) => {
+    if (!first) { const gone = await tools.arrived(ids); ids = ids.filter((i) => !gone.has(i)); }
     calendar.processIncoming(ids);
     // Rules and automatic answers only concern mail that arrives while ChatLook is in use, not the initial import.
     // Answers go first: a rule may move the mail out of reach.
@@ -153,7 +157,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, certificates, claude, automation, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, certificates, claude, automation, tools, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
