@@ -11,7 +11,7 @@ export function checkMcpUrl(url: string) {
 
 async function withClient<T>(server: McpServer, token: string | null, fn: (c: Client) => Promise<T>): Promise<T> {
   checkMcpUrl(server.url);
-  const client = new Client({ name: 'ChatLook', version: '0.1.0' });
+  const client = new Client({ name: 'ChatLook', version: '0.1.1' });
   const transport = new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } });
   try { await client.connect(transport, { timeout: 20_000 }); return await fn(client); }
   finally { await client.close().catch(() => {}); }
