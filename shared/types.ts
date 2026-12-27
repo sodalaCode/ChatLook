@@ -80,6 +80,8 @@ export interface KnowledgeDoc { id: number; name: string; bytes: number; chunks:
 
 export interface AiSource { kind: 'local' | 'mcp'; title: string; snippet: string; score: number | null }
 
+/** Where the AI would put a message; the user decides. */
+export interface Placed { ref: MailRef; folderId: number | null; archive: boolean; categoryId: number | null; why: string }
 /** What the AI collected from several messages. */
 export interface MailTable { columns: string[]; rows: { ref: MailRef; cells: string[] }[]; left: number }
 export interface AiInfo {
@@ -384,6 +386,8 @@ export interface Settings {
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
   markRead: 'now' | 'delay' | 'never'; // when an opened message counts as read
+  afterMove: 'next' | 'list'; // what follows when the open message is deleted or moved
+  defaultAccount: number | null; // sender of new messages; null: the first account
   conversations: boolean;          // one line per conversation instead of one per message
   focusedInbox: boolean;           // split the inbox into what matters and the rest
   showBirthdays: boolean;
