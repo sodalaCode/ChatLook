@@ -1,0 +1,284 @@
+import { ImapFlow, type ImapFlowOptions, type ListResponse } from 'imapflow';
+import nodemailer, { type TransportOptions } from 'nodemailer';
+import { attachmentFromMime, buildMime, parseMime } from '../mail/mime.ts';
+import type { FolderRole } from '../../shared/types.ts';
+import { AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type Provider, type RemoteFolder, type RemoteMessage, type SyncBatch, type SyncContext } from './types.ts';
+
+export interface ImapOptions {
+  email: string; username: string;
+  password?: string;
+  getToken?: (forceRefresh?: boolean) => Promise<string>;
+  imap: { host: string; port: number; secure: boolean };
+  smtp: { host: string; port: number; secure: boolean };
+}
+
+interface State { uidValidity: string; modseq: string; exists: number; uidNext: number; done: boolean }
+
+const ROLES: Record<string, FolderRole> = {
+  '\\Inbox': 'inbox', '\\Sent': 'sent', '\\Drafts': 'drafts', '\\Trash': 'trash', '\\Junk': 'junk', '\\Archive': 'archive',
+};
+const BATCH = 25;
+const isLoopback = (host: string) => ['localhost', '127.0.0.1', '::1'].includes(host);
+/** Gmail files sent mail by itself; appending would duplicate it. */
+const storesSentItself = (host: string) => /(^|\.)(gmail|googlemail)\.com$/i.test(host);
+
+function readable(e: unknown, host: string): Error {
+  const err = e as Error & { authenticationFailed?: boolean; code?: string; responseText?: string };
+  if (err.authenticationFailed || err.code === 'EAUTH') return new AuthError('Anmeldung abgelehnt. Bitte Benutzername und (App-)Passwort prüfen.');
+  if (err.code === 'ENOTFOUND' || err.code === 'EDNS') return new Error(`Server ${host} wurde nicht gefunden.`);
+  if (err.code && /ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNECTION|CONNECT_TIMEOUT/.test(err.code)) return new Error(`${host} ist nicht erreichbar.`);
+  if (err.code && /CERT|TLS|SSL|SELF_SIGNED/.test(err.code)) return new Error(`Das Sicherheitszertifikat von ${host} ist ungültig.`);
+  return new Error(err.responseText || err.message || 'Unbekannter Fehler');
+}
+
+export function createImapProvider(opts: ImapOptions): Provider {
+  const { imap, smtp } = opts;
+  let ops: ImapFlow | null = null;
+  let connecting: Promise<ImapFlow> | null = null;
+  let closed = false;
+
+  async function open(refresh = false): Promise<ImapFlow> {
+    const config: ImapFlowOptions = {
+      host: imap.host, port: imap.port, secure: imap.secure,
+      // Never fall back to an unencrypted login on a remote server. On this computer nothing crosses a network.
+      doSTARTTLS: imap.secure ? undefined : !isLoopback(imap.host),
+      auth: opts.getToken
+        ? { user: opts.username, accessToken: await opts.getToken(refresh) }
+        : { user: opts.username, pass: opts.password ?? '' },
+      logger: false, emitLogs: false, connectionTimeout: 30_000, greetingTimeout: 20_000, socketTimeout: 6 * 60_000,
+    };
+    const client = new ImapFlow(config);
+    client.on('error', () => client.close()); // surfaced through 'close' and rejected commands
+    try { await client.connect(); return client; }
+    catch (e) {
+      client.close();
+      if ((e as { authenticationFailed?: boolean }).authenticationFailed && opts.getToken && !refresh) return open(true);
+      throw readable(e, imap.host);
+    }
+  }
+
+  async function client(): Promise<ImapFlow> {
+    if (closed) throw new Error('Das Konto ist getrennt.');
+    if (ops?.usable) return ops;
+    connecting ??= open().then((c) => (ops = c)).finally(() => { connecting = null; });
+    return connecting;
+  }
+
+  async function inFolder<T>(path: string, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
+    const c = await client();
+    const lock = await c.getMailboxLock(path);
+    try { return await fn(c); } catch (e) { throw readable(e, imap.host); } finally { lock.release(); }
+  }
+
+  const range = (ids: string[]) => ids.join(',');
+
+  function usable(f: ListResponse) {
+    return !f.flags.has('\\Noselect') && !f.flags.has('\\NonExistent') && f.specialUse !== '\\All' && f.specialUse !== '\\Flagged';
+  }
+
+  async function listFolders(): Promise<RemoteFolder[]> {
+    const all = await (await client()).list().catch((e: unknown) => { throw readable(e, imap.host); });
+    const known = new Set(all.filter(usable).map((f) => f.path));
+    const taken = new Set<string>();
+    return all.filter(usable).map((f) => {
+      let role = f.path.toUpperCase() === 'INBOX' ? 'inbox' as const : ROLES[f.specialUse ?? ''] ?? null;
+      if (role && taken.has(role)) role = null;
+      if (role) taken.add(role);
+      return {
+        remoteId: f.path, parentRemoteId: known.has(f.parentPath) ? f.parentPath : null,
+        name: f.name, path: f.path.split(f.delimiter || '/').join('/'), role,
+      };
+    });
+  }
+
+  async function* sync(path: string, ctx: SyncContext): AsyncGenerator<SyncBatch> {
+    const c = await client();
+    const wasOpen = c.mailbox && c.mailbox.path === path;
+    const lock = await c.getMailboxLock(path);
+    try {
+      // A folder that stays selected keeps its old counters, so new mail would go unnoticed.
+      if (wasOpen) await c.mailboxOpen(path);
+      const box = c.mailbox;
+      if (!box) throw new Error('Ordner konnte nicht geöffnet werden.');
+      let state: State | null = ctx.syncState ? JSON.parse(ctx.syncState) : null;
+      const uidValidity = String(box.uidValidity);
+      if (state && state.uidValidity !== uidValidity) { yield { reset: true }; state = null; }
+      const modseq = String(box.highestModseq ?? '');
+      const next: State = { uidValidity, modseq, exists: box.exists, uidNext: box.uidNext, done: true };
+      if (state?.done && modseq && state.modseq === modseq && state.exists === next.exists && state.uidNext === next.uidNext) return;
+
+      const known = ctx.known();
+      const gone = new Set(known);
+      const flags: FlagUpdate[] = [];
+      if (known.size && box.exists) {
+        const lowest = Math.min(...[...known].map(Number));
+        for await (const m of c.fetch(`${lowest}:*`, { uid: true, flags: true }, { uid: true })) {
+          const id = String(m.uid);
+          if (!gone.delete(id)) continue;
+          flags.push({ remoteId: id, seen: !!m.flags?.has('\\Seen'), flagged: !!m.flags?.has('\\Flagged'), answered: !!m.flags?.has('\\Answered') });
+        }
+      }
+      if (gone.size || flags.length) yield { deletes: [...gone], flags };
+
+      const wanted = new Set<number>();
+      if (box.exists) {
+        for (const uid of (await c.search({ since: new Date(ctx.since) }, { uid: true })) || []) wanted.add(uid);
+        // Old mail that was moved here since the last sync gets a new UID but keeps its old date.
+        if (state?.done && next.uidNext > state.uidNext) {
+          for (const uid of (await c.search({ uid: `${state.uidNext}:*` }, { uid: true })) || []) if (uid >= state.uidNext) wanted.add(uid);
+        }
+      }
+      const missing = [...wanted].filter((uid) => !known.has(String(uid))).sort((a, b) => b - a);
+      for (let i = 0; i < missing.length; i += BATCH) {
+        const upserts: RemoteMessage[] = [];
+        const query = { uid: true, flags: true, internalDate: true, source: true } as const;
+        for await (const m of c.fetch(range(missing.slice(i, i + BATCH).map(String)), query, { uid: true })) {
+          if (!m.source) continue;
+          const received = m.internalDate ? new Date(m.internalDate).getTime() : 0;
+          try {
+            upserts.push({
+              ...(await parseMime(m.source, received)), remoteId: String(m.uid),
+              seen: !!m.flags?.has('\\Seen'), flagged: !!m.flags?.has('\\Flagged'),
+              answered: !!m.flags?.has('\\Answered'), isDraft: !!m.flags?.has('\\Draft'),
+            });
+          } catch { /* one malformed mail must not block the folder */ }
+        }
+        yield { upserts: upserts.sort((a, b) => Number(b.remoteId) - Number(a.remoteId)) };
+      }
+      yield { syncState: JSON.stringify(next) };
+    } catch (e) { throw e instanceof AuthError ? e : readable(e, imap.host); }
+    finally { lock.release(); }
+  }
+
+  async function appendTo(role: FolderRole, raw: Buffer, flags: string[]) {
+    const folder = (await listFolders()).find((f) => f.role === role);
+    if (folder) await (await client()).append(folder.remoteId, raw, flags);
+  }
+
+  function transport(token?: string) {
+    return nodemailer.createTransport({
+      host: smtp.host, port: smtp.port, secure: smtp.secure, requireTLS: !smtp.secure && !isLoopback(smtp.host), ignoreTLS: !smtp.secure && isLoopback(smtp.host),
+      auth: opts.getToken ? { type: 'OAuth2', user: opts.username, accessToken: token } : { user: opts.username, pass: opts.password ?? '' },
+      connectionTimeout: 30_000, greetingTimeout: 20_000, socketTimeout: 120_000,
+      disableFileAccess: true, disableUrlAccess: true,
+    } as TransportOptions);
+  }
+
+  async function send(mail: OutgoingMail) {
+    const raw = await buildMime(mail);
+    let token: string | undefined;
+    try { token = await opts.getToken?.(); }
+    catch (e) { throw new NotSentError((e as Error).message, e instanceof AuthError); }
+    const smtpClient = transport(token);
+    let rejected: string[] = [];
+    try {
+      const info = await smtpClient.sendMail({
+        envelope: { from: mail.from.address, to: [...mail.to, ...mail.cc, ...mail.bcc].map((a) => a.address) }, raw,
+      });
+      rejected = (info as { rejected?: unknown[] }).rejected?.map(String) ?? [];
+    } catch (e) {
+      const err = e as Error & { code?: string; command?: string; responseCode?: number; response?: string };
+      const answered = typeof err.responseCode === 'number'; // the server explicitly refused
+      const beforeData = ['EAUTH', 'EDNS', 'EENVELOPE', 'ETLS'].includes(err.code ?? '') || err.command === 'CONN' || /^(EHLO|HELO|AUTH|STARTTLS|MAIL|RCPT)/.test(err.command ?? '');
+      if (answered || beforeData) {
+        const permanent = err.code === 'EAUTH' || (err.responseCode ?? 0) >= 500;
+        throw new NotSentError(err.code === 'EAUTH' ? readable(e, smtp.host).message : err.response || readable(e, smtp.host).message, permanent);
+      }
+      throw readable(e, smtp.host);
+    } finally { smtpClient.close(); }
+    if (!storesSentItself(smtp.host)) {
+      const copy = mail.bcc.length ? await buildMime(mail, { keepBcc: true }) : raw;
+      await appendTo('sent', copy, ['\\Seen']).catch(() => { /* delivered; a missing copy is no reason to report failure */ });
+    }
+    if (rejected.length) throw new Error(`Nicht zugestellt an: ${rejected.join(', ')}. Die übrigen Empfänger haben die Nachricht erhalten.`);
+  }
+
+  return {
+    capabilities: { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false },
+
+    async test() {
+      await client();
+      const s = transport(await opts.getToken?.());
+      try { await s.verify(); }
+      catch (e) { const r = readable(e, smtp.host); throw r instanceof AuthError ? new AuthError(`Postausgang: ${r.message}`) : new Error(`Postausgang: ${r.message}`); }
+      finally { s.close(); }
+    },
+    async close() { closed = true; const c = ops; ops = null; await c?.logout().catch(() => c.close()); },
+
+    watch(onChange, onState) {
+      let stopped = false, idle: ImapFlow | null = null, timer: NodeJS.Timeout | undefined, delay = 5_000;
+      const run = async () => {
+        if (stopped) return;
+        try {
+          const c = idle = await open();
+          if (stopped) return c.close();
+          const lost = new Promise<void>((resolve) => c.once('close', () => resolve()));
+          await c.mailboxOpen('INBOX', { readOnly: true });
+          for (const ev of ['exists', 'expunge', 'flags'] as const) c.on(ev, onChange);
+          delay = 5_000;
+          onState(null);
+          onChange(); // catch up on whatever happened while disconnected
+          while (!stopped && c.usable) await Promise.race([c.idle(), lost]);
+          throw new Error('Verbindung unterbrochen.');
+        } catch (e) {
+          idle?.close();
+          idle = null;
+          if (stopped) return;
+          onState(e as Error);
+          if (e instanceof AuthError) return;
+          timer = setTimeout(run, delay);
+          delay = Math.min(delay * 2, 5 * 60_000);
+        }
+      };
+      void run();
+      return () => { stopped = true; clearTimeout(timer); idle?.close(); };
+    },
+
+    listFolders,
+    async createFolder(parent, name) {
+      const c = await client();
+      await c.mailboxCreate(parent ? [...await delimiterPath(c, parent), name] : name).catch((e: unknown) => { throw readable(e, imap.host); });
+    },
+    async renameFolder(id, name) {
+      const c = await client();
+      const parts = await delimiterPath(c, id);
+      await c.mailboxRename(id, [...parts.slice(0, -1), name]).catch((e: unknown) => { throw readable(e, imap.host); });
+    },
+    async deleteFolder(id) { await (await client()).mailboxDelete(id).catch((e: unknown) => { throw readable(e, imap.host); }); },
+
+    sync,
+    setFlags: (folder, ids, flags) => inFolder(folder, async (c) => {
+      const pairs: [string, boolean | undefined][] = [['\\Seen', flags.seen], ['\\Flagged', flags.flagged], ['\\Answered', flags.answered]];
+      for (const [flag, on] of pairs) {
+        if (on === true) await c.messageFlagsAdd(range(ids), [flag], { uid: true });
+        else if (on === false) await c.messageFlagsRemove(range(ids), [flag], { uid: true });
+      }
+    }),
+    move: (folder, ids, target) => inFolder(folder, async (c) => {
+      const r = await c.messageMove(range(ids), target, { uid: true });
+      if (!r) throw new Error('Der Server hat das Verschieben abgelehnt.');
+      return new Map(ids.map((id) => { const uid = r.uidMap?.get(Number(id)); return [id, uid ? String(uid) : null]; }));
+    }),
+    remove: (folder, ids) => inFolder(folder, async (c) => {
+      if (!(await c.messageDelete(range(ids), { uid: true }))) throw new Error('Der Server hat das Löschen abgelehnt.');
+    }),
+    getAttachment: (folder, id, index) => inFolder(folder, async (c) => {
+      const m = await c.fetchOne(id, { source: true }, { uid: true });
+      if (!m || !m.source) throw new Error('Die Nachricht ist auf dem Server nicht mehr vorhanden.');
+      return attachmentFromMime(m.source, Number(index));
+    }),
+    send,
+    async saveDraft(folder, mail, previous) {
+      const c = await client();
+      const r = await c.append(folder, await buildMime(mail, { keepBcc: true }), ['\\Draft', '\\Seen']);
+      if (!r) throw new Error('Der Entwurf konnte nicht gespeichert werden.');
+      if (previous) await inFolder(folder, (cc) => cc.messageDelete(previous, { uid: true }));
+      return r.uid ? String(r.uid) : null;
+    },
+  };
+
+  async function delimiterPath(c: ImapFlow, path: string): Promise<string[]> {
+    const f = (await c.list()).find((x) => x.path === path);
+    return path.split(f?.delimiter || '/');
+  }
+}

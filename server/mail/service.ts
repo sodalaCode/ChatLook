@@ -1,0 +1,372 @@
+import type { Account, AccountKind, AuthKind, AutoReply, FolderRole } from '../../shared/types.ts';
+import type { Db, Row } from '../db.ts';
+import type { EventBus } from '../events.ts';
+import { createTokenSource, type OAuthClient, type OAuthTokens } from '../oauth.ts';
+import { createDemoProvider } from '../providers/demo.ts';
+import { createEwsProvider } from '../providers/ews.ts';
+import { createGraphProvider } from '../providers/graph.ts';
+import { createImapProvider } from '../providers/imap.ts';
+import { AuthError, type Provider } from '../providers/types.ts';
+import type { SecretBox } from '../secrets.ts';
+import type { SettingsStore } from '../settings.ts';
+import type { MailStore } from './store.ts';
+
+export interface AccountConfig {
+  imapHost: string; imapPort: number; imapSecure: boolean;
+  smtpHost: string; smtpPort: number; smtpSecure: boolean;
+  ewsUrl: string; username: string;
+}
+export interface AccountSecret { password?: string; tokens?: OAuthTokens }
+export interface AccountInput extends AccountConfig {
+  kind: AccountKind; auth: AuthKind; email: string; name: string; signature: string;
+}
+export type MessageAction =
+  | { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' }
+  | { type: 'move'; folderId: number } | { type: 'snooze'; until: number }
+  | { type: 'category' | 'uncategory'; categoryId: number };
+
+interface Runtime {
+  provider: Provider; state: Account['state']; error: string | null;
+  stopWatch?: () => void; timer?: NodeJS.Timeout; debounce?: NodeJS.Timeout;
+  running: Promise<void> | null; again: false | 'inbox' | 'all';
+}
+
+const NONE = { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false };
+const FULL_SYNC_MS = 3 * 60_000;
+const ORDER: FolderRole[] = ['inbox', 'sent', 'drafts', 'archive'];
+const FIRST_RUN_AI = { days: 2, max: 15 };
+
+export class MailService {
+  #db: Db; #box: SecretBox; #settings: SettingsStore; #bus: EventBus;
+  readonly store: MailStore;
+  #live = new Map<number, Runtime>();
+  /** Unread mail that just arrived in an inbox; `first` marks the initial import. */
+  onArrival: (messageIds: number[], first: boolean) => Promise<void> = async () => {};
+  /** Called after each full sync so that calendar, contacts and tasks can follow. */
+  onFullSync: (accountId: number) => Promise<void> = async () => {};
+
+  constructor(db: Db, box: SecretBox, settings: SettingsStore, bus: EventBus, store: MailStore) {
+    this.#db = db; this.#box = box; this.#settings = settings; this.#bus = bus; this.store = store;
+  }
+
+  // ---- accounts ----
+  #row(id: number): Row {
+    const r = this.#db.get('SELECT * FROM accounts WHERE id = ?', id);
+    if (!r) throw new Error('Das Konto gibt es nicht mehr.');
+    return r;
+  }
+  #toAccount(r: Row): Account {
+    const live = this.#live.get(r.id);
+    return {
+      id: r.id, kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature,
+      ...(JSON.parse(r.config) as AccountConfig),
+      state: live?.state ?? 'offline', error: live?.error ?? null, capabilities: live?.provider.capabilities ?? NONE,
+    };
+  }
+  accounts(): Account[] { return this.#db.all('SELECT * FROM accounts ORDER BY id').map((r) => this.#toAccount(r)); }
+  account(id: number): Account { return this.#toAccount(this.#row(id)); }
+  provider(id: number): Provider {
+    const live = this.#live.get(id);
+    if (!live) throw new Error('Das Konto ist nicht verbunden.');
+    return live.provider;
+  }
+
+  oauthClient(vendor: 'microsoft' | 'google'): OAuthClient {
+    const s = this.#settings.get();
+    const client: OAuthClient = vendor === 'microsoft'
+      ? { vendor, clientId: s.microsoftClientId, tenant: s.microsoftTenant || 'common' }
+      : { vendor, clientId: s.googleClientId, clientSecret: this.#settings.secret('googleClientSecret') ?? undefined };
+    if (!client.clientId) throw new Error(`Für die ${vendor === 'microsoft' ? 'Microsoft' : 'Google'}-Anmeldung fehlt noch die Client-ID (Einstellungen › Konten).`);
+    return client;
+  }
+
+  #build(input: AccountInput, secret: AccountSecret, onTokens: (t: OAuthTokens) => void): Provider {
+    const getToken = secret.tokens && (input.auth === 'microsoft' || input.auth === 'google')
+      ? createTokenSource(this.oauthClient(input.auth), secret.tokens, onTokens) : undefined;
+    const username = input.username || input.email;
+    switch (input.kind) {
+      case 'demo': return createDemoProvider();
+      case 'graph':
+        if (!getToken) throw new AuthError('Bitte mit Microsoft anmelden.');
+        return createGraphProvider({ email: input.email, getToken });
+      case 'ews': return createEwsProvider({ url: input.ewsUrl, username, password: secret.password ?? '', email: input.email });
+      case 'imap': return createImapProvider({
+        email: input.email, username, password: secret.password, getToken,
+        imap: { host: input.imapHost, port: input.imapPort, secure: input.imapSecure },
+        smtp: { host: input.smtpHost, port: input.smtpPort, secure: input.smtpSecure },
+      });
+    }
+  }
+
+  /** Verifies the connection before anything is stored. */
+  async save(id: number | null, input: AccountInput, secret: AccountSecret | null): Promise<Account> {
+    const effective = secret ?? (id ? this.#secret(this.#row(id)) : {});
+    let fresh = effective;
+    const probe = this.#build(input, effective, (tokens) => { fresh = { tokens }; });
+    try { await probe.test(); } finally { await probe.close().catch(() => {}); }
+    const { kind, auth, email, name, signature, ...rest } = input;
+    const config: AccountConfig = {
+      imapHost: rest.imapHost, imapPort: rest.imapPort, imapSecure: rest.imapSecure, smtpHost: rest.smtpHost,
+      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username,
+    };
+    const values = [kind, auth, email, name, signature, JSON.stringify(config), this.#box.seal(fresh)];
+    if (id) this.#db.run('UPDATE accounts SET kind=?, auth=?, email=?, name=?, signature=?, config=?, secret=? WHERE id=?', ...values, id);
+    else id = this.#db.run('INSERT INTO accounts (kind, auth, email, name, signature, config, secret) VALUES (?,?,?,?,?,?,?)', ...values).id;
+    await this.#disconnect(id);
+    this.#connect(id);
+    return this.account(id);
+  }
+  /** Name and signature do not need a new connection test. */
+  updateProfile(id: number, name: string, signature: string) {
+    this.#db.run('UPDATE accounts SET name = ?, signature = ? WHERE id = ?', name, signature, id);
+    this.#bus.emit({ type: 'accounts' });
+  }
+  async remove(id: number) {
+    await this.#disconnect(id);
+    this.#db.run('DELETE FROM accounts WHERE id = ?', id);
+    this.#bus.emit({ type: 'accounts' }); this.#bus.emit({ type: 'mail' });
+  }
+  #secret(r: Row): AccountSecret { return r.secret ? this.#box.open<AccountSecret>(r.secret) : {}; }
+
+  start() { for (const { id } of this.#db.all('SELECT id FROM accounts')) this.#connect(id); }
+  async stop() { await Promise.all([...this.#live.keys()].map((id) => this.#disconnect(id))); }
+
+  #setState(id: number, state: Account['state'], error: string | null) {
+    const live = this.#live.get(id);
+    if (!live || (live.state === state && live.error === error)) return;
+    if (state === 'auth-error' && live.state !== 'auth-error') {
+      this.#bus.emit({ type: 'notify', kind: 'error', title: 'Anmeldung erforderlich', body: `${this.#row(id).email}: ${error}` });
+    }
+    live.state = state; live.error = error;
+    this.#bus.emit({ type: 'accounts' });
+  }
+  #fail(id: number, e: unknown) {
+    this.#setState(id, e instanceof AuthError ? 'auth-error' : 'offline', (e as Error).message);
+  }
+
+  #connect(id: number) {
+    const r = this.#row(id);
+    const secret = this.#secret(r);
+    let provider: Provider;
+    try {
+      provider = this.#build(
+        { kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature, ...(JSON.parse(r.config) as AccountConfig) }, secret,
+        (tokens) => this.#db.run('UPDATE accounts SET secret = ? WHERE id = ?', this.#box.seal({ ...secret, tokens }), id));
+    } catch (e) {
+      provider = createDemoProvider(); // inert stand-in until the configuration is fixed
+      this.#live.set(id, { provider, state: 'auth-error', error: (e as Error).message, running: null, again: false });
+      this.#bus.emit({ type: 'accounts' });
+      return;
+    }
+    const live: Runtime = { provider, state: 'connecting', error: null, running: null, again: false };
+    this.#live.set(id, live);
+    this.#bus.emit({ type: 'accounts' });
+    live.stopWatch = provider.watch(
+      () => { clearTimeout(live.debounce); live.debounce = setTimeout(() => void this.sync(id, r.kind === 'imap' ? 'inbox' : 'all'), 250); },
+      (error) => { if (error) this.#fail(id, error); else this.#setState(id, 'online', null); },
+    );
+    const full = async () => {
+      await this.sync(id, 'all');
+      if (this.#live.get(id) === live) live.timer = setTimeout(full, FULL_SYNC_MS);
+    };
+    void full();
+  }
+  async #disconnect(id: number) {
+    const live = this.#live.get(id);
+    if (!live) return;
+    this.#live.delete(id);
+    clearTimeout(live.timer); clearTimeout(live.debounce);
+    live.stopWatch?.();
+    await live.provider.close().catch(() => {});
+    await live.running?.catch(() => {});
+  }
+
+  // ---- synchronisation ----
+  /** One sync per account at a time; requests during a run are merged into one follow-up. */
+  sync(id: number, scope: 'inbox' | 'all' = 'all'): Promise<void> {
+    const live = this.#live.get(id);
+    if (!live) return Promise.resolve();
+    if (live.running) { live.again = live.again === 'all' ? 'all' : scope; return live.running; }
+    live.running = (async () => {
+      let next: false | 'inbox' | 'all' = scope;
+      while (next && this.#live.get(id) === live) {
+        live.again = false;
+        try {
+          await this.#syncOnce(id, live, next);
+          if (this.#live.get(id) === live) this.#setState(id, 'online', null);
+        } catch (e) { if (this.#live.get(id) === live) this.#fail(id, e); return; }
+        next = live.again;
+      }
+    })().finally(() => { live.running = null; });
+    return live.running;
+  }
+
+  async #syncOnce(id: number, live: Runtime, scope: 'inbox' | 'all') {
+    if (scope === 'all' || !this.store.folderByRole(id, 'inbox')) {
+      if (this.store.updateFolders(id, await live.provider.listFolders())) this.#bus.emit({ type: 'mail' });
+    }
+    const rank = (r: Row) => { const i = ORDER.indexOf(r.role); return i < 0 ? 99 : i; };
+    const folders = this.#db.all('SELECT * FROM folders WHERE account_id = ?', id)
+      .filter((f) => scope === 'all' || f.role === 'inbox').sort((a, b) => rank(a) - rank(b));
+    for (const f of folders) {
+      if (this.#live.get(id) !== live) return;
+      await this.#syncFolder(id, live.provider, f);
+    }
+    if (scope === 'all') await this.onFullSync(id).catch((e: unknown) => console.error('Kalender/Kontakte-Abgleich:', (e as Error).message));
+  }
+
+  async #syncFolder(accountId: number, provider: Provider, f: Row) {
+    const first = !f.synced_at;
+    const arrived: number[] = [];
+    let firstRunAi = 0;
+    const since = Date.now() - this.#settings.get().syncDays * 86_400_000;
+    for await (const batch of provider.sync(f.remote_id, { syncState: f.sync_state, since, known: () => this.store.knownRemoteIds(f.id) })) {
+      if (!this.#db.get('SELECT 1 FROM folders WHERE id = ?', f.id)) return; // account or folder was removed meanwhile
+      let changed = 0;
+      const fresh: number[] = [];
+      this.#db.tx(() => {
+        if (batch.reset) { this.store.clearFolder(f.id); changed++; }
+        if (batch.deletes?.length) changed += this.store.removeRemote(f.id, batch.deletes);
+        if (batch.flags?.length) changed += this.store.applyFlags(f.id, batch.flags);
+        for (const m of batch.upserts ?? []) {
+          const isNew = this.store.upsert(accountId, f.id, m);
+          changed++;
+          if (isNew && f.role === 'inbox' && !m.seen && !m.isDraft) {
+            if (!first) fresh.push(isNew);
+            else if (m.date > Date.now() - FIRST_RUN_AI.days * 86_400_000 && firstRunAi < FIRST_RUN_AI.max) { firstRunAi++; fresh.push(isNew); }
+          }
+        }
+        if (batch.syncState !== undefined) this.#db.run('UPDATE folders SET sync_state = ? WHERE id = ?', batch.syncState, f.id);
+      });
+      if (first) { if (fresh.length) await this.onArrival(fresh, true); } else arrived.push(...fresh);
+      if (changed) this.#bus.emit({ type: 'mail' });
+    }
+    this.#db.run('UPDATE folders SET synced_at = ? WHERE id = ?', Date.now(), f.id);
+    // Only now: rules may move mail, which needs the mailbox the sync was holding.
+    if (arrived.length) await this.onArrival(arrived, false);
+  }
+
+  // ---- actions ----
+  async act(ids: number[], action: MessageAction): Promise<void> {
+    const groups = new Map<number, Row[]>();
+    for (const id of ids) {
+      const r = this.store.row(id);
+      if (r) groups.set(r.folder_id, [...(groups.get(r.folder_id) ?? []), r]);
+    }
+    for (const [folderId, rows] of groups) await this.#actInFolder(this.store.folderRow(folderId)!, rows, action);
+    this.#bus.emit({ type: 'mail' });
+  }
+
+  async #actInFolder(folder: Row, rows: Row[], action: MessageAction) {
+    const provider = this.provider(folder.account_id);
+    const remote = rows.map((r) => r.remote_id as string);
+    const flag = async (column: 'seen' | 'flagged', on: boolean) => {
+      await provider.setFlags(folder.remote_id, remote, { [column]: on });
+      this.#db.tx(() => rows.forEach((r) => this.#db.run(`UPDATE messages SET ${column} = ? WHERE id = ?`, Number(on), r.id)));
+    };
+    switch (action.type) {
+      case 'read': return flag('seen', true);
+      case 'unread': return flag('seen', false);
+      case 'flag': return flag('flagged', true);
+      case 'unflag': return flag('flagged', false);
+      case 'snooze': return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET snoozed_until = ? WHERE id = ?', action.until, r.id)));
+      case 'unsnooze': return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET snoozed_until = NULL WHERE id = ?', r.id)));
+      case 'category': case 'uncategory': {
+        const name = this.#db.get('SELECT name FROM categories WHERE id = ?', action.categoryId)?.name;
+        if (!name) return;
+        for (const r of rows) {
+          const names = this.store.categoryNames(r.id).filter((n) => n !== name);
+          if (action.type === 'category') names.push(name);
+          await provider.setCategories?.(folder.remote_id, r.remote_id, names);
+          this.store.setCategoryNames(r.id, names);
+        }
+        return;
+      }
+      case 'delete':
+        if (folder.role === 'trash' || !this.store.folderByRole(folder.account_id, 'trash')) {
+          await provider.remove(folder.remote_id, remote);
+          this.store.removeRemote(folder.id, remote);
+          return;
+        }
+        return this.#move(folder, rows, this.store.folderByRole(folder.account_id, 'trash')!);
+      case 'junk': return this.#move(folder, rows, await this.#ensureRole(folder.account_id, 'junk', 'Junk'));
+      case 'archive': return this.#move(folder, rows, await this.#ensureRole(folder.account_id, 'archive', 'Archiv'));
+      case 'move': {
+        const target = this.store.folderRow(action.folderId);
+        if (!target || target.account_id !== folder.account_id) throw new Error('Nachrichten können nur innerhalb eines Kontos verschoben werden.');
+        return this.#move(folder, rows, target);
+      }
+    }
+  }
+
+  async #ensureRole(accountId: number, role: string, name: string): Promise<Row> {
+    const find = () => this.store.folderByRole(accountId, role)
+      ?? this.#db.get('SELECT * FROM folders WHERE account_id = ? AND name = ? COLLATE NOCASE', accountId, name);
+    const existing = find();
+    if (existing) return existing;
+    const p = this.provider(accountId);
+    await p.createFolder(null, name);
+    this.store.updateFolders(accountId, await p.listFolders());
+    const created = find();
+    if (!created) throw new Error(`Der Ordner „${name}“ konnte nicht angelegt werden.`);
+    return created;
+  }
+
+  async #move(from: Row, rows: Row[], to: Row) {
+    if (from.id === to.id) return;
+    const map = await this.provider(from.account_id).move(from.remote_id, rows.map((r) => r.remote_id), to.remote_id);
+    let resync = false;
+    this.#db.tx(() => {
+      for (const r of rows) {
+        const id = map.get(r.remote_id);
+        if (id) {
+          this.#db.run('DELETE FROM messages WHERE folder_id = ? AND remote_id = ? AND id <> ?', to.id, id, r.id);
+          this.#db.run('UPDATE messages SET folder_id = ?, remote_id = ?, snoozed_until = NULL WHERE id = ?', to.id, id, r.id);
+        } else { this.#db.run('DELETE FROM messages WHERE id = ?', r.id); resync = true; }
+      }
+    });
+    if (resync) void this.sync(from.account_id, 'all');
+  }
+
+  async folderOp(op: { type: 'create'; accountId: number; parentId: number | null; name: string } | { type: 'rename'; id: number; name: string } | { type: 'delete'; id: number }) {
+    const folder = op.type === 'create' ? null : this.store.folderRow(op.id);
+    if (op.type !== 'create' && (!folder || folder.role)) throw new Error('Standardordner können nicht geändert werden.');
+    const accountId = op.type === 'create' ? op.accountId : folder!.account_id as number;
+    const p = this.provider(accountId);
+    if (op.type === 'create') await p.createFolder(op.parentId ? this.store.folderRow(op.parentId)?.remote_id ?? null : null, op.name);
+    if (op.type === 'rename') await p.renameFolder(folder!.remote_id, op.name);
+    if (op.type === 'delete') await p.deleteFolder(folder!.remote_id);
+    this.store.updateFolders(accountId, await p.listFolders());
+    this.#bus.emit({ type: 'mail' });
+  }
+
+  async attachment(id: number): Promise<{ filename: string; contentType: string; content: Buffer }> {
+    const a = this.#db.get(`SELECT a.*, m.remote_id AS mid, m.account_id, f.remote_id AS fid FROM attachments a
+      JOIN messages m ON m.id = a.message_id JOIN folders f ON f.id = m.folder_id WHERE a.id = ?`, id);
+    if (!a) throw new Error('Die Anlage gibt es nicht mehr.');
+    return { filename: a.filename, contentType: a.content_type, content: await this.provider(a.account_id).getAttachment(a.fid, a.mid, a.remote_id) };
+  }
+
+  // ---- automatic replies ----
+  async getAutoReply(id: number): Promise<AutoReply> {
+    const p = this.provider(id);
+    if (p.autoReply) return p.autoReply.get();
+    const raw = this.#row(id).auto_reply;
+    return raw ? JSON.parse(raw) : { enabled: false, from: null, until: null, text: '' };
+  }
+  async setAutoReply(id: number, value: AutoReply) {
+    const p = this.provider(id);
+    if (p.autoReply) return p.autoReply.set(value);
+    this.#db.tx(() => {
+      this.#db.run('UPDATE accounts SET auto_reply = ? WHERE id = ?', JSON.stringify(value), id);
+      this.#db.run('DELETE FROM auto_replied WHERE account_id = ?', id);
+    });
+  }
+
+  /** Brings back snoozed mail. Returns the ids that woke up. */
+  wakeSnoozed(): Row[] {
+    const due = this.#db.all('SELECT * FROM messages WHERE snoozed_until <= ?', Date.now());
+    if (due.length) { this.#db.run('UPDATE messages SET snoozed_until = NULL WHERE snoozed_until <= ?', Date.now()); this.#bus.emit({ type: 'mail' }); }
+    return due;
+  }
+}

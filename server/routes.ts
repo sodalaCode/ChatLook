@@ -1,0 +1,321 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
+import type { Bootstrap, ComposePayload, MessageFull, Settings } from '../shared/types.ts';
+import type { ClaudeEngine } from './ai/claude.ts';
+import type { Knowledge } from './ai/knowledge.ts';
+import { checkMcpUrl, listMcpTools } from './ai/mcp.ts';
+import type { AiPipeline } from './ai/pipeline.ts';
+import type { CalendarService } from './calendar/service.ts';
+import type { Db } from './db.ts';
+import { discover } from './discovery.ts';
+import type { EventBus } from './events.ts';
+import type { Automation } from './mail/automation.ts';
+import { textToHtml } from './mail/html.ts';
+import type { Outbox } from './mail/outbox.ts';
+import type { AccountInput, MailService } from './mail/service.ts';
+import { beginAuth, finishAuth, type OAuthVendor } from './oauth.ts';
+import type { Pim } from './pim.ts';
+import { discoverEwsUrl } from './providers/ews.ts';
+import type { SettingsStore } from './settings.ts';
+
+export interface Services {
+  db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; calendar: CalendarService; pim: Pim;
+  knowledge: Knowledge; ai: AiPipeline; claude: ClaudeEngine; automation: Automation;
+  demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
+}
+
+const id = z.coerce.number().int().positive();
+const params = z.object({ id });
+const text = z.string().max(2_000_000);
+const line = z.string().max(2_000);
+const address = z.object({ name: line, address: line });
+const importance = z.enum(['high', 'normal', 'low']);
+const nullableId = id.nullable();
+const occurrence = z.object({ scope: z.enum(['occurrence', 'series']), occurrenceStart: z.number().nullable() });
+
+const composeShape = z.object({
+  accountId: id, mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
+  subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), forwardAttachmentIds: z.array(id),
+  attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(),
+});
+const actionShape = z.discriminatedUnion('type', [
+  z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'delete', 'unsnooze']) }),
+  z.object({ type: z.literal('move'), folderId: id }), z.object({ type: z.literal('snooze'), until: z.number() }),
+  z.object({ type: z.enum(['category', 'uncategory']), categoryId: id }),
+]);
+const accountShape = z.object({
+  kind: z.enum(['imap', 'ews']), email: line, name: line, signature: text, password: line.nullable(), username: line, ewsUrl: line,
+  imapHost: line, imapPort: z.number(), imapSecure: z.boolean(), smtpHost: line, smtpPort: z.number(), smtpSecure: z.boolean(),
+});
+const wall = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/);
+const eventShape = z.object({
+  accountId: nullableId, title: line, location: line, description: text, start: wall, end: wall, tz: line, allDay: z.boolean(), rrule: line.nullable(),
+  reminderMinutes: z.number().int().min(0).nullable(), showAs: z.enum(['busy', 'free', 'tentative', 'oof']), attendees: z.array(address),
+}).refine((e) => e.start.length === (e.allDay ? 10 : 16) && e.end.length === e.start.length);
+const contactShape = z.object({ accountId: nullableId, name: line, email: line, phone: line, company: line, jobTitle: line, address: line, notes: text });
+const taskShape = z.object({ accountId: nullableId, title: line, notes: text, due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), priority: importance, done: z.boolean(), messageId: nullableId });
+const ruleShape = z.object({
+  name: line, enabled: z.boolean(), match: z.enum(['all', 'any']), stop: z.boolean(),
+  conditions: z.array(z.object({ field: z.enum(['from', 'to', 'subject', 'body', 'attachment']), value: line })),
+  actions: z.array(z.object({ type: z.enum(['move', 'category', 'markRead', 'flag', 'delete', 'noAi']), value: line })),
+});
+const settingsShape = z.object({
+  aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
+  claudeTools: z.array(line), mcpServers: z.array(z.object({ id: z.string().regex(/^[a-z0-9]{1,20}$/), label: line, url: line, enabled: z.boolean(), allowedTools: z.array(line) })),
+  aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
+  syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']),
+  microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
+  googleClientSecret: line.nullable(), mcpTokens: z.record(z.string(), line.nullable()),
+}).partial();
+const autoReplyShape = z.object({ enabled: z.boolean(), from: z.number().nullable(), until: z.number().nullable(), text });
+
+const INLINE = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i;
+
+export function registerRoutes(app: FastifyInstance, s: Services) {
+  const { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai } = s;
+  const full = (messageId: number): MessageFull => {
+    const row = mail.store.row(messageId);
+    if (!row) throw new Error('Die Nachricht gibt es nicht mehr.');
+    return mail.store.full(row, calendar.invite(row));
+  };
+  const ok = { ok: true };
+
+  app.get('/api/bootstrap', (): Bootstrap => ({
+    accounts: mail.accounts(), folders: mail.store.folders(), categories: mail.store.categories(), settings: settings.get(),
+    counts: mail.store.counts(), demo: s.demo, version: s.version,
+  }));
+  app.get('/api/events', (_req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    reply.raw.write('retry: 2000\n\n');
+    const stop = bus.subscribe((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
+    const beat = setInterval(() => reply.raw.write(':\n\n'), 25_000);
+    reply.raw.on('close', () => { stop(); clearInterval(beat); });
+  });
+
+  // ---- mail ----
+  app.get('/api/messages', (req) => mail.store.list(z.object({
+    folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai']).optional(), categoryId: id.optional(),
+    filter: z.enum(['unread', 'flagged', 'attachments', 'ai']).optional(), q: line.optional(), before: z.coerce.number().optional(), limit: z.coerce.number().int().min(1).optional(),
+  }).parse(req.query)));
+  app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
+  app.get('/api/messages/:id/thread', (req) => mail.store.thread(params.parse(req.params).id).map((r) => mail.store.full(r, calendar.invite(r))));
+  /** The body as a page of its own: no scripts, no access to anything, remote images only on request. */
+  app.get('/api/messages/:id/body', (req, reply) => {
+    const m = full(params.parse(req.params).id);
+    const { images } = z.object({ images: z.string().optional() }).parse(req.query);
+    reply.header('content-security-policy', `default-src 'none'; img-src data:${images ? ' https:' : ''}; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox${images ? '; upgrade-insecure-requests' : ''}`)
+      .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8');
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html{overflow:hidden}body{margin:0;padding:2px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b1b1b;overflow-wrap:break-word}img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${m.html ?? textToHtml(m.text)}</body></html>`;
+  });
+  app.post('/api/messages/actions', async (req) => {
+    const { ids, action } = z.object({ ids: z.array(id).max(1000), action: actionShape }).parse(req.body);
+    await mail.act(ids, action);
+    return ok;
+  });
+  app.post('/api/messages/:id/invite', async (req) => {
+    const b = z.object({ status: z.enum(['accepted', 'tentative', 'declined']), comment: text }).parse(req.body);
+    await calendar.respond(params.parse(req.params).id, b.status, b.comment);
+    return ok;
+  });
+  const sendFile = (reply: FastifyReply, f: { filename: string; contentType: string; content: Buffer }, inline: boolean) => reply
+    .header('content-disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.filename || 'Anlage').replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`)
+    .type(inline ? f.contentType : 'application/octet-stream').send(f.content);
+  app.get('/api/attachments/:id', async (req, reply) => {
+    const file = await mail.attachment(params.parse(req.params).id);
+    return sendFile(reply, file, 'inline' in (req.query as object) && INLINE.test(file.contentType));
+  });
+  app.post('/api/folders', async (req) => {
+    await mail.folderOp(z.discriminatedUnion('type', [
+      z.object({ type: z.literal('create'), accountId: id, parentId: nullableId, name: line.min(1) }),
+      z.object({ type: z.literal('rename'), id, name: line.min(1) }), z.object({ type: z.literal('delete'), id }),
+    ]).parse(req.body));
+    return ok;
+  });
+  app.get('/api/suggest', (req) => mail.store.suggest(z.object({ q: line.min(1) }).parse(req.query).q));
+
+  // ---- sending ----
+  app.get('/api/outbox', () => outbox.items());
+  app.post('/api/send', (req) => {
+    const b = z.object({ payload: composeShape, sendAt: z.number().nullable(), draftId: nullableId }).parse(req.body);
+    const out = outbox.enqueue(b.payload, b.sendAt ?? Date.now() + settings.get().undoSeconds * 1000);
+    if (b.draftId) db.run('DELETE FROM drafts WHERE id = ?', b.draftId);
+    bus.emit({ type: 'mail' });
+    return { id: out };
+  });
+  app.post('/api/outbox/:id/cancel', (req) => ({ payload: outbox.cancel(params.parse(req.params).id) }));
+  app.post('/api/outbox/:id/retry', (req) => { outbox.retry(params.parse(req.params).id); return ok; });
+  app.get('/api/drafts', () => db.all('SELECT * FROM drafts ORDER BY updated_at DESC').map((r) => ({ id: r.id, updatedAt: r.updated_at, payload: JSON.parse(r.payload) as ComposePayload })));
+  app.post('/api/drafts', (req) => {
+    const b = z.object({ id: nullableId, payload: composeShape }).parse(req.body);
+    const known = b.id && db.run('UPDATE drafts SET payload = ?, account_id = ?, updated_at = ? WHERE id = ?', JSON.stringify(b.payload), b.payload.accountId, Date.now(), b.id).changes;
+    const draftId = known ? b.id : db.run('INSERT INTO drafts (account_id, payload, updated_at) VALUES (?, ?, ?)', b.payload.accountId, JSON.stringify(b.payload), Date.now()).id;
+    if (!known) bus.emit({ type: 'mail' });
+    return { id: draftId };
+  });
+  app.delete('/api/drafts/:id', (req) => { db.run('DELETE FROM drafts WHERE id = ?', params.parse(req.params).id); bus.emit({ type: 'mail' }); return ok; });
+
+  // ---- categories and rules ----
+  app.post('/api/categories', (req) => {
+    const b = z.object({ id: nullableId, name: line.min(1), color: z.string().regex(/^#[0-9a-f]{6}$/i) }).parse(req.body);
+    if (db.get('SELECT 1 FROM categories WHERE name = ? AND id IS NOT ?', b.name, b.id)) throw new Error('Eine Kategorie mit diesem Namen gibt es schon.');
+    if (b.id) db.run('UPDATE categories SET name = ?, color = ? WHERE id = ?', b.name, b.color, b.id);
+    else db.run('INSERT INTO categories (name, color) VALUES (?, ?)', b.name, b.color);
+    bus.emit({ type: 'mail' });
+    return ok;
+  });
+  app.delete('/api/categories/:id', (req) => { db.run('DELETE FROM categories WHERE id = ?', params.parse(req.params).id); bus.emit({ type: 'mail' }); return ok; });
+  app.get('/api/rules', () => s.automation.rules());
+  app.put('/api/rules', (req) => {
+    const rules = z.array(ruleShape).parse(req.body);
+    db.tx(() => {
+      db.run('DELETE FROM rules');
+      rules.forEach((r, i) => db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, ?, ?, ?, ?, ?)', i, r.name, Number(r.enabled), r.match, JSON.stringify(r.conditions), JSON.stringify(r.actions), Number(r.stop)));
+    });
+    return s.automation.rules();
+  });
+  /** Applies all active rules to the mail already in the inboxes. */
+  app.post('/api/rules/run', async () => {
+    const ids = db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox'`).map((r) => r.id as number);
+    await s.automation.applyRules(ids);
+    return { checked: ids.length };
+  });
+
+  // ---- calendar, contacts, tasks ----
+  app.get('/api/calendar', (req) => { const q = z.object({ from: z.coerce.number(), to: z.coerce.number() }).parse(req.query); return calendar.list(q.from, q.to); });
+  app.post('/api/calendar', async (req) => { const b = z.object({ event: eventShape, sendFrom: nullableId }).parse(req.body); await calendar.create(b.event, b.sendFrom); return ok; });
+  app.put('/api/calendar/:id', async (req) => {
+    const b = occurrence.extend({ event: eventShape }).parse(req.body);
+    await calendar.update(params.parse(req.params).id, b.event, b.scope, b.occurrenceStart);
+    return ok;
+  });
+  app.post('/api/calendar/:id/delete', async (req) => { const b = occurrence.parse(req.body); await calendar.remove(params.parse(req.params).id, b.scope, b.occurrenceStart); return ok; });
+  app.post('/api/calendar/import', (req) => ({ imported: calendar.importIcs(z.object({ ics: z.string() }).parse(req.body).ics) }));
+  app.get('/api/calendar.ics', (_req, reply) => sendFile(reply, { filename: 'Kalender.ics', contentType: 'text/calendar', content: Buffer.from(calendar.exportIcs()) }, false));
+
+  app.get('/api/contacts', () => pim.contacts());
+  app.post('/api/contacts', async (req) => { await pim.saveContact(null, contactShape.parse(req.body)); return ok; });
+  app.put('/api/contacts/:id', async (req) => { await pim.saveContact(params.parse(req.params).id, contactShape.parse(req.body)); return ok; });
+  app.delete('/api/contacts/:id', async (req) => { await pim.removeContact(params.parse(req.params).id); return ok; });
+  app.post('/api/contacts/import', (req) => ({ imported: pim.importVcards(z.object({ vcf: z.string() }).parse(req.body).vcf) }));
+  app.get('/api/contacts.vcf', (_req, reply) => sendFile(reply, { filename: 'Kontakte.vcf', contentType: 'text/vcard', content: Buffer.from(pim.exportVcards()) }, false));
+  app.get('/api/tasks', () => pim.tasks());
+  app.post('/api/tasks', async (req) => { await pim.saveTask(null, taskShape.parse(req.body)); return ok; });
+  app.put('/api/tasks/:id', async (req) => { await pim.saveTask(params.parse(req.params).id, taskShape.parse(req.body)); return ok; });
+  app.delete('/api/tasks/:id', async (req) => { await pim.removeTask(params.parse(req.params).id); return ok; });
+
+  // ---- accounts ----
+  app.get('/api/accounts/discover', (req) => discover(z.object({ email: line }).parse(req.query).email));
+  const saveAccount = async (accountId: number | null, body: unknown) => {
+    const { password, ...b } = accountShape.parse(body);
+    if (s.demo) throw new Error('In der Demo können keine Konten verbunden werden.');
+    const old = accountId ? mail.account(accountId) : null;
+    const input: AccountInput = { ...b, auth: old && old.auth !== 'none' ? old.auth : 'password' };
+    if (password) input.auth = 'password';
+    if (!old && !password) throw new Error('Bitte das Passwort angeben.');
+    // A stored password must not be sent to a server someone else typed in.
+    if (old && !password && [old.imapHost !== b.imapHost, old.smtpHost !== b.smtpHost, old.ewsUrl !== b.ewsUrl].some(Boolean)) throw new Error('Bei einem anderen Server bitte das Passwort neu eingeben.');
+    if (input.kind === 'ews' && !input.ewsUrl) {
+      const url = await discoverEwsUrl(input.email, input.username || input.email, password ?? '');
+      if (!url) throw new Error('Der Exchange-Server wurde nicht gefunden. Bitte die EWS-Adresse eintragen (z. B. https://mail.firma.de/EWS/Exchange.asmx).');
+      input.ewsUrl = url;
+    }
+    return mail.save(accountId, input, password ? { password } : null);
+  };
+  app.post('/api/accounts', (req) => saveAccount(null, req.body));
+  app.put('/api/accounts/:id', (req) => saveAccount(params.parse(req.params).id, req.body));
+  app.patch('/api/accounts/:id', (req) => { const b = z.object({ name: line, signature: text }).parse(req.body); mail.updateProfile(params.parse(req.params).id, b.name, b.signature); return ok; });
+  app.delete('/api/accounts/:id', async (req) => { await mail.remove(params.parse(req.params).id); bus.emit({ type: 'calendar' }); bus.emit({ type: 'contacts' }); bus.emit({ type: 'tasks' }); return ok; });
+  app.post('/api/sync', async () => { await Promise.all(mail.accounts().map((a) => mail.sync(a.id, 'all'))); return ok; });
+  app.get('/api/accounts/:id/autoreply', (req) => mail.getAutoReply(params.parse(req.params).id));
+  app.put('/api/accounts/:id/autoreply', async (req) => { await mail.setAutoReply(params.parse(req.params).id, autoReplyShape.parse(req.body)); return ok; });
+
+  const logins = new Map<string, { vendor: OAuthVendor; verifier: string; redirect: string; accountId: number | null; at: number; status: 'waiting' | 'done' | 'error'; error: string | null }>();
+  app.post('/api/oauth/start', (req) => {
+    const b = z.object({ vendor: z.enum(['microsoft', 'google']), email: line, accountId: nullableId }).parse(req.body);
+    if (s.demo) throw new Error('In der Demo können keine Konten verbunden werden.');
+    // Microsoft accepts any port only for "localhost", Google only for the address itself.
+    const redirect = `http://${b.vendor === 'microsoft' ? 'localhost' : '127.0.0.1'}:${s.port()}/api/oauth/callback`;
+    const auth = beginAuth(mail.oauthClient(b.vendor), redirect, b.email || undefined);
+    for (const [k, l] of logins) if (Date.now() - l.at > 15 * 60_000) logins.delete(k);
+    logins.set(auth.state, { vendor: b.vendor, verifier: auth.verifier, redirect, accountId: b.accountId, at: Date.now(), status: 'waiting', error: null });
+    s.openExternal(auth.url);
+    return { state: auth.state, url: auth.url };
+  });
+  app.get('/api/oauth/status', (req) => {
+    const l = logins.get(z.object({ state: line }).parse(req.query).state);
+    return { status: l?.status ?? 'error', error: l ? l.error : 'Die Anmeldung ist abgelaufen.' };
+  });
+  app.get('/api/oauth/callback', async (req, reply) => {
+    const q = z.object({ state: line, code: z.string().max(10_000).optional(), error: line.optional() }).parse(req.query);
+    const l = logins.get(q.state);
+    reply.type('text/html; charset=utf-8').header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'").header('referrer-policy', 'no-referrer');
+    const page = (title: string, body: string) => `<!doctype html><meta charset="utf-8"><title>ChatLook</title><body style="font:17px system-ui;margin:18vh auto;max-width:30rem;padding:0 1rem"><h1>${title}</h1><p>${body}</p>`;
+    if (!l || l.status !== 'waiting' || !l.verifier) return reply.code(400).send(page('Anmeldung ungültig', 'Bitte in ChatLook neu beginnen.'));
+    const { verifier } = l;
+    l.verifier = ''; // single use
+    try {
+      if (!q.code) throw new Error('Die Anmeldung wurde abgebrochen.');
+      const r = await finishAuth(mail.oauthClient(l.vendor), l.redirect, q.code, verifier);
+      const old = l.accountId ? mail.account(l.accountId) : mail.accounts().find((a) => a.email.toLowerCase() === r.email.toLowerCase() && a.kind === (l.vendor === 'microsoft' ? 'graph' : 'imap'));
+      if (old && old.email.toLowerCase() !== r.email.toLowerCase()) throw new Error(`Angemeldet wurde ${r.email}, das Konto gehört aber zu ${old.email}.`);
+      await mail.save(old?.id ?? null, {
+        kind: l.vendor === 'microsoft' ? 'graph' : 'imap', auth: l.vendor, email: r.email, name: old?.name || r.name, signature: old?.signature ?? '', username: '', ewsUrl: '',
+        imapHost: l.vendor === 'google' ? 'imap.gmail.com' : '', imapPort: 993, imapSecure: true, smtpHost: l.vendor === 'google' ? 'smtp.gmail.com' : '', smtpPort: 465, smtpSecure: true,
+      }, { tokens: r.tokens });
+      l.status = 'done';
+      return page('Anmeldung abgeschlossen', 'Du kannst dieses Fenster schließen und zu ChatLook zurückkehren.');
+    } catch (e) {
+      l.status = 'error'; l.error = (e as Error).message;
+      return reply.code(400).send(page('Anmeldung fehlgeschlagen', 'Näheres steht in ChatLook. Dieses Fenster kann geschlossen werden.'));
+    }
+  });
+
+  // ---- settings ----
+  app.patch('/api/settings', (req): Settings => {
+    const { googleClientSecret, mcpTokens, mcpServers, ...rest } = settingsShape.parse(req.body);
+    const before = settings.get();
+    if (mcpServers) {
+      for (const m of mcpServers) {
+        checkMcpUrl(m.url);
+        // The token belongs to the old address.
+        if (before.mcpServers.some((o) => o.id === m.id && new URL(o.url).origin !== new URL(m.url).origin)) settings.setSecret(`mcp:${m.id}`, null);
+      }
+      for (const o of before.mcpServers) if (!mcpServers.some((m) => m.id === o.id)) settings.setSecret(`mcp:${o.id}`, null);
+      settings.update({ mcpServers: mcpServers.map((m) => ({ ...m, hasToken: false })) });
+    }
+    for (const [k, v] of Object.entries(mcpTokens ?? {})) if (/^[a-z0-9]{1,20}$/.test(k)) settings.setSecret(`mcp:${k}`, v);
+    if (googleClientSecret !== undefined) settings.setSecret('googleClientSecret', googleClientSecret);
+    settings.update(rest);
+    if (['aiEnabled', 'aiAuto', 'aiProvider', 'chatgptModel', 'claudeModel', 'claudeTriageModel'].some((k) => k in rest)) ai.resume();
+    bus.emit({ type: 'settings' });
+    return settings.get();
+  });
+
+  // ---- AI ----
+  const provider = z.object({ provider: z.enum(['chatgpt', 'claude']) });
+  app.get('/api/ai/status', async () => ({ connections: await ai.connections(), pauseReason: ai.pauseReason }));
+  app.post('/api/ai/:provider/login', (req) => {
+    if (s.demo) throw new Error('In der Demo ist keine Anmeldung möglich.');
+    ai.engines[provider.parse(req.params).provider].login().then(() => ai.resume(), (e: unknown) => console.error('KI-Anmeldung:', (e as Error).message)).finally(() => bus.emit({ type: 'settings' }));
+    return ok;
+  });
+  app.post('/api/ai/:provider/logout', async (req) => { await ai.engines[provider.parse(req.params).provider].logout(); bus.emit({ type: 'settings' }); return ok; });
+  app.get('/api/ai/connector-tools', () => s.claude.connectorTools());
+  app.get('/api/ai/mcp/:id/tools', (req) => {
+    const server = settings.get().mcpServers.find((m) => m.id === z.object({ id: line }).parse(req.params).id);
+    if (!server) throw new Error('Den MCP-Server gibt es nicht mehr.');
+    return listMcpTools(server, settings.secret(`mcp:${server.id}`));
+  });
+  app.post('/api/messages/:id/ai', (req) => { ai.request(params.parse(req.params).id, z.object({ instruction: z.string().max(4_000).nullable() }).parse(req.body).instruction?.trim() || null); return ok; });
+  app.patch('/api/messages/:id/ai', (req) => { ai.edit(params.parse(req.params).id, z.object({ draft: text }).parse(req.body).draft); return ok; });
+  app.delete('/api/messages/:id/ai', (req) => { ai.discard(params.parse(req.params).id); return ok; });
+  app.post('/api/ai/compose', (req) => {
+    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId }).parse(req.body);
+    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId);
+  });
+  app.get('/api/knowledge', () => knowledge.docs());
+  app.post('/api/knowledge', async (req) => { const b = z.object({ name: line.min(1), contentBase64: z.string() }).parse(req.body); await knowledge.add(b.name, Buffer.from(b.contentBase64, 'base64')); return knowledge.docs(); });
+  app.delete('/api/knowledge/:id', (req) => { knowledge.remove(params.parse(req.params).id); return knowledge.docs(); });
+  app.get('/api/knowledge/search', (req) => knowledge.search([z.object({ q: line }).parse(req.query).q]).map(({ text: _text, ...r }) => r));
+}

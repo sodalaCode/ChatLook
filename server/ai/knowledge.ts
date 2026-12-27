@@ -1,0 +1,103 @@
+import { extname } from 'node:path';
+import { strFromU8, unzipSync } from 'fflate';
+import type { AiSource, KnowledgeDoc } from '../../shared/types.ts';
+import type { Db } from '../db.ts';
+import { htmlToText } from '../mail/html.ts';
+import { parseMime } from '../mail/mime.ts';
+
+const CHUNK = 1400, OVERLAP = 200, MAX_BYTES = 50 * 1024 * 1024;
+const TEXT_TYPES = ['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.log', '.yml', '.yaml', '.xml', '.rtf'];
+export const SUPPORTED = [...TEXT_TYPES, '.html', '.htm', '.pdf', '.docx', '.pptx', '.xlsx', '.eml'];
+
+const decode = (b: Uint8Array) => {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
+};
+const xmlText = (xml: string) => htmlToText(xml);
+
+function office(ext: string, data: Uint8Array): string {
+  const files = unzipSync(data, { filter: (f) => /\.xml$/.test(f.name) && f.originalSize < 80 * 1024 * 1024 });
+  const read = (name: string) => (files[name] ? strFromU8(files[name]) : '');
+  const numbered = (re: RegExp) => Object.keys(files).filter((n) => re.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  if (ext === '.docx') return xmlText(read('word/document.xml').replace(/<w:tab\/>/g, '\t').replace(/<\/w:p>/g, '<br>').replace(/<\/w:tc>/g, ' | '));
+  if (ext === '.pptx') return numbered(/^ppt\/slides\/slide\d+\.xml$/).map((n) => xmlText(read(n).replace(/<\/a:p>/g, '<br>'))).join('\n\n');
+  const strings = [...read('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText(m[1]!.replace(/<rPh[\s\S]*?<\/rPh>/g, '')));
+  return numbered(/^xl\/worksheets\/sheet\d+\.xml$/).map((n) => [...read(n).matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((row) =>
+    [...row[1]!.matchAll(/<c([^>]*)>([\s\S]*?)<\/c>/g)].map(([, attrs = '', body = '']) => {
+      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '';
+      return /t="s"/.test(attrs) ? strings[Number(v)] ?? '' : v || xmlText(body);
+    }).join(' | ')).join('\n')).join('\n\n');
+}
+
+export async function extractText(name: string, data: Buffer): Promise<string> {
+  const ext = extname(name).toLowerCase();
+  if (ext === '.pdf') {
+    const { extractText: pdf, getDocumentProxy } = await import('unpdf');
+    return (await pdf(await getDocumentProxy(new Uint8Array(data)), { mergePages: true })).text;
+  }
+  if (['.docx', '.pptx', '.xlsx'].includes(ext)) return office(ext, new Uint8Array(data));
+  if (ext === '.eml') { const m = await parseMime(data); return `${m.subject}\n${m.from.name} ${m.from.address}\n\n${m.text}`; }
+  if (['.html', '.htm'].includes(ext)) return htmlToText(decode(data));
+  if (TEXT_TYPES.includes(ext)) return decode(data);
+  throw new Error(`Dateityp ${ext || 'unbekannt'} wird nicht unterstützt. Möglich sind: ${SUPPORTED.join(', ')}`);
+}
+
+/** Splits at paragraph or sentence borders, with a little overlap so that no statement is cut in half. */
+export function chunk(text: string): string[] {
+  const t = text.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const out: string[] = [];
+  for (let pos = 0; pos < t.length;) {
+    let end = Math.min(pos + CHUNK, t.length);
+    if (end < t.length) {
+      const window = t.slice(pos + CHUNK / 2, end);
+      const cut = Math.max(window.lastIndexOf('\n\n'), window.lastIndexOf('. ') + 1, window.lastIndexOf('\n'));
+      if (cut > 0) end = pos + CHUNK / 2 + cut;
+    }
+    out.push(t.slice(pos, end).trim());
+    pos = end >= t.length ? t.length : Math.max(end - OVERLAP, pos + 1);
+  }
+  return out.filter(Boolean);
+}
+
+const STOP = new Set('aber alle als am an auch auf aus bei bin bis bitte da dann das dass dem den der des die dies diese dieser doch ein eine einem einen einer eines er es für haben hallo hat ich ihr ihre ihnen im in ist ja kann können mein mit nach nicht noch nur oder sehr sich sie sind so über um und uns unser unsere vom von vor war was wenn wer wie wir wird zu zum zur the and for with that this you your our are have has from will can please'.split(' '));
+
+export class Knowledge {
+  #db: Db;
+  constructor(db: Db) { this.#db = db; }
+
+  docs(): KnowledgeDoc[] {
+    return this.#db.all('SELECT d.*, COUNT(c.id) AS chunks FROM docs d LEFT JOIN chunks c ON c.doc_id = d.id GROUP BY d.id ORDER BY d.name COLLATE NOCASE')
+      .map((r) => ({ id: r.id, name: r.name, bytes: r.bytes, chunks: r.chunks, addedAt: r.added_at }));
+  }
+  async add(name: string, data: Buffer): Promise<void> {
+    if (data.length > MAX_BYTES) throw new Error('Die Datei ist größer als 50 MB.');
+    const parts = chunk(await extractText(name, data));
+    if (!parts.length) throw new Error('In der Datei wurde kein Text gefunden. Eingescannte PDFs brauchen vorher eine Texterkennung.');
+    this.#db.tx(() => {
+      this.#db.run('DELETE FROM docs WHERE name = ?', name); // a new version replaces the old one
+      const { id } = this.#db.run('INSERT INTO docs (name, bytes, added_at) VALUES (?, ?, ?)', name, data.length, Date.now());
+      parts.forEach((text, seq) => {
+        const c = this.#db.run('INSERT INTO chunks (doc_id, seq, text) VALUES (?, ?, ?)', id, seq, text);
+        this.#db.run('INSERT INTO chunks_fts (rowid, name, text) VALUES (?, ?, ?)', c.id, name.replace(/[_\-.]/g, ' '), text);
+      });
+    });
+  }
+  remove(id: number) { this.#db.run('DELETE FROM docs WHERE id = ?', id); }
+
+  search(queries: string[], limit = 8): (AiSource & { text: string })[] {
+    const best = new Map<number, { score: number; name: string; text: string }>();
+    for (const q of queries) {
+      const words = [...new Set((q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((w) => !STOP.has(w)))].slice(0, 24);
+      if (!words.length) continue;
+      // Prefixes instead of stemming: "Lieferzeiten" also finds "Lieferzeit".
+      const match = words.map((w) => (w.length > 5 ? `"${w.slice(0, Math.max(5, w.length - 2))}"*` : `"${w}"`)).join(' OR ');
+      const rows = this.#db.all(`SELECT c.id, c.text, d.name, bm25(chunks_fts, 2.0, 1.0) AS rank FROM chunks_fts
+        JOIN chunks c ON c.id = chunks_fts.rowid JOIN docs d ON d.id = c.doc_id WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?`, match, limit);
+      rows.forEach((r, i) => { // reciprocal rank fusion across the queries
+        const prev = best.get(r.id);
+        best.set(r.id, { score: (prev?.score ?? 0) + 1 / (10 + i), name: r.name, text: r.text });
+      });
+    }
+    return [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit)
+      .map((b) => ({ kind: 'local', title: b.name, snippet: b.text.replace(/\s+/g, ' ').slice(0, 400), score: null, text: b.text }));
+  }
+}

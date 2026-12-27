@@ -1,0 +1,267 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary,
+} from '../../shared/types.ts';
+import { marks, type Db, type Row } from '../db.ts';
+import type { FlagUpdate, RemoteFolder, RemoteMessage } from '../providers/types.ts';
+import { cleanHtml, hasRemoteImages } from './html.ts';
+
+const PALETTE = ['#c2410c', '#b45309', '#4d7c0f', '#0f766e', '#0369a1', '#4338ca', '#7e22ce', '#be185d'];
+const MESSAGE_ID = /<[^<>\s]+>/g;
+
+export function aiFromRow(r: Row): AiInfo {
+  return {
+    status: r.status, priority: r.priority, topic: r.topic, summary: r.summary, reason: r.reason, draft: r.draft,
+    confidence: r.confidence, openQuestions: JSON.parse(r.open_questions), sources: JSON.parse(r.sources),
+    model: r.model, error: r.error, isExample: !!r.is_example, updatedAt: r.updated_at,
+  };
+}
+
+export type MessageQuery = {
+  folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai'; categoryId?: number;
+  filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
+};
+
+export class MailStore {
+  #db: Db;
+  constructor(db: Db) { this.#db = db; }
+
+  // ---- folders ----
+  folders(accountId?: number): Folder[] {
+    const rows = this.#db.all(`
+      SELECT f.*, p.id AS parent_id, COUNT(m.id) AS total, COALESCE(SUM(m.seen = 0), 0) AS unread
+      FROM folders f LEFT JOIN folders p ON p.account_id = f.account_id AND p.remote_id = f.parent_remote_id
+      LEFT JOIN messages m ON m.folder_id = f.id AND m.snoozed_until IS NULL
+      ${accountId ? 'WHERE f.account_id = ?' : ''} GROUP BY f.id ORDER BY f.path COLLATE NOCASE`, ...(accountId ? [accountId] : []));
+    return rows.map((r) => ({ id: r.id, accountId: r.account_id, name: r.name, path: r.path, role: r.role, parentId: r.parent_id, unread: r.unread, total: r.total }));
+  }
+  folderRow(id: number): Row | undefined { return this.#db.get('SELECT * FROM folders WHERE id = ?', id); }
+  folderByRole(accountId: number, role: string): Row | undefined {
+    return this.#db.get('SELECT * FROM folders WHERE account_id = ? AND role = ?', accountId, role);
+  }
+  /** Returns true if the folder tree changed. */
+  updateFolders(accountId: number, remote: RemoteFolder[]): boolean {
+    return this.#db.tx(() => {
+      let changes = 0;
+      for (const f of remote) {
+        changes += this.#db.run(`INSERT INTO folders (account_id, remote_id, parent_remote_id, name, path, role) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (account_id, remote_id) DO UPDATE SET parent_remote_id = excluded.parent_remote_id, name = excluded.name, path = excluded.path, role = excluded.role
+          WHERE (name, path, role, parent_remote_id) IS NOT (excluded.name, excluded.path, excluded.role, excluded.parent_remote_id)`,
+          accountId, f.remoteId, f.parentRemoteId, f.name, f.path, f.role).changes;
+      }
+      const ids = remote.map((f) => f.remoteId);
+      changes += this.#db.run('DELETE FROM folders WHERE account_id = ? AND remote_id NOT IN (SELECT value FROM json_each(?))', accountId, JSON.stringify(ids)).changes;
+      return changes > 0;
+    });
+  }
+
+  // ---- writing messages ----
+  knownRemoteIds(folderId: number): Set<string> {
+    return new Set(this.#db.all('SELECT remote_id FROM messages WHERE folder_id = ?', folderId).map((r) => r.remote_id));
+  }
+  clearFolder(folderId: number) { this.#db.run('DELETE FROM messages WHERE folder_id = ?', folderId); }
+  removeRemote(folderId: number, remoteIds: string[]): number {
+    return this.#db.tx(() => remoteIds.reduce((n, id) => n + this.#db.run('DELETE FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, id).changes, 0));
+  }
+  applyFlags(folderId: number, flags: FlagUpdate[]): number {
+    return this.#db.tx(() => flags.reduce((n, f) => {
+      const answered = f.answered === undefined ? null : Number(f.answered);
+      n += this.#db.run(`UPDATE messages SET seen = ?1, flagged = ?2, answered = COALESCE(?3, answered) WHERE folder_id = ?4 AND remote_id = ?5
+        AND (seen, flagged, answered) IS NOT (?1, ?2, COALESCE(?3, answered))`, Number(f.seen), Number(f.flagged), answered, folderId, f.remoteId).changes;
+      if (f.categories) {
+        const row = this.#db.get('SELECT id FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, f.remoteId);
+        if (row) this.setCategoryNames(row.id, f.categories);
+      }
+      return n;
+    }, 0));
+  }
+
+  #threadFor(accountId: number, m: RemoteMessage): string {
+    const refs = [...new Set([m.messageId, m.inReplyTo, ...m.references].flatMap((r) => r.match(MESSAGE_ID) ?? []))];
+    const threads = refs.length ? this.#db.all(`
+      SELECT DISTINCT thread_id FROM messages WHERE account_id = ? AND message_id IN (${marks(refs)})
+      UNION SELECT thread_id FROM messages WHERE account_id = ? AND ? <> '' AND in_reply_to = ?`,
+      accountId, ...refs, accountId, m.messageId, m.messageId).map((r) => r.thread_id as string) : [];
+    const [first = randomUUID(), ...others] = threads;
+    // A late arriving message can connect two so far separate conversations.
+    for (const t of others) this.#db.run('UPDATE messages SET thread_id = ? WHERE account_id = ? AND thread_id = ?', first, accountId, t);
+    return first;
+  }
+
+  /** Inserts or refreshes a message. Returns its id if it is new, otherwise null. */
+  upsert(accountId: number, folderId: number, m: RemoteMessage): number | null {
+    return this.#db.tx(() => {
+      const existing = this.#db.get('SELECT id FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, m.remoteId);
+      const snippet = m.text.replace(/\s+/g, ' ').trim().slice(0, 200);
+      const visible = m.attachments.some((a) => !a.inline && a.contentType !== 'text/calendar');
+      const values = [
+        m.from.name, m.from.address, JSON.stringify(m.to), JSON.stringify(m.cc), JSON.stringify(m.bcc), JSON.stringify(m.replyTo),
+        m.subject, m.date, snippet, m.text, m.html, Number(m.seen), Number(m.flagged), Number(m.answered), m.importance,
+        Number(visible), m.ics, JSON.stringify(m.headers),
+      ];
+      let id: number;
+      if (existing) {
+        id = existing.id;
+        this.#db.run(`UPDATE messages SET from_name=?, from_addr=?, to_json=?, cc_json=?, bcc_json=?, reply_to_json=?, subject=?, date=?,
+          snippet=?, text=?, html=?, seen=?, flagged=?, answered=?, importance=?, has_attachments=?, ics=?, headers=? WHERE id=?`, ...values, id);
+        this.#db.run('DELETE FROM attachments WHERE message_id = ?', id);
+        this.#db.run('DELETE FROM messages_fts WHERE rowid = ?', id);
+      } else {
+        id = this.#db.run(`INSERT INTO messages (from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, html,
+          seen, flagged, answered, importance, has_attachments, ics, headers, account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id)
+          VALUES (${Array(25).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
+      }
+      for (const a of m.attachments) {
+        this.#db.run('INSERT INTO attachments (message_id, remote_id, filename, content_type, size, inline) VALUES (?, ?, ?, ?, ?, ?)',
+          id, a.remoteId, a.filename, a.contentType, a.size, Number(a.inline));
+      }
+      const people = [...m.to, ...m.cc].map((a) => `${a.name} ${a.address}`).join(' ');
+      this.#db.run('INSERT INTO messages_fts (rowid, subject, sender, recipients, body) VALUES (?, ?, ?, ?, ?)', id, m.subject, `${m.from.name} ${m.from.address}`, people, m.text);
+      if (m.categories) this.setCategoryNames(id, m.categories);
+      return existing ? null : id;
+    });
+  }
+
+  // ---- categories ----
+  categories(): Category[] { return this.#db.all('SELECT * FROM categories ORDER BY name COLLATE NOCASE') as Category[]; }
+  categoryId(name: string): number {
+    const row = this.#db.get('SELECT id FROM categories WHERE name = ?', name);
+    if (row) return row.id;
+    const n = this.#db.get('SELECT COUNT(*) AS n FROM categories')!.n;
+    return this.#db.run('INSERT INTO categories (name, color) VALUES (?, ?)', name, PALETTE[n % PALETTE.length]!).id;
+  }
+  setCategoryNames(messageId: number, names: string[]) {
+    this.#db.tx(() => {
+      this.#db.run('DELETE FROM message_categories WHERE message_id = ?', messageId);
+      for (const n of names) if (n.trim()) this.#db.run('INSERT OR IGNORE INTO message_categories VALUES (?, ?)', messageId, this.categoryId(n.trim()));
+    });
+  }
+  categoryNames(messageId: number): string[] {
+    return this.#db.all('SELECT c.name FROM message_categories mc JOIN categories c ON c.id = mc.category_id WHERE mc.message_id = ?', messageId).map((r) => r.name);
+  }
+
+  // ---- reading ----
+  row(id: number): Row | undefined { return this.#db.get('SELECT * FROM messages WHERE id = ?', id); }
+  ai(id: number): AiInfo | null { const r = this.#db.get('SELECT * FROM ai WHERE message_id = ?', id); return r ? aiFromRow(r) : null; }
+
+  #categoryIds(id: number): number[] {
+    return this.#db.all('SELECT category_id FROM message_categories WHERE message_id = ?', id).map((r) => r.category_id);
+  }
+  #base(r: Row) {
+    return {
+      id: r.id as number, accountId: r.account_id as number, folderId: r.folder_id as number, threadId: r.thread_id as string,
+      from: { name: r.from_name, address: r.from_addr } as Address, to: JSON.parse(r.to_json) as Address[],
+      subject: r.subject as string, date: r.date as number, snippet: r.snippet as string,
+      seen: !!r.seen, flagged: !!r.flagged, answered: !!r.answered, hasAttachments: !!r.has_attachments,
+      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.#categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null,
+    };
+  }
+
+  list(q: MessageQuery): MessageSummary[] {
+    const where: string[] = [], args: (string | number)[] = [];
+    const add = (sql: string, ...a: (string | number)[]) => { where.push(sql); args.push(...a); };
+    if (q.folderId) add('m.folder_id = ?', q.folderId);
+    if (q.view === 'inbox') add(`f.role = 'inbox'`);
+    if (q.view === 'flagged') add(`m.flagged = 1 AND f.role IS NOT 'trash'`);
+    if (q.view === 'ai') add(`EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.status = 'ready') AND f.role IS NOT 'trash'`);
+    if (q.view === 'snoozed') add('m.snoozed_until IS NOT NULL'); else if (!q.q) add('m.snoozed_until IS NULL');
+    if (q.categoryId) add('EXISTS (SELECT 1 FROM message_categories mc WHERE mc.message_id = m.id AND mc.category_id = ?)', q.categoryId);
+    if (q.filter === 'unread') add('m.seen = 0');
+    if (q.filter === 'flagged') add('m.flagged = 1');
+    if (q.filter === 'attachments') add('m.has_attachments = 1');
+    if (q.filter === 'ai') add(`EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.status = 'ready')`);
+    if (q.q) for (const c of searchClauses(q.q)) add(c.sql, ...c.args);
+    const rows = this.#db.all(`
+      WITH hits AS (
+        SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
+          COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_count,
+          SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread
+        FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
+      ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY date DESC, id DESC LIMIT ?`,
+      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 200));
+    return rows.map((r) => {
+      const ai = this.ai(r.id);
+      return {
+        ...this.#base(r), threadCount: r.thread_count, threadUnread: r.thread_unread,
+        ai: ai && { status: ai.status, priority: ai.priority, summary: ai.summary, topic: ai.topic, confidence: ai.confidence },
+      };
+    });
+  }
+
+  full(r: Row, invite: InviteInfo | null): MessageFull {
+    const folder = this.folderRow(r.folder_id)!;
+    return {
+      ...this.#base(r), cc: JSON.parse(r.cc_json), bcc: JSON.parse(r.bcc_json), replyTo: JSON.parse(r.reply_to_json),
+      folderRole: folder.role, folderName: folder.name, text: r.text,
+      html: r.html ? cleanHtml(r.html) : null, hasRemoteImages: r.html ? hasRemoteImages(r.html) : false,
+      attachments: this.#db.all('SELECT * FROM attachments WHERE message_id = ? ORDER BY id', r.id)
+        .map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, inline: !!a.inline })),
+      invite, ai: this.ai(r.id),
+    };
+  }
+
+  /** The conversation a message belongs to; trash and junk only show up if the message itself is in there. */
+  thread(messageId: number): Row[] {
+    const m = this.#db.get('SELECT m.*, f.role FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id = ?', messageId);
+    if (!m) return [];
+    const hidden = ['trash', 'junk', 'drafts'].filter((r) => r !== m.role);
+    const rows = this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id
+      WHERE m.account_id = ? AND m.thread_id = ? AND (f.role IS NULL OR f.role NOT IN (${marks(hidden)})) ORDER BY m.date, m.id`, m.account_id, m.thread_id, ...hidden);
+    // The same mail can sit in several folders (Gmail labels, mails to oneself).
+    const seen = new Set<string>();
+    return rows.filter((r) => r.id === messageId || !r.message_id || r.message_id !== m.message_id)
+      .filter((r) => !r.message_id || r.id === messageId || (!seen.has(r.message_id) && !!seen.add(r.message_id)));
+  }
+
+  counts() {
+    const n = (sql: string) => this.#db.get(sql)!.n as number;
+    return {
+      flagged: n(`SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE flagged = 1 AND f.role IS NOT 'trash'`),
+      snoozed: n('SELECT COUNT(*) n FROM messages WHERE snoozed_until IS NOT NULL'),
+      aiReady: n(`SELECT COUNT(*) n FROM ai JOIN messages m ON m.id = ai.message_id JOIN folders f ON f.id = m.folder_id WHERE ai.status = 'ready' AND f.role IS NOT 'trash'`),
+      outbox: n('SELECT COUNT(*) n FROM outbox'), drafts: n('SELECT COUNT(*) n FROM drafts'),
+    };
+  }
+
+  /** Address suggestions: saved contacts first, then people from the mail history. */
+  suggest(q: string): Address[] {
+    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const rows = this.#db.all(`
+      SELECT name, email AS address, 1000000 AS weight FROM contacts WHERE email <> '' AND (name LIKE ?1 ESCAPE '\\' OR email LIKE ?1 ESCAPE '\\')
+      UNION ALL SELECT from_name, from_addr, COUNT(*) FROM messages WHERE from_name LIKE ?1 ESCAPE '\\' OR from_addr LIKE ?1 ESCAPE '\\' GROUP BY from_addr
+      UNION ALL SELECT json_extract(t.value, '$.name'), json_extract(t.value, '$.address'), COUNT(*) * 3
+        FROM messages m JOIN folders f ON f.id = m.folder_id AND f.role = 'sent', json_each(m.to_json) t WHERE t.value LIKE ?1 ESCAPE '\\' GROUP BY 2
+      ORDER BY weight DESC LIMIT 40`, like);
+    const out = new Map<string, Address>();
+    for (const r of rows) {
+      const key = String(r.address).toLowerCase();
+      if (key && !out.has(key) && !/no-?reply|donotreply/.test(key)) out.set(key, { name: r.name ?? '', address: r.address });
+    }
+    return [...out.values()].slice(0, 8);
+  }
+}
+
+const ftsQuote = (s: string) => `"${s.replace(/"/g, '""')}"`;
+
+/** Supports: von: an: betreff: text: hat:anlage ist:ungelesen|gelesen|markiert vor:2026-01-31 nach:2026-01-01 "exact phrase" */
+export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
+  const out: { sql: string; args: (string | number)[] }[] = [];
+  const fts: string[] = [];
+  const columns: Record<string, string> = { von: 'sender', from: 'sender', an: 'recipients', to: 'recipients', betreff: 'subject', subject: 'subject', text: 'body' };
+  for (const [, key = '', quoted, bare] of input.matchAll(/(?:(\p{L}+):)?(?:"([^"]*)"|(\S+))/gu)) {
+    const k = key.toLowerCase(), value = quoted ?? bare ?? '';
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`).getTime() : NaN;
+    if (['hat', 'has'].includes(k) && /^(anlage|anhang|attachment)/i.test(value)) out.push({ sql: 'm.has_attachments = 1', args: [] });
+    else if (['ist', 'is'].includes(k) && /^(un)?(gelesen|read)$/i.test(value)) out.push({ sql: 'm.seen = ?', args: [/^un/i.test(value) ? 0 : 1] });
+    else if (['ist', 'is'].includes(k) && /^(markiert|flagged)$/i.test(value)) out.push({ sql: 'm.flagged = 1', args: [] });
+    else if (['vor', 'before'].includes(k) && !Number.isNaN(day)) out.push({ sql: 'm.date < ?', args: [day] });
+    else if (['nach', 'after'].includes(k) && !Number.isNaN(day)) out.push({ sql: 'm.date >= ?', args: [day] });
+    else {
+      const text = columns[k] || !key ? value : `${key}:${value}`;
+      if (!/[\p{L}\p{N}]/u.test(text)) continue;
+      fts.push(`${columns[k] ? `${columns[k]} : ` : ''}${ftsQuote(text)}${quoted === undefined ? '*' : ''}`);
+    }
+  }
+  if (fts.length) out.push({ sql: 'm.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)', args: [fts.join(' AND ')] });
+  return out;
+}
