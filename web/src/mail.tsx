@@ -1,6 +1,6 @@
 import {
   AlertTriangle, Archive, Clock, FilePen, Flag, FolderClosed, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal,
-  PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X, AlarmClock, ArrowDownUp, BookmarkPlus, Check, Pencil, Pin, PinOff, Sparkles,
+  PanelLeft, PanelLeftClose, PanelLeftOpen, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X, AlarmClock, ArrowDownUp, BookmarkPlus, Check, Pencil, Pin, PinOff, Sparkles,
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react';
 import { isRtl, locale, t } from '../../shared/i18n.ts';
@@ -43,6 +43,9 @@ export function MailPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [drawer, setDrawer] = useState(false);
+  // Folded, the folders come over the list when they are needed, as in a small window.
+  const [folded, setFolded] = useState(() => localStorage.getItem('folders') === 'folded');
+  const fold = (yes: boolean) => { setFolded(yes); setDrawer(false); localStorage.setItem('folders', yes ? 'folded' : 'open'); };
   const [width, setWidth] = useState(() => lastSize(LIST)), [height, setHeight] = useState(() => lastSize(ROWS)), pane = boot.settings.readingPane;
   const listRef = useRef<HTMLDivElement>(null);
   const wish = useWish();
@@ -145,7 +148,9 @@ export function MailPage() {
     : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : 'q' in place ? boot.searches.find((s) => s.query === place.q)?.name ?? t('Search results') : place.local === 'drafts' ? t('Drafts') : t('Outbox');
   const EmptyIcon = search ? Search : 'view' in place ? { inbox: Inbox, ai: PenLine, flagged: Flag, snoozed: Clock }[place.view] : 'folderId' in place ? ROLE_ICONS[boot.folders.find((f) => f.id === place.folderId)?.role ?? 'none'] : 'categoryId' in place ? Tag : Inbox;
   // The rows only get what stays the same between two drawings; otherwise every key press would draw all of them again.
-  const onRow = { act, drag: (r: MessageSummary, e: DragEvent) => { const ids = marked.has(r.id) ? [...marked] : [r.id]; e.dataTransfer.setData('application/x-chatlook', JSON.stringify(ids)); dragCard(e, r.subject || t('(No subject)'), ids.length); },
+  const onRow = { act, drag: (r: MessageSummary, e: DragEvent) => { const ids = marked.has(r.id) ? [...marked] : [r.id]; e.dataTransfer.setData('application/x-chatlook', JSON.stringify(ids)); dragCard(e, r.subject || t('(No subject)'), ids.length);
+    // Later, because a page that changes at once ends the dragging.
+    if (folded || matchMedia('(max-width: 1180px)').matches) setTimeout(() => setDrawer(true)); },
     open: (r: MessageSummary, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
       if (e.ctrlKey || e.metaKey) {
         const n = new Set(marked.size ? marked : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id);
@@ -159,8 +164,8 @@ export function MailPage() {
   let group = '';
   const folder = 'folderId' in place && !search ? boot.folders.find((f) => f.id === place.folderId) : undefined, stored = 'q' in place && !search ? boot.searches.find((s) => s.query === place.q) : undefined;
   return (
-    <main className={`mail pane-${pane}${open ? ' reading' : ''}${boot.settings.compactList ? ' compact' : ''}`} style={{ '--list': `${width}px`, '--rows': `${height}px` } as CSSProperties}>
-      <FolderPane place={search ? null : place} onChoose={choose} editing={editing} onEdited={() => setEditing(null)} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
+    <main className={`mail pane-${pane}${open ? ' reading' : ''}${boot.settings.compactList ? ' compact' : ''}${folded ? ' folded' : ''}`} style={{ '--list': `${width}px`, '--rows': `${height}px` } as CSSProperties}>
+      <FolderPane place={search ? null : place} onChoose={choose} editing={editing} onEdited={() => setEditing(null)} open={drawer} onClose={() => setDrawer(false)} folded={folded} onFold={fold} onDropMail={(folder, ids) => { setDrawer(false); void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }} />
       <section className="list-pane" aria-label={t('Messages')}>
         {marked.size > 1 ? (
           <div className="list-head marked">
@@ -185,7 +190,7 @@ export function MailPage() {
         )}
         {divided && marked.size < 2 && <div className="parts"><div className="segments">{([['focused', t('Focused')], ['other', t('Other')]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={part === k} onClick={() => { setPart(k); setLimit(PAGE); setMarked(new Set()); listRef.current?.scrollTo(0, 0); }}>{l}{k === 'other' && boot.counts.other > 0 && <b>{boot.counts.other.toLocaleString(locale())}</b>}</button>)}</div></div>}
         {divided && part === 'other' && rows.length > 0 && <Digest onSenders={() => setCounting(true)} />}
-        <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
+        <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1} onDragEnd={() => setDrawer(false)}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error && !data ? <Failed error={error} refetch={refetch} />
             : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={<EmptyIcon size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <><ServerSearch key={search} q={search} />{boot.settings.aiEnabled && !/\w:/.test(search) && <Button disabled={wish.busy} icon={<Sparkles size={15} />} onClick={() => void wish.ask(search)}>{t('Let the AI search')}</Button>}</>}</Empty>
               : rows.map((r, i) => {
@@ -270,27 +275,34 @@ function Splitter({ size, range, onChange, flat = false }: { size: number; range
 const ROLE_ICONS = { inbox: Inbox, sent: Send, drafts: FilePen, trash: Trash2, junk: ShieldAlert, archive: Archive, outbox: Send, none: FolderClosed };
 function FolderIcon({ role }: { role: Folder['role'] }) { const Icon = ROLE_ICONS[role ?? 'none']; return <Icon size={16} strokeWidth={1.8} />; }
 
-function FolderPane({ place, onChoose, open, onClose, onDropMail, editing, onEdited }: { editing: Folder | null; onEdited: () => void; place: Place | null; onChoose: (p: Place) => void; open: boolean; onClose: () => void; onDropMail: (f: Folder, ids: number[]) => void }) {
+function FolderItem({ to, icon, label, count, mark, depth = 0, folder, at, onChoose, onDropMail, onEdit }: { to: Place; icon?: ReactNode; label: string; count?: number; mark?: boolean; depth?: number; folder?: Folder; at: string; onChoose: (p: Place) => void; onDropMail: (f: Folder, ids: number[]) => void; onEdit: (f: Folder) => void }) {
+  const [over, setOver] = useState(false);
+  const drop = folder && {
+    onDragOver: (e: DragEvent) => { if (e.dataTransfer.types.includes('application/x-chatlook')) { e.preventDefault(); setOver(true); } },
+    onDragLeave: () => setOver(false),
+    onDrop: (e: DragEvent) => { e.preventDefault(); setOver(false); onDropMail(folder, JSON.parse(e.dataTransfer.getData('application/x-chatlook')) as number[]); },
+  };
+  return (
+    <button type="button" className={`folder${over ? ' over' : ''}`} style={{ paddingInlineStart: 12 + depth * 14 }} aria-current={JSON.stringify(to) === at || undefined} onClick={() => onChoose(to)} {...drop}
+      onContextMenu={folder && !folder.role ? (e) => { e.preventDefault(); onEdit(folder); } : undefined}>
+      {icon}<span title={label} dir="auto">{label}</span>{!!count && <b className={mark ? 'mark' : ''}>{count.toLocaleString(locale())}</b>}
+    </button>
+  );
+}
+
+function FolderPane({ place, onChoose, open, onClose, folded, onFold, onDropMail, editing, onEdited }: { folded: boolean; onFold: (yes: boolean) => void; editing: Folder | null; onEdited: () => void; place: Place | null; onChoose: (p: Place) => void; open: boolean; onClose: () => void; onDropMail: (f: Folder, ids: number[]) => void }) {
   const { boot, compose } = useApp();
   const ui = useUi();
   const [edit, setEdit] = useState<{ accountId: number; folder: Folder | null; name: string } | null>(null);
   useEffect(() => { if (editing) { setEdit({ accountId: editing.accountId, folder: editing, name: editing.name }); onEdited(); } }, [editing, onEdited]);
   const [syncing, setSyncing] = useState(false);
-  const key = JSON.stringify(place);
-  const Item = ({ to, icon, label, count, mark, depth = 0, folder }: { to: Place; icon?: ReactNode; label: string; count?: number; mark?: boolean; depth?: number; folder?: Folder }) => {
-    const [over, setOver] = useState(false);
-    const drop = folder && {
-      onDragOver: (e: DragEvent) => { if (e.dataTransfer.types.includes('application/x-chatlook')) { e.preventDefault(); setOver(true); } },
-      onDragLeave: () => setOver(false),
-      onDrop: (e: DragEvent) => { e.preventDefault(); setOver(false); onDropMail(folder, JSON.parse(e.dataTransfer.getData('application/x-chatlook')) as number[]); },
-    };
-    return (
-      <button type="button" className={`folder${over ? ' over' : ''}`} style={{ paddingInlineStart: 12 + depth * 14 }} aria-current={JSON.stringify(to) === key || undefined} onClick={() => onChoose(to)} {...drop}
-        onContextMenu={folder && !folder.role ? (e) => { e.preventDefault(); setEdit({ accountId: folder.accountId, folder, name: folder.name }); } : undefined}>
-        {icon}<span title={label} dir="auto">{label}</span>{!!count && <b className={mark ? 'mark' : ''}>{count.toLocaleString(locale())}</b>}
-      </button>
-    );
-  };
+  const items = { at: JSON.stringify(place), onChoose, onDropMail, onEdit: (f: Folder) => setEdit({ accountId: f.accountId, folder: f, name: f.name }) };
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { e.stopPropagation(); onClose(); } };
+    document.addEventListener('keydown', key, true);
+    return () => document.removeEventListener('keydown', key, true);
+  });
   const sync = async () => { setSyncing(true); await ui.attempt(api('POST', '/sync')); setSyncing(false); };
   const { counts } = boot, favorites = boot.folders.filter((f) => f.favorite);
   const s = { size: 16, strokeWidth: 1.8 };
@@ -301,18 +313,19 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail, editing, onEdi
         <div className="folders-top">
           <Button kind="main" icon={<PenLine size={16} />} onClick={() => { const a = boot.accounts[0]!; compose(emptyMail(a.id, a.signature)); onClose(); }}>{t('New message')}</Button>
           <IconButton label={t('Send and receive')} onClick={() => void sync()} disabled={syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} /></IconButton>
+          <span className="fold"><IconButton label={folded ? t('Keep folders visible') : t('Hide folders')} onClick={() => onFold(!folded)}>{folded ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</IconButton></span>
         </div>
         <div className="folders-scroll">
-          <Item to={{ view: 'inbox' }} icon={<Inbox {...s} />} label={boot.accounts.length > 1 ? t('All inboxes') : t('Inbox')} count={boot.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0)} />
-          <Item to={{ view: 'ai' }} icon={<PenLine {...s} />} label={t('Drafts ready')} count={counts.aiReady} mark />
-          <Item to={{ view: 'flagged' }} icon={<Flag {...s} />} label={t('Flagged')} count={counts.flagged} />
-          <Item to={{ view: 'snoozed' }} icon={<Clock {...s} />} label={t('Snoozed')} count={counts.snoozed} />
-          {counts.drafts > 0 && <Item to={{ local: 'drafts' }} icon={<MailIcon {...s} />} label={t('Drafts')} count={counts.drafts} />}
-          {counts.outbox > 0 && <Item to={{ local: 'outbox' }} icon={<Send {...s} />} label={t('Outbox')} count={counts.outbox} />}
+          <FolderItem {...items} to={{ view: 'inbox' }} icon={<Inbox {...s} />} label={boot.accounts.length > 1 ? t('All inboxes') : t('Inbox')} count={boot.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0)} />
+          <FolderItem {...items} to={{ view: 'ai' }} icon={<PenLine {...s} />} label={t('Drafts ready')} count={counts.aiReady} mark />
+          <FolderItem {...items} to={{ view: 'flagged' }} icon={<Flag {...s} />} label={t('Flagged')} count={counts.flagged} />
+          <FolderItem {...items} to={{ view: 'snoozed' }} icon={<Clock {...s} />} label={t('Snoozed')} count={counts.snoozed} />
+          {counts.drafts > 0 && <FolderItem {...items} to={{ local: 'drafts' }} icon={<MailIcon {...s} />} label={t('Drafts')} count={counts.drafts} />}
+          {counts.outbox > 0 && <FolderItem {...items} to={{ local: 'outbox' }} icon={<Send {...s} />} label={t('Outbox')} count={counts.outbox} />}
           {favorites.length + boot.searches.length > 0 && (
             <div className="account"><h2><span>{t('Favorites')}</span></h2>
-              {favorites.map((f) => <Item key={f.id} to={{ folderId: f.id }} icon={<FolderIcon role={f.role} />} label={boot.accounts.length > 1 ? `${f.name} (${boot.accounts.find((a) => a.id === f.accountId)?.email ?? ''})` : f.name} count={f.role === 'drafts' ? f.total : f.unread} folder={f} />)}
-              {boot.searches.map((x) => <Item key={`s${x.id}`} to={{ q: x.query }} icon={<Search {...s} />} label={x.name} />)}
+              {favorites.map((f) => <FolderItem {...items} key={f.id} to={{ folderId: f.id }} icon={<FolderIcon role={f.role} />} label={boot.accounts.length > 1 ? `${f.name} (${boot.accounts.find((a) => a.id === f.accountId)?.email ?? ''})` : f.name} count={f.role === 'drafts' ? f.total : f.unread} folder={f} />)}
+              {boot.searches.map((x) => <FolderItem {...items} key={`s${x.id}`} to={{ q: x.query }} icon={<Search {...s} />} label={x.name} />)}
             </div>
           )}
           {boot.accounts.map((a) => (
@@ -323,12 +336,12 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail, editing, onEdi
                 <IconButton label={t('New folder')} onClick={() => setEdit({ accountId: a.id, folder: null, name: '' })}><FolderPlus size={14} /></IconButton>
               </h2>
               {a.error && (a.state === 'auth-error' ? <a className="account-error" href="#/settings/accounts" dir="auto">{a.error}</a> : <p className="account-error quiet" dir="auto">{a.error}</p>)}
-              {folderTree(boot.folders, a.id).map(({ folder: f, depth }) => <Item key={f.id} to={{ folderId: f.id }} icon={<FolderIcon role={f.role} />} label={f.name} count={f.role === 'drafts' ? f.total : f.unread} depth={depth} folder={f} />)}
+              {folderTree(boot.folders, a.id).map(({ folder: f, depth }) => <FolderItem {...items} key={f.id} to={{ folderId: f.id }} icon={<FolderIcon role={f.role} />} label={f.name} count={f.role === 'drafts' ? f.total : f.unread} depth={depth} folder={f} />)}
             </div>
           ))}
           {boot.categories.length > 0 && (
             <div className="account"><h2><span>{t('Categories')}</span></h2>
-              {boot.categories.map((c) => <Item key={c.id} to={{ categoryId: c.id }} icon={<i className="swatch" style={{ background: c.color }} />} label={c.name} />)}
+              {boot.categories.map((c) => <FolderItem {...items} key={c.id} to={{ categoryId: c.id }} icon={<i className="swatch" style={{ background: c.color }} />} label={c.name} />)}
             </div>
           )}
         </div>
