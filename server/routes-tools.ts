@@ -1,13 +1,18 @@
+import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { zipSync } from 'fflate';
 import { z } from 'zod';
 import { t } from '../shared/i18n.ts';
+import { toMbox } from '../shared/mbox.ts';
+import { mailPage } from './mail-page.ts';
+import { cleanHtml, textToHtml } from './mail/html.ts';
+import { attachmentFromMime } from './mail/mime.ts';
 import { REWRITE } from './ai/writing.ts';
 import { attachmentName, fileName } from './mail/names.ts';
-import type { ComposePayload } from '../shared/types.ts';
+import type { AttachedMail, ComposePayload } from '../shared/types.ts';
 import type { Services } from './routes.ts';
 
-const ZIP_BYTES = 200 * 1024 * 1024;
+const ZIP_BYTES = 200 * 1024 * 1024, MAIL_BYTES = 40 * 1024 * 1024;
 const id = z.coerce.number().int().positive(), params = z.object({ id });
 const line = z.string().max(2_000), name = line.trim().min(1);
 const address = z.object({ name: line, address: line });
@@ -74,6 +79,40 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
       files[as] = [content, { level: 0 }];
     }
     return reply.header('content-disposition', `attachment; filename*=UTF-8''${attachmentName(m.subject, 'zip')}`).type('application/zip').send(Buffer.from(zipSync(files)));
+  });
+  /** A folder as one file, message by message, so that it never has to fit into memory. */
+  app.get('/api/folders/:id/export.mbox', (req, reply) => {
+    const f = mail.store.folderRow(params.parse(req.params).id);
+    if (!f) return reply.code(404).send({ error: '' });
+    const ids = s.db.all('SELECT id FROM messages WHERE folder_id = ? ORDER BY date', f.id).map((r) => r.id as number);
+    async function* parts() {
+      for (const m of ids) {
+        const row = mail.store.row(m), source = row && await mail.source(row);
+        if (row && source) yield toMbox(source, String(row.from_addr), row.date);
+      }
+    }
+    return reply.header('content-disposition', `attachment; filename*=UTF-8''${attachmentName(f.name, 'mbox')}`).type('application/mbox').send(Readable.from(parts()));
+  });
+  app.addContentTypeParser('message/rfc822', { parseAs: 'buffer', bodyLimit: MAIL_BYTES }, (_req, body, done) => done(null, body));
+  app.post('/api/folders/:id/import', { bodyLimit: MAIL_BYTES }, async (req) => {
+    if (!Buffer.isBuffer(req.body)) throw new Error(t('This file is not an email.'));
+    await mail.importMail(params.parse(req.params).id, req.body);
+    return ok;
+  });
+  app.post('/api/folders/:id/imported', (req) => { const f = mail.store.folderRow(params.parse(req.params).id); if (f) void mail.sync(f.account_id); return ok; });
+
+  app.get('/api/attachments/:id/mail', async (req): Promise<AttachedMail> => {
+    const { mail: m } = await mail.attachedMail(params.parse(req.params).id);
+    return { from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.date, html: !!m.html, text: m.text, attachments: m.attachments.flatMap((a, index) => (a.inline ? [] : [{ index, filename: a.filename, size: a.size }])) };
+  });
+  app.get('/api/attachments/:id/mail/body', async (req, reply) => {
+    const { mail: m } = await mail.attachedMail(params.parse(req.params).id);
+    return mailPage(reply, m.html ? cleanHtml(m.html) : textToHtml(m.text), false);
+  });
+  app.get('/api/attachments/:id/mail/:index', async (req, reply) => {
+    const p = params.extend({ index: z.coerce.number().int().min(0) }).parse(req.params), { mail: m, source } = await mail.attachedMail(p.id), a = m.attachments[p.index];
+    if (!a) throw new Error(t('The attachment no longer exists.'));
+    return reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(a.filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`).type('application/octet-stream').send(await attachmentFromMime(source, p.index));
   });
   app.get('/api/top-senders', () => tools.topSenders());
 

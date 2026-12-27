@@ -17,6 +17,8 @@ export interface Capabilities {
   autoReply: boolean;
   /** Categories roam with the mailbox. */
   categories: boolean;
+  /** Mail from files can be put into its folders. */
+  importMail?: boolean;
 }
 
 export interface Account {
@@ -143,6 +145,8 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
 
 /** blocked: straight to junk. images: remote images are loaded. focused, other: where their mail is shown in the inbox. */
 export type SenderList = 'blocked' | 'images' | 'focused' | 'other';
+/** A message that is attached to another one. */
+export interface AttachedMail { from: Address; to: Address[]; cc: Address[]; subject: string; date: number; html: boolean; text: string; attachments: { index: number; filename: string; size: number }[] }
 export interface SenderCount { from: Address; count: number; unread: number; latest: number; messageId: number }
 export interface SenderEntry { address: string; list: SenderList }
 

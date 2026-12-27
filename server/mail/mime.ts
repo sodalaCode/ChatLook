@@ -28,6 +28,8 @@ export function buildMime(mail: OutgoingMail, opts: { keepBcc?: boolean } = {}):
     headers,
     attachments: mail.attachments.map((a) => ({
       filename: a.filename, contentType: a.contentType, content: a.content, cid: a.cid,
+      // Otherwise the text of an attached message would be mixed with the own one at the other end.
+      ...(/^message\//i.test(a.contentType) && { contentDisposition: 'attachment' as const }),
     })),
     icalEvent: mail.ics ? { method: mail.ics.method, content: mail.ics.content, filename: 'invite.ics' } : undefined,
     // Content comes from the user or the mail store, never from paths or URLs.

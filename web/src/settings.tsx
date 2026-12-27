@@ -1,11 +1,11 @@
-import { EditorContent, useEditor } from '@tiptap/react';
+import { useEditor } from '@tiptap/react';
 import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, NotepadText, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } from './accounts.tsx';
 import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts';
-import { EXTENSIONS } from './editor.tsx';
+import { EXTENSIONS, RichField } from './editor.tsx';
 import { useApp } from './app.tsx';
 import { CertificateList } from './smime.tsx';
 import { QuickSteps, Senders } from './steps.tsx';
@@ -99,9 +99,9 @@ function Profile({ account, onClose }: { account: Account; onClose: () => void }
   return (
     <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { const list = kept(); if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: list.standard, signatures: list.others, replySignature: reply, aliases: parseAddresses(aliases.replace(/\n/g, ',')) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
       <Field label={t('Name')}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-      <div className="field"><span>{t('Signature')}</span>
+      <div className="signatures">
         {others.length > 0 && <div className="segments wrap">{[null, ...others.keys()].map((i) => <button key={i ?? 'standard'} type="button" aria-pressed={at === i} onClick={() => show(i)}><bdi>{i === null ? t('Standard') : others[i]!.name}</bdi></button>)}</div>}
-        <EditorContent editor={editor} />
+        <RichField editor={editor} label={t('Signature')} />
         <div className="line-form"><input value={label} maxLength={100} placeholder={t('Name of a further signature')} aria-label={t('Name of a further signature')} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} /><Button disabled={!label.trim()} onClick={add}>{t('Add')}</Button>{at !== null && <Button kind="danger" onClick={drop}>{t('Delete')}</Button>}</div></div>
       <Field label={t('In replies and forwarded messages')}><select value={reply === null ? 'same' : reply === '' ? 'none' : `=${reply}`} onChange={(e) => setReply(e.target.value === 'same' ? null : e.target.value === 'none' ? '' : e.target.value.slice(1))}><option value="same">{t('Same signature')}</option><option value="none">{t('None')}</option>{others.map((s) => <option key={s.name} value={`=${s.name}`}>{s.name}</option>)}</select></Field>
       <Field label={t('Further addresses')} hint={t('One per line, e.g. sales@example.com. They have to belong to this mailbox; otherwise the server refuses to send from them.')}><textarea rows={3} dir="ltr" value={aliases} onChange={(e) => setAliases(e.target.value)} /></Field>
