@@ -22,6 +22,7 @@ import type { Certificates } from './mail/certificates.ts';
 import { localProblems } from './mail/check.ts';
 import type { Drafts } from './mail/drafts.ts';
 import { cleanHtml, textToHtml } from './mail/html.ts';
+import { mailPage } from './mail-page.ts';
 import { attachmentFromMime } from './mail/mime.ts';
 import { unsubscribeByPost, unsubscribeMail } from './mail/unsubscribe.ts';
 import type { Outbox } from './mail/outbox.ts';
@@ -131,9 +132,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     const opened = m.smime === 'sealed' || (m.smime && q.checked) ? await certificates.open(m.id) : null;
     // Images could carry the text of an encrypted mail to whoever tampered with it, so there are none.
     const images = !opened?.info.encrypted && q.images, inner = opened?.inner, html = inner ? inner.html && cleanHtml(inner.html) : m.html;
-    reply.header('content-security-policy', `default-src 'none'; img-src data:${images ? ' https:' : ''}; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox${images ? '; upgrade-insecure-requests' : ''}`)
-      .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8');
-    return `<!doctype html><html><head><meta charset="utf-8"><style>html{overflow:hidden}body{margin:0;padding:2px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b1b1b;overflow-wrap:break-word}img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${html || textToHtml(inner?.text ?? m.text)}</body></html>`;
+    return mailPage(reply, html || textToHtml(inner?.text ?? m.text), !!images);
   });
   app.post('/api/search', async (req) => {
     const b = z.object({ q: line.min(1), folderId: nullableId }).parse(req.body);

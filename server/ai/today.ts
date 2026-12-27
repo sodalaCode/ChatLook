@@ -7,7 +7,7 @@ import type { SettingsStore } from '../settings.ts';
 import { isHidden } from './access.ts';
 import { cite } from './assistant.ts';
 import type { FollowUps } from './followups.ts';
-import { mailRef, type Mailbox } from './mailbox.ts';
+import { current, mailRef, type Mailbox } from './mailbox.ts';
 import type { AiPipeline } from './pipeline.ts';
 import { askSchema, askShape, briefSystem, fence } from './prompts.ts';
 
@@ -35,7 +35,7 @@ export class DayView {
   get(): Today { return { ...this.#parts(), brief: this.#brief() }; }
   #brief(): Brief | null {
     const r = this.#db.get('SELECT * FROM briefs WHERE day = ?', isoToday());
-    return r ? { text: r.text, refs: JSON.parse(r.refs) as MailRef[], createdAt: r.created_at } : null;
+    return r ? { text: r.text, refs: (JSON.parse(r.refs) as MailRef[]).map((x) => current(x, (id) => this.#mail.store.row(id))), createdAt: r.created_at } : null;
   }
 
   #tried = '';

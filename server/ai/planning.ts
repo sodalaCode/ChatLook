@@ -9,7 +9,7 @@ import { isExcluded, isHidden } from './access.ts';
 import { cite } from './assistant.ts';
 import type { FollowUps } from './followups.ts';
 import type { Knowledge } from './knowledge.ts';
-import { mailRef, type Mailbox, type Mark } from './mailbox.ts';
+import { current, mailRef, type Mailbox, type Mark } from './mailbox.ts';
 import type { AiPipeline } from './pipeline.ts';
 import { askSchema, askShape, fence, limit, list, object, str, uiLanguage, UNTRUSTED, who } from './prompts.ts';
 import type { Db, Row } from '../db.ts';
@@ -21,7 +21,7 @@ const KEEP = 90 * DAY;
 const PEOPLE = 6, MAIL_CHARS = 1_500;
 
 type PlanBlock = DayPlan['blocks'][number];
-export interface MeetingInfo { title: string; description: string; location: string; start: number; end: number; people: Address[]; /** Empty for an event that is not saved yet. */ uid: string }
+export interface MeetingInfo { title: string; description: string; location: string; start: number; end: number; people: Address[]; organizer: Address | null; /** Empty for an event that is not saved yet. */ uid: string }
 
 const FOREIGN = () => UNTRUSTED.replace('in “reason” or “openQuestions”', 'in the answer');
 const notes = `- Back up statements from messages with their identifier in square brackets right behind them, for example [M12]. Only use identifiers that were shown to you.
@@ -106,7 +106,7 @@ export class Planner {
   }
   #note(about: string, kind: 'person' | 'meeting', stamp: string): AiNote | null {
     const r = this.#db.get('SELECT * FROM ai_notes WHERE about = ? AND kind = ?', about, kind);
-    return r ? { kind, text: r.text, refs: JSON.parse(r.refs) as MailRef[], createdAt: r.created_at, outdated: r.stamp !== stamp } : null;
+    return r ? { kind, text: r.text, refs: (JSON.parse(r.refs) as MailRef[]).map((x) => current(x, (id) => this.#mail.store.row(id))), createdAt: r.created_at, outdated: r.stamp !== stamp } : null;
   }
   #last(address: string) { return String(this.#mailbox.latest(address, 1)[0]?.id ?? ''); }
   /** Needs no AI. */
@@ -128,7 +128,8 @@ export class Planner {
   /** What to know before a meeting: only mail with the people who take part, and the user's own documents. */
   async meeting(e: MeetingInfo): Promise<AiNote> {
     const all = e.people.filter((p) => p.address && !this.#own(p.address)), people = all.filter((p) => !isExcluded(p.address, this.#excluded)).slice(0, PEOPLE);
-    // The text of the appointment comes from the organizer, who may be one of those the AI must not see.
+    // Title, place and text come from the organizer, who may be one of those the AI must not see.
+    if (e.organizer && isExcluded(e.organizer.address, this.#excluded)) throw new Error(t('This sender is excluded from the AI in the settings.'));
     if (all.length && !people.length) throw new Error(t('Everyone in this event is excluded from the AI in the settings.'));
     const hidden = all.length > people.length && all.some((p) => isExcluded(p.address, this.#excluded));
     const mark = fence(), seen = new Map<number, MailRef>(), topic = [e.title, hidden ? '' : e.description.slice(0, 300)].filter((x) => x.trim());

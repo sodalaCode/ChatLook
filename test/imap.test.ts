@@ -272,3 +272,25 @@ test('Further addresses: replies come from the address that was written to', { s
   await anna.api('POST', '/send', { payload: mail(a.id, { from: 'sales@company.test', to: [{ name: '', address: 'otto@company.test' }], subject: 'From sales', html: '<p>Hello</p>' }), sendAt: null, draftId: null });
   assert.deepEqual((await find(otto, 'inbox', /From sales/)).from, { name: 'Sales', address: 'sales@company.test' });
 });
+
+test('IMAP: importing messages, exporting a folder, reading an attached message', { skip }, async () => {
+  const { accounts } = await anna.boot(), a = accounts[0]!;
+  assert.equal(a.capabilities.importMail, true);
+  await anna.api('POST', '/folders', { type: 'create', accountId: a.id, parentId: null, name: 'Old mail' });
+  const folder = (await anna.boot()).folders.find((f) => f.name === 'Old mail')!;
+  const put = (body: string) => fetch(`${anna.url}api/folders/${folder.id}/import`, { method: 'POST', headers: { cookie: `chatlook=${anna.token}`, origin: anna.url.slice(0, -1), 'content-type': 'message/rfc822' }, body });
+  assert.equal((await put('From: Eva <eva@else.test>\r\nTo: anna@company.test\r\nSubject: From the archive\r\nDate: Mon, 02 Feb 2015 10:00:00 +0000\r\nMessage-ID: <arch@else>\r\n\r\nLong ago.\r\nFrom then on.\r\n')).status, 200);
+  assert.equal((await put('nothing')).status, 400);
+  await anna.api('POST', `/folders/${folder.id}/imported`);
+  const m = await find(anna, 'Old mail', /From the archive/);
+  assert.equal(m.seen, true); assert.equal(new Date(m.date).getUTCFullYear(), 2015);
+  const file = await (await anna.raw('GET', `/api/folders/${folder.id}/export.mbox`)).text();
+  assert.match(file, /^From eva@else\.test Mon Feb {2}2 10:00:00 2015\n/); assert.match(file, /\n>From then on\./);
+
+  await send('With a message inside', { attachments: [{ filename: 'inner.eml', contentType: 'message/rfc822', contentDisposition: 'attachment', content: 'From: Kim <kim@else.test>\r\nTo: otto@company.test\r\nSubject: Inside\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n<p>Hi<script>alert(1)</script></p>' }] });
+  const outer = await anna.api<MessageFull>('GET', `/messages/${(await find(anna, 'inbox', /With a message inside/)).id}`), at = outer.attachments[0]!;
+  const inner = await anna.api('GET', `/attachments/${at.id}/mail`);
+  assert.equal(inner.subject, 'Inside'); assert.equal(inner.from.address, 'kim@else.test');
+  const page = await anna.raw('GET', `/api/attachments/${at.id}/mail/body`), html = await page.text();
+  assert.match(page.headers.get('content-security-policy')!, /default-src 'none'/); assert.ok(html.includes('<p>Hi') && !html.includes('script>'));
+});

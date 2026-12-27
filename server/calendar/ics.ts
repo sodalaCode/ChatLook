@@ -41,7 +41,8 @@ function parse(text: string): { method: string; events: IcsEvent[] } {
     const tzidOf = (name: string) => String(v.getFirstProperty(name)?.getParameter('tzid') ?? '');
     const known = zoneName(tzidOf('dtstart'));
     // Unknown zone names are resolved with the definition inside the file and stored in local time.
-    const tz = known ?? systemTz();
+    // A series in UTC stays there: in local time it would move with the change of the clocks.
+    const tz = known ?? (ev.startDate.zone === ICAL.Timezone.utcTimezone && v.getFirstPropertyValue('rrule') ? 'UTC' : systemTz());
     const at = (t: InstanceType<typeof ICAL.Time>, tzid = tzidOf('dtstart')) => {
       const wall = t.toString().slice(0, 16);
       if (allDay) return { local: wall.slice(0, 10), utc: Date.parse(`${wall.slice(0, 10)}T00:00:00Z`) };

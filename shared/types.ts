@@ -17,6 +17,8 @@ export interface Capabilities {
   autoReply: boolean;
   /** Categories roam with the mailbox. */
   categories: boolean;
+  /** Mail from files can be put into its folders. */
+  importMail?: boolean;
 }
 
 export interface Account {
@@ -143,6 +145,8 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
 
 /** blocked: straight to junk. images: remote images are loaded. focused, other: where their mail is shown in the inbox. */
 export type SenderList = 'blocked' | 'images' | 'focused' | 'other';
+/** A message that is attached to another one. */
+export interface AttachedMail { from: Address; to: Address[]; cc: Address[]; subject: string; date: number; html: boolean; text: string; attachments: { index: number; filename: string; size: number }[] }
 export interface SenderCount { from: Address; count: number; unread: number; latest: number; messageId: number }
 export interface SenderEntry { address: string; list: SenderList }
 
@@ -206,7 +210,7 @@ export interface MailRef { id: number; from: string; subject: string; date: numb
 export type Proposal =
   | { kind: 'event'; title: string; start: string; end: string; allDay: boolean; location: string; attendees: Address[] }
   | { kind: 'task'; title: string; due: string | null; notes: string }
-  | { kind: 'mail'; to: Address[]; subject: string; text: string; /** The message it answers. */ replyTo: number | null };
+  | { kind: 'mail'; to: Address[]; subject: string; text: string; /** The message it answers. */ replyTo: MailRef | null };
 export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; proposals: Proposal[]; model: string | null; createdAt: number }
 export interface ChatInfo { id: number; title: string; updatedAt: number }
 

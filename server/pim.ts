@@ -12,14 +12,16 @@ const CONTACT = ['name', 'email', 'phone', 'company', 'job_title', 'address', 'n
 const marks = (list: unknown[]) => list.map(() => '?').join(', ');
 const taskValues = (task: Omit<TaskInput, 'accountId' | 'messageId'>) => [task.title, task.notes, task.due, task.priority, Number(task.done)];
 
+const dayOf = (due: string | null) => (due ? Number(due.slice(8, 10)) : null);
 const pad = (n: number) => String(n).padStart(2, '0');
-/** The next day a repeated task is due: at least one step on, and not in the past. */
-export function nextDue(due: string | null, repeat: TaskRepeat, today = new Date().toLocaleDateString('sv-SE')): string {
-  const [y = 0, m = 0, d = 0] = (due ?? today).split('-').map(Number);
+const isoDay = (d = new Date()) => d.toLocaleDateString('sv-SE');
+/** The next day a repeated task is due: at least one step on, and not in the past. `wanted` is the day of the month before a short month cut it. */
+export function nextDue(due: string | null, repeat: TaskRepeat, today = isoDay(), wanted: number | null = null): string {
+  const [y = 0, m = 0, of = 0] = (due ?? today).split('-').map(Number), d = wanted && wanted > of && of === new Date(Date.UTC(y, m, 0)).getUTCDate() ? wanted : of;
   const iso = (x: Date) => x.toISOString().slice(0, 10);
   // A month without this day uses its last one.
   const months = (n: number) => { const first = new Date(Date.UTC(y, m - 1 + n, 1)), last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate(); return `${first.getUTCFullYear()}-${pad(first.getUTCMonth() + 1)}-${pad(Math.min(d, last))}`; };
-  const at = (n: number) => (repeat === 'monthly' ? months(n) : repeat === 'yearly' ? months(12 * n) : iso(new Date(Date.UTC(y, m - 1, d + n * (repeat === 'weekly' ? 7 : 1)))));
+  const at = (n: number) => (repeat === 'monthly' ? months(n) : repeat === 'yearly' ? months(12 * n) : iso(new Date(Date.UTC(y, m - 1, of + n * (repeat === 'weekly' ? 7 : 1)))));
   const works = (day: string) => repeat !== 'weekdays' || new Date(`${day}T00:00:00Z`).getUTCDay() % 6 !== 0;
   for (let n = 1; n < 40_000; n++) { const day = at(n); if (day >= today && works(day)) return day; }
   return today;
@@ -29,6 +31,15 @@ export function nextDue(due: string | null, repeat: TaskRepeat, today = new Date
 export class Pim {
   #db: Db; #mail: MailService; #bus: EventBus;
   constructor(db: Db, mail: MailService, bus: EventBus) { this.#db = db; this.#mail = mail; this.#bus = bus; }
+  /** Changes to the same task wait for each other: a second click must not find the state from before the first one. */
+  #turns = new Map<number, Promise<unknown>>();
+  #changing = 0; #changes = 0;
+  async #change<T>(id: number | null, work: () => Promise<T>): Promise<T> {
+    this.#changing++;
+    const run = (id && this.#turns.get(id) || Promise.resolve()).then(work), done = run.catch(() => {});
+    if (id) this.#turns.set(id, done);
+    try { return await run; } finally { this.#changing--; this.#changes++; if (id && this.#turns.get(id) === done) this.#turns.delete(id); }
+  }
 
   contacts(): Contact[] { return this.#db.all('SELECT * FROM contacts ORDER BY name COLLATE NOCASE, email').map(contact); }
   tasks(): Task[] { return this.#db.all('SELECT * FROM tasks ORDER BY done, due IS NULL, due, created_at DESC').map(task); }
@@ -68,6 +79,10 @@ export class Pim {
   exportVcards(): string { return this.contacts().map((c) => toVcard(c)).join(''); }
 
   async saveTask(id: number | null, task: TaskInput) {
+    await this.#change(id, () => this.#saveTask(id, task));
+    this.#bus.emit({ type: 'tasks' });
+  }
+  async #saveTask(id: number | null, task: TaskInput) {
     if (!task.title.trim()) throw new Error(t('Please enter a title.'));
     const old = id ? this.#db.get('SELECT * FROM tasks WHERE id = ?', id) : undefined;
     const accountId = old ? old.account_id as number | null : task.accountId;
@@ -76,32 +91,43 @@ export class Pim {
     const { steps = old ? JSON.parse(old.steps) as TaskInput['steps'] & object : [], repeat = (old?.repeat ?? null) as TaskRepeat | null, remindAt = (old?.remind_at ?? null) as number | null } = task;
     if (old) {
       if (old.remote_id) await remote?.update(old.remote_id, task);
-      // A repeated task that is done stays as it is, and the next one takes over the repetition.
-      const next = task.done && !old.done && repeat;
-      this.#db.run(`UPDATE tasks SET ${TASK.map((x) => `${x} = ?`).join(', ')}, steps = ?, repeat = ?, remind_at = ? WHERE id = ?`, ...taskValues(task), JSON.stringify(steps), next ? null : repeat, task.done ? null : remindAt, old.id);
-      if (next) {
-        const due = nextDue(task.due, repeat), days = Math.round((Date.parse(due) - Date.parse(task.due ?? due)) / 86_400_000), at = remindAt ? new Date(remindAt) : null;
-        at?.setDate(at.getDate() + days);
-        await this.saveTask(null, { ...task, accountId, messageId: old.message_id, done: false, due, steps: steps.map((s) => ({ ...s, done: false })), repeat, remindAt: at && at.getTime() > Date.now() ? at.getTime() : null });
-      }
-    } else {
-      const remoteId = await remote?.create(task) ?? null;
-      this.#db.run(`INSERT INTO tasks (${TASK.join(', ')}, steps, repeat, remind_at, message_id, account_id, remote_id, created_at) VALUES (${marks(TASK)}, ?, ?, ?, ?, ?, ?, ?)`, ...taskValues(task), JSON.stringify(steps), repeat, remindAt, task.messageId, remote ? accountId : null, remoteId, Date.now());
-    }
-    this.#bus.emit({ type: 'tasks' });
+      this.#db.run(`UPDATE tasks SET ${TASK.map((x) => `${x} = ?`).join(', ')}, steps = ?, repeat = ?, repeat_day = ?, remind_at = ?, reminded = ? WHERE id = ?`, ...taskValues(task), JSON.stringify(steps),
+        // Once a task is done, its repetition belongs to the next one, whatever an older form says.
+        old.done && task.done ? old.repeat : repeat, task.due === old.due ? old.repeat_day : dayOf(task.due), remindAt, Number(remindAt === old.remind_at && old.reminded), old.id);
+      if (task.done) await this.#follow(old.id);
+    } else await this.#addTask({ ...task, accountId, steps, repeat: task.done ? null : repeat, remindAt }, dayOf(task.due), false);
   }
-  /** Each reminder once, also if ChatLook was closed at that time. */
+  async #addTask(task: TaskInput, day: number | null, reminded: boolean) {
+    const remote = task.accountId ? this.#mail.provider(task.accountId).tasks : undefined, remoteId = await remote?.create(task) ?? null;
+    this.#db.run(`INSERT INTO tasks (${TASK.join(', ')}, steps, repeat, repeat_day, remind_at, reminded, message_id, account_id, remote_id, created_at) VALUES (${marks(TASK)}, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...taskValues(task), JSON.stringify(task.steps ?? []), task.repeat ?? null, day, task.remindAt ?? null, Number(reminded), task.messageId, remote ? task.accountId : null, remoteId, Date.now());
+  }
+  /** Creates the next one of a repeated task that is done. If the server cannot take it now, the repetition stays and it is tried again with the next synchronization. */
+  async #follow(id: number) {
+    const r = this.#db.get('SELECT * FROM tasks WHERE id = ? AND done = 1 AND repeat IS NOT NULL', id);
+    if (!r) return;
+    const old = task(r), at = old.remindAt ? new Date(old.remindAt) : null, due = nextDue(old.due, old.repeat!, isoDay(), r.repeat_day);
+    // The reminder keeps its distance to the day the task is due.
+    at?.setDate(at.getDate() + Math.round((Date.parse(due) - Date.parse(old.due ?? isoDay(at))) / 86_400_000));
+    const steps = old.steps!.map((s) => ({ ...s, done: false }));
+    try { await this.#addTask({ ...old, done: false, due, steps, remindAt: at?.getTime() ?? null }, r.repeat_day ?? dayOf(old.due), !!at && at.getTime() <= Date.now()); }
+    catch (e) { return console.error('Repeated task:', (e as Error).message); }
+    this.#db.run('UPDATE tasks SET repeat = NULL, remind_at = NULL WHERE id = ?', id);
+  }
+  /** Each reminder once, also if ChatLook was closed at that time. The time stays, because the next one of a repeated task needs it. */
   checkReminders() {
-    for (const r of this.#db.all('SELECT * FROM tasks WHERE remind_at <= ? AND done = 0 LIMIT 20', Date.now())) {
-      this.#db.run('UPDATE tasks SET remind_at = NULL WHERE id = ?', r.id);
+    for (const r of this.#db.all('SELECT * FROM tasks WHERE remind_at <= ? AND reminded = 0 AND done = 0 LIMIT 20', Date.now())) {
+      this.#db.run('UPDATE tasks SET reminded = 1 WHERE id = ?', r.id);
       this.#bus.emit({ type: 'notify', kind: 'reminder', title: t('Task'), body: r.title });
       this.#bus.emit({ type: 'tasks' });
     }
   }
   async removeTask(id: number) {
-    const r = this.#db.get('SELECT * FROM tasks WHERE id = ?', id);
-    if (r?.remote_id) await this.#mail.provider(r.account_id).tasks?.remove(r.remote_id);
-    this.#db.run('DELETE FROM tasks WHERE id = ?', id);
+    await this.#change(id, async () => {
+      const r = this.#db.get('SELECT * FROM tasks WHERE id = ?', id);
+      if (r?.remote_id) await this.#mail.provider(r.account_id).tasks?.remove(r.remote_id);
+      this.#db.run('DELETE FROM tasks WHERE id = ?', id);
+    });
     this.#bus.emit({ type: 'tasks' });
   }
 
@@ -112,7 +138,15 @@ export class Pim {
       const list = await p.contacts.list(), known = list.some((c) => c.birthday !== undefined);
       if (this.#mirror('contacts', accountId, list.map((c) => ({ id: c.remoteId, values: [...contactValues(c), ...(known ? [c.birthday ?? ''] : [])] })), [...CONTACT, ...(known ? ['birthday'] : [])], []) && known) this.#bus.emit({ type: 'calendar' });
     }
-    if (p.tasks) this.#mirror('tasks', accountId, (await p.tasks.list()).map((t) => ({ id: t.remoteId, values: taskValues(t) })), TASK, [['created_at', Date.now()]]);
+    if (!p.tasks || this.#changing) return;
+    const before = this.#changes, list = await p.tasks.list();
+    // A list from before a change made here would undo it. The next synchronization brings a newer one.
+    if (this.#changing || this.#changes !== before) return;
+    this.#mirror('tasks', accountId, list.map((t) => ({ id: t.remoteId, values: taskValues(t) })), TASK, [['created_at', Date.now()]]);
+    // Repeated tasks that were completed elsewhere, or whose next one could not be created.
+    const done = this.#db.all('SELECT id FROM tasks WHERE account_id = ? AND done = 1 AND repeat IS NOT NULL LIMIT 50', accountId);
+    for (const { id } of done) await this.#change(id, () => this.#follow(id));
+    if (done.length) this.#bus.emit({ type: 'tasks' });
   }
   #mirror(table: 'contacts' | 'tasks', accountId: number, items: { id: string; values: (string | number | null)[] }[], columns: string[], extra: [string, number][]) {
     const changed = this.#db.tx(() => {

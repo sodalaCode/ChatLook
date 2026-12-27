@@ -233,7 +233,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
   }
 
   return {
-    capabilities: { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false },
+    capabilities: { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false, importMail: true },
 
     async test() {
       await client();
@@ -304,6 +304,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
     source,
     getAttachment: async (folder, id, index) => attachmentFromMime(await source(folder, id), Number(index)),
     send,
+    async importMail(folder, raw, date) { if (!(await (await client()).append(folder, raw, ['\\Seen'], new Date(date)))) throw new Error(t('The server refused to store the message.')); },
     async saveDraft(folder, mail, previous) {
       const c = await client();
       const r = await c.append(folder, await buildMime(mail, { keepBcc: true }), ['\\Draft', '\\Seen']);

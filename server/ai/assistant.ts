@@ -2,7 +2,7 @@ import type { Address, ChatInfo, ChatTurn, MailRef, Proposal } from '../../share
 import type { Db, Row } from '../db.ts';
 import type { MailService } from '../mail/service.ts';
 import type { Knowledge } from './knowledge.ts';
-import { mailRef, type Mailbox } from './mailbox.ts';
+import { current, mailRef, type Mailbox } from './mailbox.ts';
 import type { AiPipeline } from './pipeline.ts';
 import { period, real, short } from './planning.ts';
 import { assistSchema, assistShape, askSystem, fence } from './prompts.ts';
@@ -30,8 +30,10 @@ export class Assistant {
     return this.#db.all(`SELECT chat_id AS id, MAX(created_at) AS at, (SELECT question FROM chat_turns f WHERE f.chat_id = t.chat_id ORDER BY id LIMIT 1) AS title
       FROM chat_turns t GROUP BY chat_id ORDER BY at DESC LIMIT 100`).map((r) => ({ id: r.id, title: r.title, updatedAt: r.at }));
   }
-  /** Numbers of deleted mail are given out again, so a reference counts only if it still means the same mail. */
-  #current(t: ChatTurn): ChatTurn { return { ...t, refs: t.refs.map((r) => { const m = this.#mail.store.row(r.id); return m && m.date === r.date && m.subject === r.subject ? r : { ...r, gone: true }; }) }; }
+  #current(t: ChatTurn): ChatTurn {
+    const now = (r: MailRef) => current(r, (id) => this.#mail.store.row(id));
+    return { ...t, refs: t.refs.map(now), proposals: t.proposals.map((p) => (p.kind === 'mail' && p.replyTo ? { ...p, replyTo: now(p.replyTo) } : p)) };
+  }
   turns(chatId: number): ChatTurn[] { return this.#db.all('SELECT * FROM chat_turns WHERE chat_id = ? ORDER BY id', chatId).map((r) => this.#current(turn(r))); }
   remove(chatId: number) { this.#db.run('DELETE FROM chat_turns WHERE chat_id = ?', chatId); }
 
@@ -46,7 +48,7 @@ export class Assistant {
       const title = short(p.title), text = p.text.trim().slice(0, 20_000);
       if (p.kind === 'mail') {
         const id = Number(/^\[?M(\d+)\]?$/.exec(p.replyTo.trim())?.[1] ?? 0);
-        return text ? [{ kind: 'mail', to: people(p.people), subject: title, text, replyTo: seen.has(id) ? id : null }] : [];
+        return text ? [{ kind: 'mail', to: people(p.people), subject: title, text, replyTo: seen.get(id) ?? null }] : [];
       }
       if (!title) return [];
       if (p.kind === 'event') return real(p.start) ? [{ kind: 'event', title, ...period(p.start, p.end), location: short(p.place), attendees: people(p.people) }] : [];

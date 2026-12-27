@@ -191,8 +191,10 @@ function Grid({ days, events, color, onOpen, onCreate, onDay }: ViewProps & { on
 export const inZone = (ms: number, timeZone: string, more: Intl.DateTimeFormatOptions = {}) => { if (!timeZone || timeZone === TZ || Number.isNaN(ms)) return ''; try { return new Date(ms).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit', ...more, timeZone }); } catch { return ''; } };
 export const zoneName = (z: string) => z.split('/').at(-1)!.replaceAll('_', ' ');
 
+/** A day alone would be read as UTC, which is the day before in America. */
+const dateOf = (s: string) => new Date(s.length > 10 ? s : `${s}T00:00:00`);
 const REPEAT = (start: string): [string, string][] => {
-  const d = new Date(start), by = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][d.getDay()]!;
+  const d = dateOf(start), by = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][d.getDay()]!;
   const weekday = d.toLocaleDateString(locale(), { weekday: 'long' }), nth = Math.ceil(d.getDate() / 7);
   const monthly = [t('Monthly on the first {weekday}', { weekday }), t('Monthly on the second {weekday}', { weekday }), t('Monthly on the third {weekday}', { weekday }), t('Monthly on the fourth {weekday}', { weekday })][nth - 1];
   return [['', t('Never')], ['FREQ=DAILY', t('Daily')], ['FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', t('Every weekday')], [`FREQ=WEEKLY;BYDAY=${by}`, t('Every {weekday}', { weekday })], [`FREQ=WEEKLY;INTERVAL=2;BYDAY=${by}`, t('Every two weeks')],
@@ -278,7 +280,10 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
   const base = (e.rrule ?? '').replace(/;?UNTIL=[^;]+/, '');
   const choices = REPEAT(e.start);
   const single = !!from?.recurring && scope === 'occurrence';
-  const shift = (start: string) => { const d = new Date(e.end).getTime() - new Date(e.start).getTime(), n = new Date(new Date(start).getTime() + Math.max(d, 0)); set({ start, end: e.allDay ? isoDay(n) : isoLocal(n) }); };
+  const shift = (start: string) => {
+    const d = Math.max(dateOf(e.end).getTime() - dateOf(e.start).getTime(), 0);
+    set({ start, end: e.allDay ? isoDay(addDays(dateOf(start), Math.max(Math.round(d / 86_400_000), 1))) : isoLocal(new Date(dateOf(start).getTime() + d)) });
+  };
   const join = meetingLink(e.location, e.description), ai = boot.settings.aiEnabled;
   // The clock elsewhere, with the day if it is another one there.
   const elsewhere = (s: string) => { const ms = new Date(s).getTime(), zone = boot.settings.secondZone; return inZone(ms, zone) && inZone(ms, zone, new Date(ms).toLocaleDateString('sv-SE', { timeZone: zone }) === isoDay(new Date(ms)) ? {} : { weekday: 'short' }); };
@@ -288,21 +293,22 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
   const sentence = !from && ai && e.title !== read && e.title.trim().split(/\s+/).length > 2;
   const understand = async () => {
     setReading(true);
-    const u = await ui.attempt(api<Understood>('POST', '/ai/understand', { text: e.title.trim() }));
+    const asked = e.title, u = await ui.attempt(api<Understood>('POST', '/ai/understand', { text: asked.trim() }));
     setReading(false);
     if (!u) return;
     setRead(u.title);
     if (u.kind === 'task') { set({ title: u.title }); ui.toast(t('This sounds like a task.'), { action: { label: t('Add as a task'), run: () => void asTask(ui, boot, u).then((ok) => { if (ok) onClose(); }) } }); return; }
     // Kept as the form knows it, so that the choice of the repetition shows it.
     const rrule = u.rrule && (REPEAT(u.start).find(([v]) => v.startsWith(u.rrule!) && (u.rrule !== 'FREQ=WEEKLY' || v.includes('BYDAY') && !v.includes('MO,TU')))?.[0] ?? u.rrule);
-    set({ title: u.title, start: u.start, end: u.end, allDay: u.allDay, location: u.location || e.location, rrule, attendees: [...e.attendees, ...u.attendees.filter((a) => !e.attendees.some((x) => x.address.toLowerCase() === a.address.toLowerCase()))], reminderMinutes: u.allDay ? null : e.reminderMinutes ?? 15 });
+    // What was typed in the meantime stays.
+    setE((x) => ({ ...x, title: x.title === asked ? u.title : x.title, start: u.start, end: u.end, allDay: u.allDay, location: u.location || x.location, rrule, attendees: [...x.attendees, ...u.attendees.filter((a) => !x.attendees.some((y) => y.address.toLowerCase() === a.address.toLowerCase()))], reminderMinutes: u.allDay ? null : x.reminderMinutes ?? 15 }));
   };
   const [note, setNote] = useState<AiNote | null>(null), [preparing, setPreparing] = useState(false);
   useEffect(() => { if (from) void api<{ note: AiNote | null }>('GET', `/calendar/${from.eventId}/note?start=${from.start}`).then((r) => setNote(r.note), () => {}); }, [from]);
   const prepare = async () => {
     setPreparing(true);
     const people = [...e.attendees, ...(from?.organizer && !e.attendees.some((a) => a.address === from.organizer!.address) ? [from.organizer] : [])].map(({ name, address }) => ({ name, address }));
-    const r = await ui.attempt(api<AiNote>('POST', '/ai/meeting', { eventId: from?.eventId ?? null, title: e.title, description: e.description, location: e.location, start: from?.start ?? new Date(e.start).getTime(), end: from?.end ?? new Date(e.end).getTime(), people }));
+    const r = await ui.attempt(api<AiNote>('POST', '/ai/meeting', { eventId: from?.eventId ?? null, title: e.title, description: e.description, location: e.location, start: from?.start ?? dateOf(e.start).getTime(), end: from?.end ?? dateOf(e.end).getTime(), people }));
     if (r) setNote(r);
     setPreparing(false);
   };
@@ -346,7 +352,7 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
   }}><option value="">{t('None')}</option>{boot.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>;
   return (
     <Dialog title={from ? t('Event') : t('New event')} onClose={onClose} footer={<>
-      {from && <Button kind="danger" onClick={() => void remove()}>{from.recurring ? (scope === 'series' ? t('Delete series') : t('Delete this event')) : t('Delete')}</Button>}
+      {from && calendar?.writable !== false && <Button kind="danger" onClick={() => void remove()}>{from.recurring ? (scope === 'series' ? t('Delete series') : t('Delete this event')) : t('Delete')}</Button>}
       {from && onCopy && <Button icon={<Copy size={15} />} onClick={() => onCopy({ ...e, ...(calendar?.writable === false ? targetOf(defaultCalendar(boot)) : {}), attendees: foreign ? [] : e.attendees, rrule: null })}>{t('Duplicate')}</Button>}
       {!foreign && <Button kind="main" disabled={busy} onClick={() => void save()}>{t('Save')}</Button>}</>}>
       {from?.recurring && <div className="segments"><button type="button" aria-pressed={scope === 'occurrence'} onClick={() => setScope('occurrence')}>{t('Only this event')}</button><button type="button" aria-pressed={scope === 'series'} onClick={() => setScope('series')}>{t('Whole series')}</button></div>}
