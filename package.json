@@ -1,6 +1,6 @@
 {
   "name": "chatlook",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "E-Mail, Kalender, Kontakte und Aufgaben – mit ChatGPT-Antwortentwürfen, bevor du die Mail öffnest.",

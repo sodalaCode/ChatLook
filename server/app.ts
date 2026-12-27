@@ -23,7 +23,7 @@ import { registerRoutes } from './routes.ts';
 import { SecretBox } from './secrets.ts';
 import { SettingsStore } from './settings.ts';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 
 export interface StartOptions {
   dataDir: string; port?: number; host?: string; token?: string; secretKey?: Buffer; webDir: string; demo?: boolean;

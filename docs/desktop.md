@@ -152,4 +152,8 @@ Ein Doppelklick ganz ohne Warnung ist unter Windows und macOS nur mit Zertifikat
 
 Öffentliche Windows-Zertifikate gibt es seit 2023 nur noch auf Hardware oder als Cloud-Dienst. Für Azure Artifact Signing (früher Trusted Signing) gehört stattdessen `win.azureSignOptions` in die `electron-builder.yml`.
 
-Ein Tag `v…` baut alle Fassungen, startet jede auf ihrem System und hängt sie mit Prüfsummen an ein GitHub-Release.
+## Veröffentlichen
+
+1. Version in `package.json`, `package-lock.json`, `server/app.ts` und `server/ai/mcp.ts` erhöhen, `docs/release.md` anpassen.
+2. Auf GitHub unter **Actions → Desktop → Run workflow** den Haken bei „Release-Entwurf …“ setzen. GitHub baut alle Fassungen, startet sie auf Windows, macOS und Linux und legt nur bei Erfolg einen Entwurf mit allen Dateien und Prüfsummen an.
+3. Den Entwurf unter **Releases** öffnen und veröffentlichen. Dabei entsteht der Tag.
