@@ -128,22 +128,23 @@ function Ai() {
         {s.aiEnabled && active && active.state !== 'connected' && !data?.pauseReason && <p className="notice">{t('Not signed in to {provider} yet.', { provider: NAMES[s.aiProvider] })}</p>}
       </section>
       <section className="providers">{(['chatgpt', 'claude'] as const).map((p) => <Provider key={p} id={p} c={data?.connections.find((c) => c.provider === p)} chosen={s.aiProvider === p} onChoose={() => void save({ aiProvider: p })} />)}</section>
-      <section><h2>{t('What matters to you')}</h2><div className="group">
-        <Field label={t('What the AI should mark as important')} hint={t('Applies to new messages. “Most important first” puts them at the top of the list.')}><Saved area={3} placeholder={t('e.g. Everything about the trade fair and from our three largest customers. Offers from suppliers can wait.')} value={s.aiImportant} onSave={(aiImportant) => void save({ aiImportant })} /></Field></div></section>
       <section><h2>{t('How the AI writes')}</h2><div className="group">
         <Field label={t('About you')} hint={t('Role, company, responsibilities')}><Saved area={3} value={s.aiAboutMe} onSave={(aiAboutMe) => void save({ aiAboutMe })} /></Field>
         <Field label={t('Style and rules')} hint={t('e.g. “Always address customers formally. No promises about prices.”')}><Saved area={3} value={s.aiStyle} onSave={(aiStyle) => void save({ aiStyle })} /></Field>
         <LearnedStyle />
         <Check label={t('Consider free times in the calendar')} hint={t('Only busy times are shared, no titles.')} checked={s.aiCalendarContext} onChange={(aiCalendarContext) => void save({ aiCalendarContext })} />
-        <Check label={t('Read attachments')} hint={t('Text from PDF, Word, Excel and PowerPoint files goes to the AI together with the message. Scanned pages cannot be read.')} checked={s.aiAttachments} onChange={(aiAttachments) => void save({ aiAttachments })} />
-        <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
-        <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
-        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Check label={t('Read messages once more before sending')} hint={t('The AI looks for a wrong recipient, a missing attachment and unanswered questions. This takes a few seconds for every message.')} checked={s.aiCheckSending} onChange={(aiCheckSending) => void save({ aiCheckSending })} />
         </div>
       </section>
+      <section><h2>{t('What matters to you')}</h2><div className="group">
+        <Field label={t('What the AI should mark as important')} hint={t('Applies to new messages. “Most important first” puts them at the top of the list.')}><Saved area={3} placeholder={t('e.g. Everything about the trade fair and from our three largest customers. Offers from suppliers can wait.')} value={s.aiImportant} onSave={(aiImportant) => void save({ aiImportant })} /></Field>
+        <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
+        <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
+        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
+      </div></section>
       <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
+        <Check label={t('Read attachments')} hint={t('Text from PDF, Word, Excel and PowerPoint files goes to the AI together with the message. Scanned pages cannot be read.')} checked={s.aiAttachments} onChange={(aiAttachments) => void save({ aiAttachments })} />
         <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field></div>
       </section>
       <section><h2>{t('Knowledge sources')}</h2>
