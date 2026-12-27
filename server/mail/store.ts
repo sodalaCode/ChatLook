@@ -220,14 +220,17 @@ export class MailStore {
     if (q.filter === 'attachments') add('m.has_attachments = 1');
     if (q.filter === 'ai') add(`EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.status = 'ready')`);
     if (q.q) for (const c of searchClauses(q.q)) add(c.sql, ...c.args);
-    const group = q.single ? 'm.id' : 'm.account_id, m.thread_id';
+    const group = q.single ? 'm.id' : 'm.account_id, m.thread_id', order = `${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[sort]}`;
+    // The numbers of a conversation are collected for the lines that are shown only: in the first step, a long one would be put together once for each of its messages.
     const rows = this.#db.all(`
-      WITH hits AS (
-        SELECT m.id, m.date${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
-          COUNT(*) OVER (PARTITION BY ${group}) AS thread_count, GROUP_CONCAT(m.id) OVER (PARTITION BY ${group}, m.folder_id) AS thread_ids,
+      WITH hits AS MATERIALIZED (
+        SELECT m.id, m.date, m.account_id, m.thread_id, m.folder_id${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
+          COUNT(*) OVER (PARTITION BY ${group}) AS thread_count,
           SUM(m.seen = 0) OVER (PARTITION BY ${group}) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY ${group}) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
-      ) SELECT id, thread_count, thread_ids, thread_unread, thread_pinned FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[sort]} LIMIT ?`,
+      ), lines AS MATERIALIZED (SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY ${order} LIMIT ?)
+      SELECT id, thread_count, thread_unread, thread_pinned, CASE thread_count WHEN 1 THEN id ELSE (SELECT GROUP_CONCAT(h.id) FROM hits h WHERE h.thread_id = l.thread_id AND h.account_id = l.account_id AND h.folder_id = l.folder_id) END AS thread_ids
+      FROM lines l ORDER BY ${order}`,
       ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000)).map(({ id, ...thread }) => ({ ...this.#db.get(`SELECT ${SUMMARY} FROM messages WHERE id = ?`, id)!, ...thread }) as Row);
     return rows.map((r) => {
       const ai = this.ai(r.id);

@@ -6,6 +6,7 @@ import { CalendarService } from '../server/calendar/service.ts';
 import { ANSWERS, Db } from '../server/db.ts';
 import { calm, EventBus } from '../server/events.ts';
 import { MailService } from '../server/mail/service.ts';
+import { Outbox } from '../server/mail/outbox.ts';
 import { MailStore } from '../server/mail/store.ts';
 import { createDemoProvider } from '../server/providers/demo.ts';
 import { AuthError, type RemoteMessage } from '../server/providers/types.ts';
@@ -179,4 +180,13 @@ test('Whether an answer is on its way is known without reading what is to be sen
   assert.deepEqual({ ...answering() }, { id: later, sendAt: 9_000 });
   const plan = db.all(`EXPLAIN QUERY PLAN SELECT id, send_at FROM outbox WHERE ${ANSWERS} = ? AND account_id = ? AND status IN ('queued', 'sending') ORDER BY send_at LIMIT 1`, id, 1).map((r) => r.detail).join();
   assert.match(plan, /COVERING INDEX outbox_answers/);
+});
+
+test('The outbox is shown without reading attachments', () => {
+  const { db } = box(), plans: string[] = [], all = db.all.bind(db);
+  db.all = ((sql: string, ...a: never[]) => { plans.push(...all(`EXPLAIN QUERY PLAN ${sql}`, ...a).map((r) => r.detail as string)); return all(sql, ...a); }) as typeof db.all;
+  const outbox = new Outbox(db, {} as never, new EventBus()), to = [{ name: 'Ä', address: 'a@example.org' }];
+  for (const at of [2, 1]) db.run(`INSERT INTO outbox (account_id, payload, send_at, status) VALUES (1, ?, ?, 'queued')`, JSON.stringify({ subject: `“${at}”`, to, attachments: [] }), at);
+  assert.deepEqual(outbox.items().map((x) => ({ ...x, id: 0 })), [1, 2].map((at) => ({ id: 0, sendAt: at, status: 'queued', error: null, subject: `“${at}”`, to })));
+  assert.match(plans.join(), /COVERING INDEX outbox_items/);
 });
