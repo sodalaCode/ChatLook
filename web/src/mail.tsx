@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react';
 import { isRtl, locale, t } from '../../shared/i18n.ts';
+import { splitSignature } from '../../shared/signature.ts';
 import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when, mainAccount } from './api.ts';
 import { useApp } from './app.tsx';
@@ -445,21 +446,32 @@ const Row = memo(function Row({ r, words, on, marked, folders, categories: all, 
   );
 });
 
+/** The beginning of a text as it stands in the list. */
+const plain = (html: string) => (new DOMParser().parseFromString(html.replace(/<\/(p|div|li|h\d|td)>|<br\b[^>]*>/gi, '$& '), 'text/html').body.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+
 function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
-  const { compose } = useApp();
+  const { boot, compose } = useApp();
   const ui = useUi();
   const saved = useGet<LocalDraft[]>('drafts', kind === 'drafts' ? '/drafts' : null), waiting = useGet<OutboxItem[]>('outbox', kind === 'outbox' ? '/outbox' : null);
   const drafts = saved.data ?? [], items = waiting.data ?? [], shown = kind === 'drafts' ? saved : waiting;
   if (!shown.data) return shown.error ? <Failed error={shown.error} refetch={shown.refetch} /> : <Bones lines={3} />;
-  if (kind === 'drafts') return drafts.length ? drafts.map((d) => (
-    <div key={d.id} className="row" role="option" aria-selected={false} tabIndex={0} onClick={() => compose(d.payload, d.id)} onKeyDown={(e) => { if (e.key === 'Enter') compose(d.payload, d.id); }}>
-      <div className="row-1"><span className="who">{d.payload.to.map(nameOf).join(', ') || t('No recipient yet')}</span><time>{when(d.updatedAt)}</time></div>
-      <div className="row-2" dir="auto">{d.payload.subject || t('(No subject)')}</div>
-    </div>
-  )) : <Empty title={t('No unfinished messages')} />;
+  if (kind === 'drafts') return drafts.length ? drafts.map((d) => { const { to, subject, html, attachments } = d.payload, one = to[0], account = boot.accounts.find((a) => a.id === d.payload.accountId);
+    const drop = async () => { if (await ui.attempt(api('DELETE', `/drafts/${d.id}`)) !== undefined) { refresh('drafts', 'boot'); ui.toast(t('Deleted'), { action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/drafts', { id: null, payload: d.payload, done: true }).then(() => refresh('drafts', 'boot'))) } }); } };
+    return (
+      <div key={d.id} className="row faced" role="option" aria-selected={false} tabIndex={0} onClick={() => compose(d.payload, d.id)} onKeyDown={(e) => { if (e.key === 'Enter') compose(d.payload, d.id); if (e.key === 'Delete') void drop(); }}>
+        {one ? <Avatar name={one.name} address={one.address} /> : <span className="avatar none" aria-hidden><FilePen size={16} strokeWidth={1.8} /></span>}
+        <div className="row-main">
+          <div className="row-1"><span className={`who${one ? '' : ' soft'}`}>{to.map(nameOf).join(', ') || t('No recipient yet')}</span>{attachments.length > 0 && <Paperclip size={13} aria-label={t('With attachment')} />}<time>{when(d.updatedAt)}</time></div>
+          <div className="row-2" dir="auto">{subject || t('(No subject)')}</div>
+          <div className="row-3" dir="auto">{plain(account ? splitSignature(html, account).text : html)}</div>
+        </div>
+        <div className="row-hover" onClick={(e) => e.stopPropagation()}><IconButton label={t('Delete')} tabIndex={-1} onClick={() => void drop()}><Trash2 size={15} /></IconButton></div>
+      </div>); }) : <Empty icon={<FilePen size={28} strokeWidth={1.5} />} title={t('No unfinished messages')} />;
   const status = (i: OutboxItem) => (i.status === 'failed' ? t('Not sent') : i.status === 'uncertain' ? t('Unclear whether sent') : i.status === 'sending' ? t('Sending') : i.sendAt > Date.now() + 120_000 ? t('Scheduled: {when}', { when: when(i.sendAt) }) : t('Waiting to be sent'));
   return items.length ? items.map((i) => (
-    <div key={i.id} className="row static">
+    <div key={i.id} className="row static faced">
+      <Avatar name={i.to[0]?.name ?? ''} address={i.to[0]?.address ?? ''} />
+      <div className="row-main">
       <div className="row-1"><span className="who">{i.to.map(nameOf).join(', ')}</span></div>
       <div className="row-2" dir="auto">{i.subject || t('(No subject)')}</div>
       <div className={`row-3${i.status === 'failed' || i.status === 'uncertain' ? ' error' : ''}`}>{status(i)}{i.error ? `: ${i.error}` : ''}</div>
@@ -467,6 +479,7 @@ function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
         <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload); }}>{t('Edit')}</Button>
         {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm(t('The message may already have been sent. Send it once more anyway?'))) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
       </div>
+      </div>
     </div>
-  )) : <Empty title={t('The outbox is empty')} />;
+  )) : <Empty icon={<Send size={28} strokeWidth={1.5} />} title={t('The outbox is empty')} />;
 }

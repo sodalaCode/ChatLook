@@ -185,13 +185,14 @@ function Provider({ id, c, chosen, onChoose }: { id: AiProvider; c: AiConnection
     await ui.attempt(api('POST', `/ai/${id}/logout`), t('Signed out')); refresh('ai');
   };
   const models = c?.models ?? [];
-  const Model = ({ label, k, auto }: { label: string; k: 'chatgptModel' | 'claudeModel' | 'claudeTriageModel'; auto?: string }) => <Field label={label}><select value={s[k]} onChange={(e) => void save({ [k]: e.target.value })}>{auto && <option value="">{auto}</option>}{s[k] && !models.some((m) => m.id === s[k]) && <option value={s[k]}>{s[k]}</option>}{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>;
+  // Called, not used as a component: made anew with each drawing, it would lose the focus.
+  const model = (label: string, k: 'chatgptModel' | 'claudeModel' | 'claudeTriageModel', auto?: string) => <Field label={label}><select value={s[k]} onChange={(e) => void save({ [k]: e.target.value })}>{auto && <option value="">{auto}</option>}{s[k] && !models.some((m) => m.id === s[k]) && <option value={s[k]}>{s[k]}</option>}{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>;
   return (
     <div className={`provider${chosen ? ' chosen' : ''}`}>
       <label className="check"><input type="radio" name="provider" checked={chosen} onChange={onChoose} /><span><b>{NAMES[id]}</b></span></label>
       {!c ? <p className="soft">{t('Checking the status …')}</p> : c.state === 'connected' ? <>
         <p>{c.account ? t('Signed in as {name}', { name: c.account }) : t('Signed in')}{c.plan && ` (${c.plan})`}</p>
-        {id === 'chatgpt' ? <Model label={t('Model')} k="chatgptModel" auto={t('Automatic')} /> : <><Model label={t('Model for drafts')} k="claudeModel" /><Model label={t('Model for sorting')} k="claudeTriageModel" /></>}
+        {id === 'chatgpt' ? model(t('Model'), 'chatgptModel', t('Automatic')) : <>{model(t('Model for drafts'), 'claudeModel')}{model(t('Model for sorting'), 'claudeTriageModel')}</>}
         {id === 'chatgpt' && <p>{t('Drafts use your ChatGPT plan.')} <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t('Manage usage')}</a></p>}
         <Button disabled={boot.demo} onClick={() => void logout()}>{t('Sign out')}</Button>
       </> : c.state === 'missing' ? <>

@@ -88,6 +88,8 @@ test('HTML: crafted mail does not take quadratic time', () => {
 
 test('HTML: text and images are still recognised', () => {
   assert.equal(htmlToText('<head><title>x</title></head><style>p{}</style><p>One &amp; two</p><ul><li>a</li><li class="x">b</li></ul>5 < 6'), 'One & two\n\n- a\n- b\n5 < 6');
+  // The editor writes a direction into its line breaks.
+  assert.equal(htmlToText('<p dir="auto">Alex<br dir="auto">Lindner<br/>Sales<br class="x" />Berlin<broken>!</p>'), 'Alex\nLindner\nSales\nBerlin!');
   assert.equal(ewsText('<!-- a --><style>x</style><div>One<br class="x">two</div>&nbsp;<b>three</b> 5 < 6'), 'One\ntwo\nthree 5 < 6');
   for (const html of ['<img alt="a>b" src="https://x.example/a.png">', '<IMG SRC=http://x.example/a>', '<td background="https://x.example/a">', '<p style="background:url( \'https://x.example\')">']) assert.equal(hasRemoteImages(html), true, html);
   for (const html of ['<img src="cid:a">', '<a href="https://x.example">x</a><img src="data:image/png;base64,AA">', 'text']) assert.equal(hasRemoteImages(html), false, html);
