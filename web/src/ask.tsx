@@ -18,7 +18,7 @@ export function Cited({ text, refs, onOpen }: { text: string; refs: MailRef[]; o
 }
 
 export default function AskPage() {
-  const { boot, go, want } = useApp();
+  const { boot, detail, go, want } = useApp();
   const ui = useUi();
   const [chat, setChat] = useState<number | null>(null);
   const [text, setText] = useState('');
@@ -29,13 +29,15 @@ export default function AskPage() {
   const shown = chat ? turns : [];
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [shown.length, asked]);
   const open = (id: number) => { want(id); go('mail'); };
-  const ask = async (question: string) => {
+  const ask = async (question: string, chatId = chat) => {
     if (!question.trim() || asked) return;
     setAsked(question.trim()); setText('');
-    const r = await ui.attempt(api<ChatTurn>('POST', '/ask', { question: question.trim(), chatId: chat }));
+    const r = await ui.attempt(api<ChatTurn>('POST', '/ask', { question: question.trim(), chatId }));
     if (r) { refresh('chat', 'chats'); setChat(r.chatId); } else setText(question);
     setAsked(null);
   };
+  // From the search in the title bar; the address goes back so that it works a second time.
+  useEffect(() => { if (detail && boot.settings.aiEnabled) { location.replace('#/ask'); if (asked) setText(detail); else { setChat(null); void ask(detail, null); } } /* eslint-disable-next-line */ }, [detail]);
   if (!boot.settings.aiEnabled) return <main className="page narrow"><h1>{t('Ask')}</h1><p className="lead">{t('Here the AI answers questions about your mailbox. It has to be switched on for this.')}</p><Button onClick={() => go('settings', 'ai')}>{t('Set up the AI')}</Button></main>;
   return (
     <main className="page ask">

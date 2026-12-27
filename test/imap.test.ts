@@ -228,7 +228,7 @@ test('S/MIME: sign, trust, encrypt; the draft stays here and the AI gets nothing
   assert.deepEqual(await otto.api('POST', '/certificates/ready', { sender: 'otto@company.test', recipients: ['anna@company.test', 'x@y.example'] }), { own: true, missing: ['x@y.example'] });
 
   // Encrypted: the draft never reaches the server, the text is nowhere in the database of the recipient.
-  const reply = mail(await id(otto), { mode: 'reply', to: [{ name: '', address: 'anna@company.test' }], subject: 'RE: Signed by Anna', html: '<p>The safe code is 4711.</p><img src="https://tracker.example/x.png">', relatedMessageId: signed.id, includeQuote: true, sign: true, encrypt: true, attachments: [{ filename: 'plan.txt', contentType: 'text/plain', contentBase64: Buffer.from('Room 12').toString('base64') }] });
+  const reply = mail(await id(otto), { mode: 'reply', to: [{ name: '', address: 'anna@company.test' }], subject: 'RE: Signed by Anna', html: '<p>The safe code is kingfisher.</p><img src="https://tracker.example/x.png">', relatedMessageId: signed.id, includeQuote: true, sign: true, encrypt: true, attachments: [{ filename: 'plan.txt', contentType: 'text/plain', contentBase64: Buffer.from('Room 12').toString('base64') }] });
   const { id: draftId } = await otto.api('POST', '/drafts', { id: null, payload: { ...reply, encrypt: false }, done: true });
   await find(otto, 'drafts', /Signed by Anna/); // not encrypted yet, so it is on the server like any other
   await otto.api('POST', '/drafts', { id: draftId, payload: reply, done: true });
@@ -239,16 +239,17 @@ test('S/MIME: sign, trust, encrypt; the draft stays here and the AI gets nothing
   const got = await full(anna, (await find(anna, 'inbox', /RE: Signed by Anna/)).id);
   assert.equal(got.smime, 'sealed');
   const open = await anna.api('GET', `/messages/${got.id}/smime`);
-  assert.equal(open.encrypted, true); assert.match(open.content.text, /4711[\s\S]*Hello Otto/);
+  assert.equal(open.encrypted, true); assert.match(open.content.text, /kingfisher[\s\S]*Hello Otto/);
   assert.deepEqual(open.content.attachments.map((a: any) => a.filename), ['plan.txt']);
   assert.equal(await (await anna.raw('GET', `/api/messages/${got.id}/smime/0`)).text(), 'Room 12');
   const page = await anna.raw('GET', `/api/messages/${got.id}/body?images=1`);
-  assert.match(await page.text(), /4711/); assert.doesNotMatch(page.headers.get('content-security-policy')!, /img-src[^;]*https?:/);
-  assert.ok(!JSON.stringify(anna.sql('SELECT * FROM messages')).includes('4711'));
+  assert.match(await page.text(), /kingfisher/); assert.doesNotMatch(page.headers.get('content-security-policy')!, /img-src[^;]*https?:/);
+  // A word, not a number: digits also turn up by chance in dates and message IDs.
+  assert.deepEqual(anna.sql('SELECT * FROM messages').flatMap((r) => Object.entries(r)).filter(([, v]) => String(v).includes('kingfisher')), []);
   await assert.rejects(anna.api('POST', `/messages/${got.id}/ai`, { instruction: 'Answer' }));
   // The sender can still read their own copy.
   const copy = await find(otto, 'sent', /RE: Signed by Anna/);
-  assert.match((await otto.api('GET', `/messages/${copy.id}/smime`)).content.text, /4711/);
+  assert.match((await otto.api('GET', `/messages/${copy.id}/smime`)).content.text, /kingfisher/);
 });
 
 test('Further addresses: replies come from the address that was written to', { skip }, async () => {

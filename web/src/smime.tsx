@@ -13,11 +13,12 @@ export function Smime({ m, children }: { m: MessageFull; children: (opened: Smim
   const trust = () => ui.attempt(api('POST', `/messages/${m.id}/smime/trust`), t('ChatLook now trusts this certificate.')).then(() => refresh('smime', 'certificates'));
   return (
     <>
-      {error ? <p className="notice"><ShieldQuestion size={15} /><span>{error.message}</span></p> : !data ? <p className="soft">{m.smime === 'sealed' ? t('Decrypting …') : t('Checking the signature …')}</p> : <>
+      {error ? <p className="notice neutral"><ShieldQuestion size={15} /><span>{error.message}</span></p> : !data ? <p className="soft">{m.smime === 'sealed' ? t('Decrypting …') : t('Checking the signature …')}</p> : <>
         {data.encrypted && <p className="seal"><Lock size={15} />{t('Encrypted. The content is neither stored nor given to the AI.')}</p>}
         {s && (s.state === 'valid' ? <p className="seal good"><ShieldCheck size={15} /><span>{t('Signed by {name}, confirmed by {issuer}', { name: s.email || s.name, issuer: s.issuer || s.name })}</span></p>
-          : <p className="notice">{s.state === 'unknown' ? <ShieldQuestion size={15} /> : <ShieldAlert size={15} />}<span>{s.state === 'changed' ? t('The signature does not match.') : t('Signed by {name}.', { name: s.email || s.name || t('unknown') })} {s.reason}</span>
-            {s.state === 'unknown' && s.email && <button type="button" onClick={() => { if (confirm(t('Trust the certificate of {name}? Only do this if you are sure that it belongs to this person.', { name: s.email }))) void trust(); }}>{t('Trust')}</button>}</p>)}
+          : s.state === 'changed' ? <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('The signature does not match.')}</b><p>{s.reason}</p></div></div>
+          : <p className="notice neutral"><ShieldQuestion size={15} /><span>{t('Signed by {name}.', { name: s.email || s.name || t('unknown') })} {s.reason}</span>
+            {s.email && <button type="button" onClick={() => { if (confirm(t('Trust the certificate of {name}? Only do this if you are sure that it belongs to this person.', { name: s.email }))) void trust(); }}>{t('Trust')}</button>}</p>)}
       </>}
       {data && data.content.attachments.length > 0 && <ul className="files">{data.content.attachments.map((a) => <li key={a.index}><Paperclip size={14} /><a href={`/api/messages/${m.id}/smime/${a.index}`} download={a.filename}>{a.filename}</a><span className="soft">{size(a.size)}</span></li>)}</ul>}
       {(m.smime !== 'sealed' || data) && children(data?.content ?? null)}
@@ -38,7 +39,7 @@ export function CertificateList() {
     if (!confirm(c.own ? t('Remove your certificate for {name}? Without it, ChatLook can no longer read messages encrypted for it.', { name: c.emails.join(', ') }) : t('Remove the certificate of {name}?', { name: c.emails.join(', ') || c.name }))) return;
     await ui.attempt(api('DELETE', `/certificates/${c.id}${c.own ? '?own' : ''}`)); refresh('certificates', 'smime');
   };
-  const rows = (mine: boolean) => <ul className="items">{list.filter((c) => c.own === mine).map((c) => <li key={c.id}><div><b><bdi>{c.emails.join(', ') || c.name}</bdi></b><small>{[c.issuer, c.until < Date.now() ? t('expired') : t('valid until {date}', { date: new Date(c.until).toLocaleDateString(locale(), { dateStyle: 'medium' }) }), !c.encrypts && t('for signing only')].filter(Boolean).join(', ')}</small></div><IconButton label={t('Remove {name}', { name: c.emails[0] ?? c.name })} onClick={() => void remove(c)}><Trash2 size={16} /></IconButton></li>)}</ul>;
+  const rows = (mine: boolean) => list.some((c) => c.own === mine) && <ul className="items">{list.filter((c) => c.own === mine).map((c) => <li key={c.id}><div><b><bdi>{c.emails.join(', ') || c.name}</bdi></b><small>{[c.issuer, c.until < Date.now() ? t('expired') : t('valid until {date}', { date: new Date(c.until).toLocaleDateString(locale(), { dateStyle: 'medium' }) }), !c.encrypts && t('for signing only')].filter(Boolean).join(', ')}</small></div><IconButton label={t('Remove {name}', { name: c.emails[0] ?? c.name })} onClick={() => void remove(c)}><Trash2 size={16} /></IconButton></li>)}</ul>;
   return (
     <>
       <p>{t('With an S/MIME certificate you can sign and encrypt messages. You get one from a certificate authority or from your company, as a .p12 or .pfx file.')}</p>

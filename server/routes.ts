@@ -33,7 +33,7 @@ import type { Updater } from './update.ts';
 export interface Services {
   db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; drafts: Drafts; calendar: CalendarService; pim: Pim;
   knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; helper: Helper; certificates: Certificates; claude: ClaudeEngine; automation: Automation; updater: Updater;
-  applyLanguage: () => Promise<void>; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
+  applyLanguage: () => Promise<void>; applyTheme: () => void; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
 const id = z.coerce.number().int().positive();
@@ -381,6 +381,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     if (githubToken !== undefined) settings.setSecret('githubToken', githubToken);
     settings.update(rest);
     if (rest.language) await s.applyLanguage();
+    if (rest.theme) s.applyTheme();
     if (['aiEnabled', 'aiAuto', 'aiProvider', 'chatgptModel', 'claudeModel', 'claudeTriageModel'].some((k) => k in rest)) ai.resume();
     bus.emit({ type: 'settings' });
     return settings.get();

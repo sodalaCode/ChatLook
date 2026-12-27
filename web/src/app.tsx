@@ -4,8 +4,10 @@ import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
 import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot, useGet } from './api.ts';
 import { Compose, type ComposeState } from './compose.tsx';
+import { TitleBar } from './frame.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
+import { Find } from './palette.tsx';
 import { Button, Dialog, useUi } from './ui.tsx';
 
 const TodayPage = lazy(() => import('./today.tsx'));
@@ -30,6 +32,8 @@ export interface AppState {
   check: (payload: ComposePayload, sending: boolean) => Promise<boolean>;
   /** Message to open, e.g. after a click on a notification. */
   wanted: number | null; want: (id: number | null) => void;
+  /** Mail search in the title bar. */
+  query: string; setQuery: (q: string) => void;
 }
 const Context = createContext<AppState>(null as never);
 export const useApp = () => useContext(Context);
@@ -51,6 +55,7 @@ export function App() {
   const [route, setRoute] = useState(readHash);
   const [compose, setCompose] = useState<ComposeState | null>(null);
   const [wanted, want] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
   const bootRef = useRef(boot);
   bootRef.current = boot;
 
@@ -81,6 +86,8 @@ export function App() {
       note.onclick = () => { window.focus(); open?.(); };
     } else ui.toast(`${n.title}: ${n.body}`, { error: n.kind === 'error', ms: n.kind === 'reminder' ? 20_000 : 7_000, action: open && { label: t('Open'), run: open } });
   }), [go, ui]);
+
+  useEffect(() => { if (route.page !== 'mail') setQuery(''); }, [route.page]);
 
   const update = useGet<UpdateStatus>('update', '/update').data;
   const newer = update?.version ?? null;
@@ -120,17 +127,19 @@ export function App() {
     return true;
   }, [check, openCompose, ui]);
 
-  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, check, wanted, want } : null, [boot, go, route.detail, openCompose, send, check, wanted]);
+  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, check, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, check, wanted, query]);
   if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
-  if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><Welcome /></Context.Provider>;
+  if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Welcome /></div></Context.Provider>;
   return (
     <Context.Provider value={state}>
       <div className="app" key={boot.language}>
+        <TitleBar>
+          <Find onMail={route.page === 'mail'} />
+        </TitleBar>
         <nav className="rail" aria-label={t('Sections')}>
-          <img src="/icon.svg" alt="" className="logo" />
           {PAGES.map(([page, label, Icon]) => (
             <a key={page} href={`#/${page}`} aria-current={route.page === page ? 'page' : undefined} className={page === 'settings' ? 'last' : ''}>
-              <Icon size={21} strokeWidth={1.75} /><span>{t(label)}</span>
+              <i><Icon size={20} strokeWidth={1.75} /></i><span>{t(label)}</span>
               {page === 'mail' && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}
               {page === 'settings' && newer && <b aria-label={t('Update available')}>1</b>}
             </a>

@@ -6,13 +6,14 @@ artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 directories:
   output: dist/release
   buildResources: build
-# Everything needed is bundled in dist/desktop/main.cjs, node_modules is not used.
+# Everything needed is bundled in dist/desktop, node_modules is not used.
 files:
   - "!node_modules"
   - package.json
   - LICENSE
   - dist/desktop/main.cjs
   - dist/desktop/main.cjs.LEGAL.txt
+  - dist/desktop/preload.cjs
   - dist/web/**/*
   - build/icons/256x256.png
   - build/tray/*.png

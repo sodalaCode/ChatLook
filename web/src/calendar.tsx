@@ -1,8 +1,8 @@
-import { ChevronLeft, ChevronRight, Download, Pencil, Plus, Upload, Users } from 'lucide-react';
+import { AlignLeft, Bell, ChevronLeft, ChevronRight, Clock, Download, MapPin, Pencil, Plus, Upload, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { Address, AttendeeStatus, Availability, Bootstrap, Calendar, CalendarOccurrence, EventInput, EventScope } from '../../shared/types.ts';
-import { api, isoDay, isoLocal, refresh, time, useGet } from './api.ts';
+import { api, endOf, isoDay, isoLocal, refresh, startOf, time, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { People } from './compose.tsx';
 import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
@@ -13,9 +13,6 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const midnight = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const monday = (d: Date) => addDays(midnight(d), -((d.getDay() + 6) % 7));
-/** All-day events are stored as UTC days; everything on screen uses local days. */
-const startOf = (e: CalendarOccurrence) => (e.allDay ? new Date(`${new Date(e.start).toISOString().slice(0, 10)}T00:00:00`) : new Date(e.start));
-const endOf = (e: CalendarOccurrence) => (e.allDay ? new Date(`${new Date(e.end).toISOString().slice(0, 10)}T00:00:00`) : new Date(e.end));
 const covers = (e: CalendarOccurrence, d: Date) => startOf(e) < addDays(d, 1) && endOf(e) > d;
 function isoWeek(d: Date): number {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -26,7 +23,7 @@ function isoWeek(d: Date): number {
 interface Editing { event: EventInput; from: CalendarOccurrence | null }
 
 export default function CalendarPage() {
-  const { boot } = useApp();
+  const { boot, detail } = useApp();
   const ui = useUi();
   const [view, setView] = useState<View>(() => (innerWidth < 760 ? 'day' : (localStorage.getItem('calendarView') as View | null) ?? 'week'));
   const [day, setDay] = useState(() => midnight(new Date()));
@@ -52,6 +49,9 @@ export default function CalendarPage() {
     const end = new Date(at.getTime() + 30 * 60_000);
     setEditing({ from: null, event: { ...targetOf(defaultCalendar(boot)), title: '', location: '', description: '', start: allDay ? isoDay(at) : isoLocal(at), end: allDay ? isoDay(addDays(at, 1)) : isoLocal(end), tz: TZ, allDay, rrule: null, reminderMinutes: allDay ? null : 15, showAs: 'busy', attendees: [] } });
   };
+  const fresh = () => create(day.getTime() === midnight(new Date()).getTime() ? next() : new Date(day.getTime() + 9 * 3_600_000));
+  // From the search in the title bar; the address goes back so that it works a second time.
+  useEffect(() => { if (detail === 'new') { location.replace('#/calendar'); fresh(); } /* eslint-disable-next-line */ }, [detail]);
   const edit = (e: CalendarOccurrence) => setEditing({ from: e, event: { accountId: e.accountId, calendarId: e.calendarId, title: e.title, location: e.location, description: e.description, start: e.allDay ? isoDay(startOf(e)) : isoLocal(new Date(e.start)), end: e.allDay ? isoDay(endOf(e)) : isoLocal(new Date(e.end)), tz: TZ, allDay: e.allDay, rrule: e.rrule, reminderMinutes: e.reminderMinutes, showAs: e.showAs, attendees: e.attendees.map(({ name, address }) => ({ name, address })) } });
   const next = () => { const d = new Date(); d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0); return d; };
 
@@ -60,7 +60,7 @@ export default function CalendarPage() {
   return (
     <main className="page calendar">
       <header className="page-head">
-        <Button kind="main" icon={<Plus size={16} />} onClick={() => create(day.getTime() === midnight(new Date()).getTime() ? next() : new Date(day.getTime() + 9 * 3_600_000))}>{t('New event')}</Button>
+        <Button kind="main" icon={<Plus size={16} />} onClick={fresh}>{t('New event')}</Button>
         <Button onClick={() => setDay(midnight(new Date()))}>{t('Today')}</Button>
         <div className="pair"><IconButton label={t('Back')} onClick={() => move(-1)}><ChevronLeft size={19} /></IconButton><IconButton label={t('Continue')} onClick={() => move(1)}><ChevronRight size={19} /></IconButton></div>
         <h1>{head}{view !== 'month' && <small>{t('Week {n}', { n: isoWeek(days[0]!) })}</small>}</h1>
@@ -136,14 +136,14 @@ function Grid({ days, events, color, onOpen, onCreate, onDay }: ViewProps & { on
         <div className="grid" style={{ ...cols, height: 24 * HOUR_PX }}>
           <div className="hours">{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * HOUR_PX }}>{time(new Date(2026, 0, 1, i + 1).getTime())}</span>)}</div>
           {days.map((d) => (
-            <div key={d.getTime()} className={`column${[0, 6].includes(d.getDay()) ? ' weekend' : ''}`} onClick={(e) => {
+            <div key={d.getTime()} className={`column${[0, 6].includes(d.getDay()) ? ' weekend' : ''}${isToday(d) ? ' today' : ''}`} onClick={(e) => {
               if (e.target !== e.currentTarget) return;
               const m = Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / HOUR_PX * 2) * 30, at = new Date(d);
               at.setHours(0, m); onCreate(at);
             }}>
               {isToday(d) && <i className="now" style={{ top: (now.getHours() + now.getMinutes() / 60) * HOUR_PX }} />}
               {layout(events.filter((e) => !isFull(e) && covers(e, d)), d).map(({ e, a, b, col, cols: n }) => (
-                <button key={e.key} type="button" className={`event ${e.showAs}${e.myStatus === 'declined' ? ' declined' : ''}${e.myStatus === 'needs-action' ? ' open-invite' : ''}${b - a < 45 ? ' short' : ''}`} onClick={() => onOpen(e)}
+                <button key={e.key} type="button" className={`event ${e.showAs}${e.myStatus === 'declined' ? ' declined' : ''}${e.myStatus === 'needs-action' ? ' open-invite' : ''}${b - a < 45 ? ' short' : b - a < 75 ? ' tight' : ''}${e.end < now.getTime() ? ' past' : ''}`} onClick={() => onOpen(e)}
                   style={{ '--c': color(e.calendarId), top: a / 60 * HOUR_PX, height: (b - a) / 60 * HOUR_PX - 2, insetInlineStart: `${col / n * 100}%`, width: `calc(${100 / n}% - 4px)` } as React.CSSProperties}>
                   <b><bdi>{e.title || t('(No title)')}</bdi></b><span>{time(e.start)}{e.location && <>, <bdi>{e.location}</bdi></>}</span></button>
               ))}
@@ -255,25 +255,26 @@ function EventDialog({ editing, onClose, onSaved }: { editing: Editing; onClose:
       {foreign && !invited && <p className="notice">{t('This calendar can only be read.')}</p>}
       {invited && <p className="notice">{t('This event belongs to {name}. Only they can change it.', { name: from.organizer?.name || from.organizer?.address || t('the organizer') })}</p>}
       <fieldset disabled={foreign}>
-        <Field label={t('Title')}><input value={e.title} autoFocus={!from} onChange={(x) => set({ title: x.target.value })} /></Field>
+        <input className="headline" value={e.title} autoFocus={!from} placeholder={t('Title')} aria-label={t('Title')} dir="auto" onChange={(x) => set({ title: x.target.value })} />
+        <div className="with-icon"><Clock size={18} /><div>
         <Check label={t('All day')} checked={e.allDay} onChange={(allDay) => set(allDay ? { allDay, start: e.start.slice(0, 10), end: isoDay(addDays(new Date(`${e.end.slice(0, 10)}T00:00:00`), 1)), reminderMinutes: null } : { allDay, start: `${e.start}T09:00`, end: `${lastDay}T10:00`, reminderMinutes: 15 })} />
         <div className="two">
           <Field label={t('Start')}><input type={e.allDay ? 'date' : 'datetime-local'} value={e.start} required onChange={(x) => { if (x.target.value) shift(x.target.value); }} /></Field>
           <Field label={t('End')}><input type={e.allDay ? 'date' : 'datetime-local'} value={e.allDay ? lastDay : e.end} required onChange={(x) => { if (x.target.value) set({ end: e.allDay ? isoDay(addDays(new Date(`${x.target.value}T00:00:00`), 1)) : x.target.value }); }} /></Field>
-        </div>
-        <Field label={t('Location')}><input value={e.location} onChange={(x) => set({ location: x.target.value })} /></Field>
-        <div className="field"><span>{t('Attendees')}</span><People label={t('Attendees')} value={e.attendees} onChange={(attendees: Address[]) => set({ attendees })} /></div>
+        </div></div></div>
+        <div className="with-icon"><MapPin size={18} /><input value={e.location} placeholder={t('Location')} aria-label={t('Location')} dir="auto" onChange={(x) => set({ location: x.target.value })} /></div>
+        <div className="with-icon field"><Users size={18} /><People label={t('Attendees')} placeholder={t('Attendees')} value={e.attendees} onChange={(attendees: Address[]) => set({ attendees })} /></div>
         {!foreign && !e.allDay && e.attendees.length > 0 && <Times event={e} eventId={from && !from.recurring ? from.eventId : null} accountId={calendar?.accountId ?? boot.accounts.find((a) => a.capabilities.calendar || a.dav?.calendarUrl)?.id ?? null} onPick={(a, b) => set({ start: isoLocal(new Date(a)), end: isoLocal(new Date(b)) })} />}
         {from && from.attendees.length > 0 && <p className="answers"><Users size={14} />{from.attendees.map((a) => `${a.name || a.address}: ${t(ANSWER[a.status])}`).join(', ')}</p>}
         {!from && !calendar?.accountId && e.attendees.length > 0 && boot.accounts.length > 1 && <Field label={t('Send invitation from')}><select value={sendFrom ?? ''} onChange={(x) => setSendFrom(Number(x.target.value))}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
-        <div className="two">
+        <div className="with-icon"><Bell size={18} /><div className="two">
           {!single && <Field label={t('Repeat')}><select value={base} onChange={(x) => set({ rrule: x.target.value || null })}>{choices.map(([v, l]) => <option key={l} value={v}>{l}</option>)}{base && !choices.some(([v]) => v === base) && <option value={base}>{t('Custom rule')}</option>}</select></Field>}
           {!single && base && <Field label={t('Ends on')}><input type="date" value={until} onChange={(x) => setUntil(x.target.value)} /></Field>}
           <Field label={t('Reminder')}><select value={e.reminderMinutes ?? ''} onChange={(x) => set({ reminderMinutes: x.target.value === '' ? null : Number(x.target.value) })}><option value="">{t('None')}</option>{([[0, t('At the start')], [5, t('5 minutes before')], [15, t('15 minutes before')], [30, t('30 minutes before')], [60, t('1 hour before')], [1440, t('1 day before')], [10080, t('1 week before')]] as const).map(([v, l]) => <option key={v} value={v}>{l}</option>)}{e.reminderMinutes !== null && ![0, 5, 15, 30, 60, 1440, 10080].includes(e.reminderMinutes) && <option value={e.reminderMinutes}>{t('{n} minutes before', { n: e.reminderMinutes })}</option>}</select></Field>
           <Field label={t('Show as')}><select value={e.showAs} onChange={(x) => set({ showAs: x.target.value as EventInput['showAs'] })}><option value="busy">{t('Busy')}</option><option value="tentative">{t('Tentative')}</option><option value="free">{t('Free')}</option><option value="oof">{t('Away')}</option></select></Field>
           {!from && writable.length > 1 && <Field label={t('Calendar')}><select value={e.calendarId ?? ''} onChange={(x) => set(targetOf(writable.find((c) => c.id === Number(x.target.value))!))}>{writable.map((c) => <option key={c.id} value={c.id}>{nameOf(c, boot)}</option>)}</select></Field>}
-        </div>
-        <Field label={t('Notes')}><textarea rows={4} value={e.description} onChange={(x) => set({ description: x.target.value })} /></Field>
+        </div></div>
+        <div className="with-icon"><AlignLeft size={18} /><textarea rows={3} value={e.description} placeholder={t('Notes')} aria-label={t('Notes')} dir="auto" onChange={(x) => set({ description: x.target.value })} /></div>
       </fieldset>
     </Dialog>
   );

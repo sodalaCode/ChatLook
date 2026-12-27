@@ -1,12 +1,13 @@
-import { Check as Tick, Clock, RefreshCw, Sparkles, Sun } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { CalendarDays, Check as Tick, CheckSquare, Clock, Hourglass, Lightbulb, Mail, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Brief, FollowUp, MessageFull, MessageSummary, Task, Today } from '../../shared/types.ts';
 import { answer, api, nameOf, refresh, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Cited } from './ask.tsx';
+import { Block } from './overview.tsx';
 import { Suggestions } from './suggestions.tsx';
-import { Button, Empty, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Empty, IconButton, Menu, useUi } from './ui.tsx';
 
 export default function TodayPage() {
   const { boot, go, want, compose } = useApp();
@@ -34,10 +35,9 @@ export default function TodayPage() {
     setBusy(0);
   };
   const date = (ms: number) => new Date(ms).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' });
-  const mails = (list: MessageSummary[]) => <ul className="lines">{list.map((m) => <li key={m.id}><button type="button" onClick={() => open(m.id)}><b dir="auto">{nameOf(m.from)}</b><span dir="auto">{m.ai?.summary || m.subject || t('(No subject)')}</span><time>{when(m.date)}</time></button></li>)}</ul>;
+  const mails = (list: MessageSummary[]) => list.map((m) => <li key={m.id}><button type="button" onClick={() => open(m.id)}><Avatar {...m.from} /><span><b dir="auto">{nameOf(m.from)}</b><small dir="auto">{m.ai?.summary || m.subject || t('(No subject)')}</small></span><time>{when(m.date)}</time></button></li>);
   const important = data.important, drafts = data.drafts.filter((d) => !important.some((m) => m.id === d.id));
   const finish = async (x: Task) => { const { id, createdAt: _at, ...rest } = x; await ui.attempt(api('PUT', `/tasks/${id}`, { ...rest, done: true }), t('Done')); refresh('tasks', 'today'); };
-  const part = (title: string, n: number, body: ReactNode) => n > 0 && <section><h2>{title}</h2>{body}</section>;
   const nothing = !data.events.length && !important.length && !drafts.length && !data.followUps.length && !data.tasks.length && !data.suggestions.length;
   return (
     <main className="page narrow today">
@@ -45,16 +45,18 @@ export default function TodayPage() {
         {boot.settings.aiEnabled && !nothing && <Button icon={data.brief ? <RefreshCw size={15} /> : <Sparkles size={15} />} disabled={writing} onClick={() => void brief()}>{writing ? t('Writing …') : data.brief ? t('Summarize again') : t('Summarize the day')}</Button>}</header>
       {data.brief && <div className="brief"><p className="answer" dir="auto"><Cited text={data.brief.text} refs={data.brief.refs} onOpen={open} /></p><small className="soft">{t('Written by the AI, {time}', { time: time(data.brief.createdAt) })}</small></div>}
       {nothing && <Empty icon={<Sun size={30} strokeWidth={1.4} />} title={t('Nothing urgent today')} />}
-      {part(t('Events'), data.events.length, <ul className="lines">{data.events.map((e) => <li key={e.key}><button type="button" onClick={() => go('calendar')}><time>{e.allDay ? t('all day') : `${time(e.start)} – ${time(e.end)}`}</time><b dir="auto">{e.title || t('(No title)')}</b><span dir="auto">{e.location}</span></button></li>)}</ul>)}
-      {part(t('Important and not answered yet'), important.length, mails(important))}
-      {part(t('Drafts to check'), drafts.length, mails(drafts))}
-      {part(t('Waiting and promised'), data.followUps.length, <ul className="lines">{data.followUps.map((f) => (
-        <li key={f.id}><button type="button" disabled={!f.messageId} onClick={() => open(f.messageId!)}><b dir="auto">{f.person}</b><span dir="auto">{f.kind === 'waiting' ? t('No reply yet: {what}', { what: f.text || f.subject }) : t('Promised: {what}', { what: f.text || f.subject })}</span>{f.due && <time className={f.due < Date.now() ? 'late' : ''}>{date(f.due)}</time>}</button>
-          {f.messageId && <Button disabled={busy === f.id} onClick={() => void remind(f)}>{busy === f.id ? t('Writing …') : f.kind === 'waiting' ? t('Remind') : t('Write')}</Button>}
-          <Menu label={t('Later')} icon={<Clock size={16} />}>{(done) => ([[1, t('Tomorrow')], [3, t('In 3 days')], [7, t('In a week')]] as const).map(([days, l]) => <button key={days} type="button" onClick={() => { done(); void followUp(f, { days }); }}>{l}</button>)}</Menu>
-          <IconButton label={t('Done')} onClick={() => void followUp(f, { state: 'done' })}><Tick size={16} /></IconButton></li>))}</ul>)}
-      {part(t('Tasks due'), data.tasks.length, <ul className="tasks">{data.tasks.map((x) => <li key={x.id}><input type="checkbox" checked={false} aria-label={t('{title} done', { title: x.title })} onChange={() => void finish(x)} /><button type="button" onClick={() => go('tasks')}><span dir="auto">{x.title}</span>{x.due && <time className="late">{date(new Date(`${x.due}T12:00:00`).getTime())}</time>}</button></li>)}</ul>)}
-      {part(t('Suggestions from your messages'), data.suggestions.length, <Suggestions list={data.suggestions} />)}
+      {data.events.length > 0 && <Block icon={<CalendarDays size={16} />} title={t('Events')} onOpen={() => go('calendar')}>{data.events.map((e) => (
+        <li key={e.key}><button type="button" onClick={() => go('calendar')}><time>{e.allDay ? t('all day') : `${time(e.start)} – ${time(e.end)}`}</time><span><b dir="auto">{e.title || t('(No title)')}</b>{e.location && <small dir="auto">{e.location}</small>}</span></button></li>))}</Block>}
+      {drafts.length > 0 && <Block className="ready" icon={<PenLine size={16} />} title={t('Drafts to check')}>{mails(drafts)}</Block>}
+      {important.length > 0 && <Block icon={<Mail size={16} />} title={t('Important and not answered yet')}>{mails(important)}</Block>}
+      {data.followUps.length > 0 && <Block icon={<Hourglass size={16} />} title={t('Waiting and promised')}>{data.followUps.map((f) => (
+        <li key={f.id} className="with-steps"><button type="button" disabled={!f.messageId} onClick={() => open(f.messageId!)}><span><b dir="auto">{f.person}</b><small dir="auto">{f.kind === 'waiting' ? t('No reply yet: {what}', { what: f.text || f.subject }) : t('Promised: {what}', { what: f.text || f.subject })}</small></span>{f.due && <time className={f.due < Date.now() ? 'late' : ''}>{date(f.due)}</time>}</button>
+          <div>{f.messageId && <Button disabled={busy === f.id} onClick={() => void remind(f)}>{busy === f.id ? t('Writing …') : f.kind === 'waiting' ? t('Remind') : t('Write')}</Button>}
+            <Menu label={t('Later')} icon={<Clock size={16} />}>{(done) => ([[1, t('Tomorrow')], [3, t('In 3 days')], [7, t('In a week')]] as const).map(([days, l]) => <button key={days} type="button" onClick={() => { done(); void followUp(f, { days }); }}>{l}</button>)}</Menu>
+            <IconButton label={t('Done')} onClick={() => void followUp(f, { state: 'done' })}><Tick size={16} /></IconButton></div></li>))}</Block>}
+      {data.tasks.length > 0 && <Block icon={<CheckSquare size={16} />} title={t('Tasks due')} onOpen={() => go('tasks')}>{data.tasks.map((x) => (
+        <li key={x.id} className="task"><input type="checkbox" className="round" checked={false} aria-label={t('{title} done', { title: x.title })} onChange={() => void finish(x)} /><button type="button" onClick={() => go('tasks')}><span dir="auto">{x.title}</span>{x.due && <time className="late">{date(new Date(`${x.due}T12:00:00`).getTime())}</time>}</button></li>))}</Block>}
+      {data.suggestions.length > 0 && <Block icon={<Lightbulb size={16} />} title={t('Suggestions from your messages')}><li><Suggestions list={data.suggestions} /></li></Block>}
     </main>
   );
 }

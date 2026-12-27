@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n.ts';
-import { X } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { X, Paperclip } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
 export function Button({ kind = 'plain', icon, children, className = '', ...rest }: { kind?: Kind; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -66,6 +66,19 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 }
 export function Check({ label, hint, checked, onChange, disabled }: { label: string; hint?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return <label className="check"><input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>;
+}
+
+/** Initial on a color that stays the same for each person. */
+export function Avatar({ name, address }: { name: string; address: string }) {
+  const color = [...(address || name).toLowerCase()].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 9973, 7) % 5 + 1;
+  return <span className="avatar" style={{ '--c': `var(--cal-${color})` } as CSSProperties} aria-hidden>{((name || address).match(/\p{L}/u)?.[0] ?? '?').toUpperCase()}</span>;
+}
+
+/** File type as a small label, colored by kind. */
+export function Kind({ name }: { name: string }) {
+  const type = /\.([a-z0-9]{1,4})$/i.exec(name)?.[1]?.toLowerCase() ?? '';
+  const color = /^pdf$/.test(type) ? 'var(--bad)' : /^(xlsx?|csv|ods)$/.test(type) ? 'var(--cal-5)' : /^(docx?|odt|txt|md)$/.test(type) ? 'var(--cal-4)' : /^(png|jpe?g|gif|webp|svg|heic)$/.test(type) ? 'var(--cal-2)' : 'var(--soft)';
+  return <i className="kind" style={{ '--c': color } as CSSProperties} aria-hidden>{type || <Paperclip size={14} />}</i>;
 }
 
 /** Button with a small menu; closes on choice, outside click and Escape. */

@@ -1,6 +1,6 @@
 import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query';
 import { isRtl, locale, setLanguage, t } from '../../shared/i18n.ts';
-import type { Address, Bootstrap, ComposeMode, ComposePayload, Folder, MessageFull, MessageSummary, ServerEvent } from '../../shared/types.ts';
+import type { Address, Bootstrap, CalendarOccurrence, ComposeMode, ComposePayload, Folder, MessageFull, MessageSummary, ServerEvent } from '../../shared/types.ts';
 
 export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
@@ -60,6 +60,9 @@ export const size = (n: number) => isolate(n < 1024 ? `${n} B` : n < 1_048_576 ?
 export const nameOf = (a: Address) => a.name || a.address;
 export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const isoLocal = (d: Date) => `${isoDay(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+/** All-day events are stored as UTC days; everything on screen uses local days. */
+export const startOf = (e: CalendarOccurrence) => (e.allDay ? new Date(`${new Date(e.start).toISOString().slice(0, 10)}T00:00:00`) : new Date(e.start));
+export const endOf = (e: CalendarOccurrence) => (e.allDay ? new Date(`${new Date(e.end).toISOString().slice(0, 10)}T00:00:00`) : new Date(e.end));
 export const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 export const textToHtml = (s: string) => s.trim().split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('');
 

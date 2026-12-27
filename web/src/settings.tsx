@@ -1,7 +1,7 @@
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, Sparkles, Tag, TextQuote, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } from './accounts.tsx';
@@ -9,20 +9,25 @@ import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts
 import { useApp } from './app.tsx';
 import { CertificateList } from './smime.tsx';
 import { Templates } from './templates.tsx';
-import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
+import { Avatar, Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
-const TABS = [['accounts', msg('Accounts')], ['ai', msg('AI')], ['rules', msg('Rules')], ['templates', msg('Templates')], ['categories', msg('Categories')], ['general', msg('General')]] as const;
+const TABS = [['accounts', msg('Accounts'), Mail], ['ai', msg('AI'), Sparkles], ['rules', msg('Rules'), ListFilter], ['templates', msg('Templates'), TextQuote], ['categories', msg('Categories'), Tag], ['general', msg('General'), SlidersHorizontal]] as const;
 type Patch = Omit<Partial<Settings>, 'mcpServers'> & { mcpServers?: Omit<McpServer, 'hasToken'>[]; googleClientSecret?: string | null; githubToken?: string | null; mcpTokens?: Record<string, string | null> };
 
 export default function SettingsPage() {
   const { detail, boot } = useApp();
-  const tab = TABS.find(([k]) => k === detail)?.[0] ?? 'accounts';
+  const [tab, title] = TABS.find(([k]) => k === detail) ?? TABS[0];
+  const nav = useRef<HTMLElement>(null);
+  // In a small window the sections are a row that may be wider than the screen.
+  useEffect(() => { void nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [tab]);
   return (
-    <main className="page narrow settings">
-      <h1>{t('Settings')}</h1>
-      <nav className="tabs" aria-label={t('Sections of the settings')}>{TABS.map(([k, l]) => <a key={k} href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}>{t(l)}</a>)}</nav>
+    <main className="page settings">
+      <nav ref={nav} aria-label={t('Sections of the settings')}><h1>{t('Settings')}</h1>{TABS.map(([k, l, Icon]) => <a key={k} href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}><Icon size={17} />{t(l)}</a>)}</nav>
+      <div className="settings-body" key={tab}>
+      <h2 className="title">{t(title)}</h2>
       {tab === 'accounts' && <Accounts />}{tab === 'ai' && <Ai />}{tab === 'rules' && <Rules />}{tab === 'templates' && <Templates />}{tab === 'categories' && <Categories />}{tab === 'general' && <General />}
       <p className="soft version">ChatLook {boot.version}{boot.demo && ', Demo'} · © 2026 sodalaCode · {t('Free software')}: <a href="/license.txt" target="_blank">GNU AGPL 3</a> · <a href={`https://github.com/sodalaCode/ChatLook/tree/v${boot.version}`} target="_blank" rel="noreferrer">{t('Source code')}</a> · <a href="/third-party-licenses.txt" target="_blank">{t('Third-party software')}</a></p>
+      </div>
     </main>
   );
 }
@@ -48,8 +53,8 @@ function Accounts() {
   const s = boot.settings, close = () => setDialog(null);
   return (
     <>
-      <ul className="items">{boot.accounts.map((a) => (
-        <li key={a.id}><span className={`dot ${a.state}`} /><div><b>{a.email}</b><small>{{ imap: 'IMAP', graph: 'Microsoft 365', ews: 'Exchange', demo: 'Demo' }[a.kind]}{a.shared && `, ${t('shared mailbox')}`}{a.error && `: ${a.error}`}</small>{a.davError && <small>{t('Calendar and contacts')}: {a.davError}</small>}</div>
+      <ul className="items group">{boot.accounts.map((a) => (
+        <li key={a.id}><span className="face"><Avatar name={a.name} address={a.email} /><span className={`dot ${a.state}`} /></span><div><b>{a.email}</b><small>{{ imap: 'IMAP', graph: 'Microsoft 365', ews: 'Exchange', demo: 'Demo' }[a.kind]}{a.shared && `, ${t('shared mailbox')}`}{a.error && `: ${a.error}`}</small>{a.davError && <small>{t('Calendar and contacts')}: {a.davError}</small>}</div>
           <Button onClick={() => setDialog({ kind: 'profile', account: a })}>{t('Name and signature')}</Button><Button onClick={() => setDialog({ kind: 'away', account: a })}>{t('Automatic replies')}</Button>
           {a.kind !== 'demo' && <Button onClick={() => setDialog({ kind: 'edit', account: a })}>{a.state === 'auth-error' ? t('Sign in again') : t('Connection')}</Button>}
           {a.kind === 'imap' && <Button onClick={() => setDialog({ kind: 'dav', account: a })}>{t('Calendar and contacts')}</Button>}
@@ -57,11 +62,11 @@ function Accounts() {
           <IconButton label={t('Remove {name}', { name: a.email })} onClick={async () => { if (confirm(t('Remove {email} from ChatLook? Everything stays on the server.', { email: a.email })) && await ui.attempt(api('DELETE', `/accounts/${a.id}`), t('Account removed'))) refresh('boot', 'list'); }}><Trash2 size={16} /></IconButton></li>
       ))}</ul>
       <Button kind="main" icon={<Plus size={16} />} disabled={boot.demo} onClick={() => setDialog({ kind: 'new' })}>{t('Add account')}</Button>
-      <details className="more-settings"><summary>{t('Signing and encrypting (S/MIME)')}</summary>
+      <details className="more-settings group"><summary>{t('Signing and encrypting (S/MIME)')}</summary>
         <CertificateList />
         <Check label={t('Sign every message if possible')} checked={s.smimeSign} onChange={(smimeSign) => void save({ smimeSign })} />
       </details>
-      <details className="more-settings"><summary>{t('App registration for Microsoft and Google')}</summary>
+      <details className="more-settings group"><summary>{t('App registration for Microsoft and Google')}</summary>
         <p>{t('Microsoft 365, Outlook.com and signing in with Google require every app to be registered there. This is needed only once; the README describes the steps.')}</p>
         <Field label={t('Microsoft: application (client) ID')}><Saved value={s.microsoftClientId} onSave={(microsoftClientId) => void save({ microsoftClientId: microsoftClientId.trim() })} /></Field>
         <Field label={t('Microsoft: tenant')} hint={t('“common” for all accounts, otherwise the tenant ID of your company')}><Saved value={s.microsoftTenant} onSave={(microsoftTenant) => void save({ microsoftTenant: microsoftTenant.trim() })} /></Field>
@@ -101,7 +106,7 @@ function Ai() {
   const active = data?.connections.find((c) => c.provider === s.aiProvider);
   return (
     <>
-      <section>
+      <section className="group">
         <Check label={t('Let an AI prepare replies')} checked={s.aiEnabled} onChange={(aiEnabled) => void save({ aiEnabled })}
           hint={t('New messages, the conversation so far and matching passages from your knowledge go to {provider} for this. Nothing is ever sent without you.', { provider: s.aiProvider === 'chatgpt' ? 'OpenAI' : 'Anthropic' })} />
         <Check label={t('As soon as a message arrives')} hint={t('Otherwise a draft is only written when you ask for it.')} checked={s.aiAuto} disabled={!s.aiEnabled} onChange={(aiAuto) => void save({ aiAuto })} />
@@ -109,7 +114,7 @@ function Ai() {
         {s.aiEnabled && active && active.state !== 'connected' && !data?.pauseReason && <p className="notice">{t('Not signed in to {provider} yet.', { provider: NAMES[s.aiProvider] })}</p>}
       </section>
       <section className="providers">{(['chatgpt', 'claude'] as const).map((p) => <Provider key={p} id={p} c={data?.connections.find((c) => c.provider === p)} chosen={s.aiProvider === p} onChoose={() => void save({ aiProvider: p })} />)}</section>
-      <section><h2>{t('How the AI writes')}</h2>
+      <section><h2>{t('How the AI writes')}</h2><div className="group">
         <Field label={t('About you')} hint={t('Role, company, responsibilities')}><Saved area={3} value={s.aiAboutMe} onSave={(aiAboutMe) => void save({ aiAboutMe })} /></Field>
         <Field label={t('Style and rules')} hint={t('e.g. “Always address customers formally. No promises about prices.”')}><Saved area={3} value={s.aiStyle} onSave={(aiStyle) => void save({ aiStyle })} /></Field>
         <LearnedStyle />
@@ -118,10 +123,11 @@ function Ai() {
         <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
         <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
         <Check label={t('Read messages once more before sending')} hint={t('The AI looks for a wrong recipient, a missing attachment and unanswered questions. This takes a few seconds for every message.')} checked={s.aiCheckSending} onChange={(aiCheckSending) => void save({ aiCheckSending })} />
+        </div>
       </section>
-      <section><h2>{t('Limits')}</h2>
+      <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
-        <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field>
+        <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field></div>
       </section>
       <section><h2>{t('Knowledge sources')}</h2>
         <p>{t('Besides your own documents, you can connect services here. The AI may only use the tools that you allow one by one.')} <button type="button" className="text-btn" onClick={() => go('knowledge')}>{t('Manage documents')}</button></p>
@@ -263,9 +269,9 @@ function Rules() {
   const complete = !!e && e.conditions.length > 0 && e.actions.length > 0 && e.conditions.every((c) => c.field === 'attachment' || c.value.trim()) && e.actions.every((a) => !['move', 'category'].includes(a.type) || a.value);
   return (
     <>
-      <p className="lead">{t('Rules run from top to bottom over every new message in the inbox.')}</p>
+      {rules.length ? <p className="lead soft">{t('Rules run from top to bottom over every new message in the inbox.')}</p> : <div className="empty-card"><ListFilter size={30} strokeWidth={1.5} /><p>{t('Rules run from top to bottom over every new message in the inbox.')}</p></div>}
       {boot.settings.aiEnabled && <form className="wishes" onSubmit={(x) => { x.preventDefault(); void ask(); }}><input value={wish.text} disabled={wish.busy} onChange={(x) => setWish({ ...wish, text: x.target.value })} aria-label={t('Describe a rule')} placeholder={t('e.g. Move invoices from the hosting company to “Invoices” and mark them as read')} /><Button type="submit" disabled={wish.busy || wish.text.trim().length < 3}>{wish.busy ? t('Working …') : t('Create rule')}</Button></form>}
-      <ul className="items">{rules.map((r, i) => <li key={r.id}><input type="checkbox" aria-label={t('{name} is active', { name: r.name })} checked={r.enabled} onChange={(x) => void store(rules.map((y) => ({ ...strip(y), enabled: y.id === r.id ? x.target.checked : y.enabled })))} /><div><b>{r.name}</b><small>{describe(r)}</small></div>
+      <ul className="items group">{rules.map((r, i) => <li key={r.id}><input type="checkbox" aria-label={t('{name} is active', { name: r.name })} checked={r.enabled} onChange={(x) => void store(rules.map((y) => ({ ...strip(y), enabled: y.id === r.id ? x.target.checked : y.enabled })))} /><div><b>{r.name}</b><small>{describe(r)}</small></div>
         <IconButton label={t('Move up')} disabled={!i} onClick={() => swap(i, -1)}><ArrowUp size={16} /></IconButton><IconButton label={t('Move down')} disabled={i === rules.length - 1} onClick={() => swap(i, 1)}><ArrowDown size={16} /></IconButton>
         <Button onClick={() => setEdit({ at: i, rule: strip(r) })}>{t('Edit')}</Button><IconButton label={t('Delete {name}', { name: r.name })} onClick={() => { if (confirm(t('Delete the rule “{name}”?', { name: r.name }))) void store(rules.filter((x) => x.id !== r.id).map(strip)); }}><Trash2 size={16} /></IconButton></li>)}</ul>
       <div className="buttons"><Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ at: rules.length, rule: { name: '', enabled: true, match: 'all', conditions: [{ field: 'from', value: '' }], actions: [{ type: 'move', value: '' }], stop: false } })}>{t('New rule')}</Button>
@@ -293,7 +299,7 @@ function RulePreview({ rule }: { rule: Draft }) {
   const [r, setR] = useState<{ total: number; found: number; examples: string[] } | null>(null);
   const key = JSON.stringify(rule);
   useEffect(() => { const timer = setTimeout(() => void api<{ total: number; found: number; examples: string[] }>('POST', '/rules/preview', JSON.parse(key)).then(setR, () => {}), 400); return () => clearTimeout(timer); }, [key]);
-  return r && <div className="preview"><p>{t('Applies to {found} of {total} messages in the inbox.', { found: r.found, total: r.total })}</p>{r.examples.length > 0 && <ul>{r.examples.map((x, i) => <li key={i} dir="auto">{x}</li>)}</ul>}</div>;
+  return r && <div className="rule-hits"><p>{t('Applies to {found} of {total} messages in the inbox.', { found: r.found, total: r.total })}</p>{r.examples.length > 0 && <ul>{r.examples.map((x, i) => <li key={i} dir="auto">{x}</li>)}</ul>}</div>;
 }
 
 // ---- categories, general ----
@@ -305,8 +311,8 @@ function Categories() {
   const put = async (id: number | null, n: string, c: string) => { const ok = await ui.attempt(api('POST', '/categories', { id, name: n.trim(), color: c })); refresh('boot'); return ok; };
   return (
     <>
-      <ul className="items">{boot.categories.map((c) => <li key={c.id}><input type="color" aria-label={t('Color of {name}', { name: c.name })} value={c.color} onChange={(e) => void put(c.id, c.name, e.target.value)} /><div><Saved value={c.name} onSave={(n) => { if (n.trim()) void put(c.id, n, c.color); }} /></div><IconButton label={t('Delete {name}', { name: c.name })} onClick={() => { if (confirm(t('Delete the category “{name}”?', { name: c.name }))) void ui.attempt(api('DELETE', `/categories/${c.id}`)).then(() => refresh('boot')); }}><Trash2 size={16} /></IconButton></li>)}</ul>
-      <form className="quick" onSubmit={async (e) => { e.preventDefault(); if (name.trim() && await put(null, name, color)) setName(''); }}><input type="color" aria-label={t('Color')} value={color} onChange={(e) => setColor(e.target.value)} /><input value={name} placeholder={t('New category')} aria-label={t('New category')} onChange={(e) => setName(e.target.value)} /><Button type="submit" kind="main" disabled={!name.trim()}>{t('Add')}</Button></form>
+      <div className="group categories"><ul className="items">{boot.categories.map((c) => <li key={c.id}><input type="color" aria-label={t('Color of {name}', { name: c.name })} value={c.color} onChange={(e) => void put(c.id, c.name, e.target.value)} /><div><Saved value={c.name} onSave={(n) => { if (n.trim()) void put(c.id, n, c.color); }} /></div><IconButton label={t('Delete {name}', { name: c.name })} onClick={() => { if (confirm(t('Delete the category “{name}”?', { name: c.name }))) void ui.attempt(api('DELETE', `/categories/${c.id}`)).then(() => refresh('boot')); }}><Trash2 size={16} /></IconButton></li>)}</ul>
+      <form className="quick" onSubmit={async (e) => { e.preventDefault(); if (name.trim() && await put(null, name, color)) setName(''); }}><input type="color" aria-label={t('Color')} value={color} onChange={(e) => setColor(e.target.value)} /><input value={name} placeholder={t('New category')} aria-label={t('New category')} onChange={(e) => setName(e.target.value)} /><Button type="submit" kind="main" disabled={!name.trim()}>{t('Add')}</Button></form></div>
     </>
   );
 }
@@ -319,8 +325,7 @@ function Updates() {
   const post = async (step: string) => { await ui.attempt(api('POST', `/update/${step}`)); refresh('update'); };
   const s = boot.settings;
   return (
-    <section className="updates">
-      <h2>{t('Updates')}</h2>
+    <section><h2>{t('Updates')}</h2><div className="group updates">
       <p role="status">{{
         unknown: t('ChatLook {version} is installed.', { version: boot.version }), checking: t('Looking for updates …'), current: t('ChatLook {version} is the latest version.', { version: boot.version }),
         available: t('ChatLook {version} is available. {installed} is installed.', { version: u.version ?? '', installed: boot.version }), downloading: t('Downloading ChatLook {version}: {percent} %', { version: u.version ?? '', percent: u.progress }),
@@ -342,7 +347,7 @@ function Updates() {
       )}
       {s.hasGithubToken && <Button onClick={() => void save({ githubToken: null }, t('Key removed'))}>{t('Remove key')}</Button>}
       <Check label={t('Check for updates once a day')} hint={t('Asks GitHub for the latest version. Nothing is downloaded until you want it.')} checked={s.updateCheck} onChange={(updateCheck) => void save({ updateCheck })} />
-    </section>
+    </div></section>
   );
 }
 function General() {
@@ -352,14 +357,17 @@ function General() {
   const [permission, setPermission] = useState('Notification' in window ? Notification.permission : 'denied');
   return (
     <>
+      <section><h2 id="appearance">{t('Appearance')}</h2><div className="themes" role="radiogroup" aria-labelledby="appearance">{([['system', t('Same as the system')], ['light', t('Light')], ['dark', t('Dark')]] as const).map(([k, l]) => (
+        <label key={k}><input type="radio" name="theme" checked={s.theme === k} onChange={() => void save({ theme: k })} /><span className="preview" aria-hidden>{(k === 'system' ? ['light', 'dark'] : [k]).map((scheme) => <span key={scheme} className={scheme}><i /><i /><i /></span>)}</span>{l}</label>))}</div></section>
+      <div className="group">
       <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
-      <Field label={t('Appearance')}><select value={s.theme} onChange={(e) => void save({ theme: e.target.value as Settings['theme'] })}><option value="system">{t('Same as the system')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
       {permission === 'granted' ? <p className="soft">{t('Notifications are on.')}</p> : permission === 'denied' ? <p className="soft">{t('Notifications are blocked by the system or the browser.')}</p> : <Button onClick={() => void Notification.requestPermission().then(setPermission)}>{t('Turn on notifications')}</Button>}
+      </div>
       <Updates />
-      <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+F or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{l}</dd></div>)}</dl></section>
+      <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>
     </>
   );
 }

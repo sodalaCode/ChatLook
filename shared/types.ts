@@ -319,3 +319,9 @@ export type ServerEvent =
   | { type: 'contacts' } | { type: 'tasks' } | { type: 'settings' } | { type: 'update' }
   | { type: 'followups' } | { type: 'ai'; messageId: number }
   | { type: 'notify'; kind: 'mail' | 'reminder' | 'snooze' | 'error' | 'ai'; title: string; body: string; messageId?: number };
+
+/** What the desktop program offers the page as `window.desktop`; missing in the browser. */
+export interface Desktop {
+  /** Opens the program menu at this position in the page. On the Mac it is at the top of the screen instead. */
+  menu: ((x: number, y: number) => void) | null;
+}

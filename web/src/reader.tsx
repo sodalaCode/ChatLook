@@ -7,7 +7,7 @@ import { useApp } from './app.tsx';
 import type { Action } from './mail.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
-import { Button, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, IconButton, Menu, useUi } from './ui.tsx';
 
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
@@ -54,7 +54,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   );
 }
 
-function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
+export function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
   const [details, setDetails] = useState(false);
   const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
@@ -67,7 +67,7 @@ function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: bool
   return (
     <section className="message" id={`t${m.id}`}>
       <header>
-        <div className="avatar" aria-hidden>{(nameOf(m.from).match(/\p{L}/gu)?.[0] ?? '?').toUpperCase()}</div>
+        <Avatar {...m.from} />
         <div className="message-who">
           <div><b>{nameOf(m.from)}</b>{m.from.name && <span className="soft"> {m.from.address}</span>}</div>
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
@@ -162,7 +162,9 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const ui = useUi();
   const [text, setText] = useState(ai?.draft ?? '');
   const [wish, setWish] = useState('');
-  const [open, setOpen] = useState(true);
+  // An answer to a suspicious mail is not put forward.
+  const wary = m.warnings.length > 0;
+  const [open, setOpen] = useState(!wary);
   const [toAll, setToAll] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false);
   const stamp = ai?.updatedAt;
@@ -191,7 +193,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const payload = () => answer(m, toAll ? 'replyAll' : 'reply', boot, text);
   const jump = () => { const a = area.current, at = text.indexOf(gaps[0]!); if (a) { a.focus(); a.setSelectionRange(at, at + gaps[0]!.length); } };
   return (
-    <aside className="dock" aria-label={t('Reply draft')}>
+    <aside className={`dock${wary ? ' wary' : ''}`} aria-label={t('Reply draft')}>
       <header>
         <button type="button" className="dock-title" aria-expanded={open} onClick={() => setOpen(!open)}><span className="chip mark">{t('Draft')}</span><span>{t('to {names}', { names: toAll ? t('everyone') : nameOf(m.replyTo[0] ?? m.from) })}</span>{open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
         {ai.confidence && <span className={`sure ${ai.confidence}`}>{t(SURE[ai.confidence])}</span>}
