@@ -21,15 +21,15 @@ Then open the address shown in the terminal. The demo contains made-up mail and 
 
 | Area | Features |
 | --- | --- |
-| Mail | several accounts and further sender addresses, shared mailboxes, one inbox for all, conversations, folders, search including older mail on the server, categories, flags, snooze, rules, signatures, templates, attachments, drafts on the server, scheduled sending, undo for sending, moving and deleting, read receipts, automatic replies, unsubscribing with one click |
-| Safety | warnings of pretended senders, disguised links and dangerous attachments; S/MIME signing and encryption; a check for slips before sending (forgotten attachment, mistyped address, open placeholder) |
+| Mail | several accounts and further sender addresses, shared mailboxes, one inbox for all, focused inbox, conversations, folders and favorites, search including older mail on the server, saved searches, categories, flags with a date, pinned messages, snooze, rules, quick steps, blocking, ignoring and cleaning up, a page with all files, several signatures, templates, attachments, drafts on the server, scheduled sending, sending to each person separately, undo for sending, moving and deleting, read receipts, automatic replies, unsubscribing with one click, quiet hours for notifications, import and export (.eml, .mbox) |
+| Safety | warnings of pretended senders, disguised links and dangerous attachments; S/MIME signing and encryption; a check for slips before sending (forgotten attachment, mistyped address, open placeholder); the AI looks at a doubtful message on request |
 | Calendar | day, work week, week, month, agenda, several calendars, subscribed calendars (iCalendar address), birthdays from the contacts, categories, second time zone, series and exceptions, send and answer invitations, propose another time, join online meetings, see when everyone is free, reminders, import and export (iCalendar), CalDAV |
 | Contacts, tasks | create, edit, groups, birthdays, vCard import and export, CardDAV; tasks with steps, repetition and reminder, create a task from a message |
-| AI for a message | triage with short summary and urgency, draft with sources, open points, refine on request, reads PDF and Office attachments, suggests events, tasks, contacts and folders, writing help in the editor |
-| AI for the mailbox | answers questions about your mail with references and, if you ask for it, prepares events, tasks and messages; overview and plan of the day, reminds you of missing replies and of what you promised, learns how you write, turns a sentence into a rule |
+| AI for a message | triage with short summary and urgency, draft with sources, open points, refine on request, reads PDF and Office attachments, suggests events, tasks, contacts and folders, short answers to choose from, summary, translation and questions about a conversation, writing help in the editor (rewrite, translate, continue, advice on the tone, subject) |
+| AI for the mailbox | answers questions about your mail with references and, if you ask for it, prepares events, tasks and messages; overview and plan of the day, reminds you of missing replies and of what you promised, learns how you write, turns a sentence into a rule or a search, summarizes selected messages, collects their details in a table and suggests where they belong |
 | AI for your time | prepares meetings, plans the day into your free times, shows where things stand with a person, fills in an event or task from a sentence, breaks a task into steps |
 
-The search understands `from:` `to:` `subject:` `text:` `has:attachment` `is:unread` `is:read` `is:flagged` `before:2026-01-31` `after:2026-01-01`. The German names of these operators work too.
+The search understands `from:` `to:` `subject:` `text:` `has:attachment` `is:unread` `is:read` `is:flagged` `before:2026-01-31` `after:2026-01-01` `in:archive` `category:customers` `larger:5mb`. The German names of these operators work too.
 
 With Exchange and Microsoft 365, calendar, contacts, tasks, categories and automatic replies are stored on the server. IMAP has none of these. ChatLook then stores them on the computer, and the automatic reply only works while ChatLook is running. For calendar and contacts, you can connect a CalDAV and CardDAV server such as Nextcloud to an IMAP account under **Settings › Accounts › Calendar and contacts**.
 
@@ -93,6 +93,7 @@ The easiest way is an app password. For signing in with Google, create an OAuth 
 
 - No public folders. With Exchange and Microsoft 365 only the default contacts and task list.
 - CalDAV and CardDAV work with user name and password (or an app password), not with a Google sign-in. Google Calendar can therefore not be connected that way. You can subscribe to it with its secret iCal address and read it.
+- Messages can only be imported into IMAP accounts. Blocked senders, the focused inbox, pinned messages, quick steps and saved searches are only on this computer; rules work while ChatLook is running.
 - You can only see the busy times of others if their server gives them out (Exchange, Microsoft 365 and some CalDAV servers).
 - The warnings catch common tricks, not every fraud. A message without a warning is not necessarily genuine.
 - Exchange and Microsoft 365 are tested against mock servers, not yet against real ones. IMAP and SMTP are tested against GreenMail, CalDAV and CardDAV against Radicale, S/MIME against OpenSSL.

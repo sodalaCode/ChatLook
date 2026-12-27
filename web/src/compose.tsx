@@ -70,6 +70,12 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     return saving.current;
   }, []);
   useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p), 1200); return () => clearTimeout(timer); }, [p, save]);
+  // A window that closes waits for nobody. This way out only carries 64 KB; what is larger was saved a second ago.
+  useEffect(() => {
+    const last = () => { if (touched.current && !closed.current) fetch('/api/drafts', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: draftId.current, payload: latest.current }) }).catch(() => {}); };
+    addEventListener('pagehide', last);
+    return () => removeEventListener('pagehide', last);
+  }, []);
   // Another message takes the place of this one.
   useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot')); }, [save]);
 

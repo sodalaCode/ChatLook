@@ -657,3 +657,4 @@ input:not(:focus) { text-overflow: ellipsis; }
   .folded > .folders { margin: 0; position: fixed; z-index: 25; inset-block: var(--bar) var(--gap); inset-inline-start: 80px; width: 270px; padding: 12px 10px 0; border-radius: var(--sheet); background: var(--desk); box-shadow: var(--shadow); translate: -14px 0; opacity: 0; visibility: hidden; transition: translate .2s var(--out), opacity .16s, visibility .2s; } [dir=rtl] .folded > .folders { translate: 14px 0; } .folded > .folders.open { translate: 0 !important; opacity: 1; visibility: visible; }
 }
 .avatar.none { background: var(--fill); color: var(--soft); } .row .who.soft { color: var(--soft); } .row-3:empty { display: none; }
+.page.alone { padding: 0; margin: 0 var(--gap) var(--gap); overflow: hidden; } .alone > .read-pane { display: block; height: 100%; border-radius: 0; box-shadow: none; }
