@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import ICAL from 'ical.js';
 import { locale, msg, t } from '../../shared/i18n.ts';
+import { meetingLink } from '../../shared/meeting.ts';
 import type { Address, Attendee, Availability, Calendar, CalendarOccurrence, ComposePayload, EventInput, EventScope, InviteInfo } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
@@ -39,7 +40,7 @@ export class CalendarService {
     return {
       key: `${r.id}:${start}`, eventId: r.id, accountId: r.account_id, calendarId: r.calendar_id ?? (r.account_id ? null : 1), title: r.title, location: r.location, description: r.description, start, end,
       allDay: !!r.all_day, recurring: !!r.rrule || !!r.series_remote_id, rrule: r.rrule, tz: r.tz, reminderMinutes: r.reminder_minutes, showAs: r.show_as,
-      organizer: r.organizer ? JSON.parse(r.organizer) : null, attendees: JSON.parse(r.attendees), isOrganizer: !!r.is_organizer, myStatus: r.my_status,
+      organizer: r.organizer ? JSON.parse(r.organizer) : null, attendees: JSON.parse(r.attendees), isOrganizer: !!r.is_organizer, myStatus: r.my_status, categoryId: null, contactId: null,
     };
   }
   #toUtc(local: string, r: Row) { return r.all_day ? Date.parse(`${local.slice(0, 10)}T00:00:00Z`) : localToUtc(local, r.tz); }
@@ -180,7 +181,7 @@ export class CalendarService {
   // ---- own calendars ----
   calendars(): Calendar[] {
     return this.#db.all('SELECT * FROM calendars ORDER BY account_id IS NOT NULL, account_id, main DESC, id').map((c) => ({
-      id: c.id, accountId: c.account_id, name: c.name || t('My calendar'), color: c.color, writable: !!c.writable, main: !!c.main, visible: !!c.visible,
+      id: c.id, accountId: c.account_id, name: c.name || t('My calendar'), color: c.color, writable: !!c.writable, main: !!c.main, visible: !!c.visible, url: c.url, error: c.error,
     }));
   }
   async saveCalendar(id: number | null, c: { name?: string; color?: string; visible?: boolean }) {
@@ -270,7 +271,7 @@ export class CalendarService {
     try {
       const { method, events: [e] } = parseIcs(m.ics);
       if (!e || !['REQUEST', 'CANCEL', 'REPLY', 'PUBLISH'].includes(method)) return null;
-      return { method, uid: e.uid, title: e.title, start: e.startUtc, end: e.endUtc, allDay: e.allDay, location: e.location, organizer: e.organizer, recurring: !!e.rrule, myStatus: m.invite_status };
+      return { method, uid: e.uid, title: e.title, start: e.startUtc, end: e.endUtc, allDay: e.allDay, location: e.location, organizer: e.organizer, recurring: !!e.rrule, myStatus: m.invite_status, join: meetingLink(e.location, e.description) };
     } catch { return null; }
   }
 
