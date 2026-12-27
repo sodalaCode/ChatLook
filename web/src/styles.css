@@ -527,6 +527,14 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .reader-head { border-bottom: 1px solid transparent; transition: border-color .16s; } .past .reader-head { border-color: var(--line); } @container (max-width: 560px) { .running { visibility: hidden; margin: 0; } }
 /* Rows out of sight are not laid out; that keeps long lists quick. */
 .list > [role=presentation] { content-visibility: auto; contain-intrinsic-size: auto 82px; } .list .row:focus-visible { outline-offset: -2px; }
+/* agenda, birthdays, steps, plan of the day */
+:root { --birthday: light-dark(#a8336b, #f0a3c4); }
+.agenda-list { display: grid; align-content: start; gap: 14px; padding: 14px 18px 30px; } .agenda-list .declined { text-decoration: line-through; opacity: .62; } .grid .hours span small { display: block; font-size: 11px; opacity: .75; } .grid-head .axis { overflow: hidden; text-overflow: ellipsis; }
+.btn.join { width: fit-content; text-decoration: none; } .from-title { display: inline-flex; align-items: center; gap: 6px; width: fit-content; font-size: 14px; } .brief .actions { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; }
+.tasks em { margin-inline-start: 8px; color: var(--soft); font-size: 13px; font-style: normal; } .tasks li > button > svg { flex: none; color: var(--soft); } .steps li > svg { flex: none; color: var(--soft); } .steps li input:not([type='checkbox']) { background: none; } .steps .done input { text-decoration: line-through; color: var(--soft); }
+.plan { display: grid; gap: 8px; margin-top: 6px; } .plan h2 { font-size: 14px; font-weight: 650; } .plan li { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 7px 0; } .plan li + li { border-top: 1px solid var(--line); } .plan li :is(span, time) { display: grid; } .plan time { font-variant-numeric: tabular-nums; } .plan small { color: var(--soft); font-size: 13px; }
+.list-pane > .segments { margin: 8px 14px 10px; } .steps { padding: 0; }
+.brief > div { flex: 1; } .card-view > .btn { justify-self: start; width: fit-content; }
 
 /* editor */
 .toolbar .gap { width: 1px; height: 18px; margin: 0 7px; background: var(--line); } .toolbar .menu-list { min-width: 0; } .toolbar .menu-list > button { min-width: 180px; } .toolbar .menu-list > button[aria-pressed='true'] { color: var(--plum); font-weight: 650; }
@@ -558,7 +566,7 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .headers { max-height: 55vh; overflow: auto; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .page-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; } .docs span a { color: inherit; text-decoration: none; } .docs span a:hover { text-decoration: underline; text-underline-offset: 3px; } .docs span small { display: block; }
 .rule-line select.not { flex: none; width: auto; }
-.hints { display: grid; gap: 14px; margin-top: 14px; } .hints li { display: grid; gap: 5px; justify-items: start; } .hints del { color: var(--soft); } .hints ins { text-decoration: none; font-weight: 600; } .hints small { color: var(--soft); } .choices { display: grid; gap: 8px; justify-items: start; }
+.advised { display: grid; gap: 14px; margin-top: 14px; } .advised li { display: grid; gap: 5px; justify-items: start; } .advised del { color: var(--soft); } .advised ins { text-decoration: none; font-weight: 600; } .advised small { color: var(--soft); } .choices { display: grid; gap: 8px; justify-items: start; }
 @media print { .note-actions, .translation header .text-btn, .files .save { display: none !important; } }
 .search select { flex: none; width: auto; min-width: 150px; }
 /* ---- fine tuning of the new views ---- */

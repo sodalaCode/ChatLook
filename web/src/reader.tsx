@@ -1,5 +1,5 @@
 import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles, Video } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FILE, size, time, useGet, when } from './api.ts';
@@ -11,6 +11,8 @@ import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx';
 
+// Brings the calendar along, so it is only loaded with an invitation.
+const ProposeTime = lazy(() => import('./propose.tsx').then((m) => ({ default: m.ProposeTime })));
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
@@ -174,7 +176,7 @@ function Invite({ m }: { m: MessageFull }) {
       <div><b dir="auto">{i.title || t('Event')}</b><span><Clock size={14} aria-hidden />{day({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{!i.allDay && `, ${time(i.start)} – ${time(i.end)}`}{i.recurring && `, ${t('recurring')}`}</span>{i.location && <span dir="auto"><MapPin size={14} aria-hidden />{i.location}</span>}</div>
       {i.join && i.end > Date.now() && !off && !m.warnings.length && <a className="btn plain" href={i.join} target="_blank" rel="noreferrer"><Video size={16} />{t('Join')}</a>}
       {i.method === 'REQUEST' ? <div className="invite-actions">{i.myStatus && i.myStatus !== 'needs-action' && <span className={`chip ${i.myStatus}`}>{t(STATUS[i.myStatus])}</span>}
-        <Button kind={i.myStatus ? 'plain' : 'main'} disabled={busy} onClick={() => void respond('accepted')}>{t('Accept')}</Button><Button disabled={busy} onClick={() => void respond('tentative')}>{t('Maybe')}</Button><Button disabled={busy} onClick={() => void respond('declined')}>{t('Decline')}</Button></div>
+        <Button kind={i.myStatus ? 'plain' : 'main'} disabled={busy} onClick={() => void respond('accepted')}>{t('Accept')}</Button><Button disabled={busy} onClick={() => void respond('tentative')}>{t('Maybe')}</Button><Button disabled={busy} onClick={() => void respond('declined')}>{t('Decline')}</Button><Suspense>{i.end > Date.now() && <ProposeTime message={m} />}</Suspense></div>
         : <span className="chip">{i.method === 'CANCEL' ? t('Event cancelled') : i.method === 'REPLY' ? t('Reply to an invitation') : t('Event')}</span>}
     </div>
   );

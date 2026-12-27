@@ -36,7 +36,7 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
       <button type="button" disabled={busy} onClick={() => { close(); void ask<Advice>('/advice', setAdvice); }}>{t('How does this come across?')}</button>
       <button type="button" disabled={busy} onClick={() => { close(); void ask<{ subjects: string[] }>('/subjects', (r) => setSubjects(r.subjects)); }}>{t('Suggest a subject')}</button></>}</Menu>
     {advice && <Dialog title={t('How does this come across?')} wide onClose={() => setAdvice(null)}><p dir="auto">{advice.verdict}</p>
-      {advice.hints.length > 0 && <ul className="hints">{advice.hints.map((h) => <li key={h.quote}><del dir="auto">{h.quote}</del>{h.better && <ins dir="auto">{h.better}</ins>}<small dir="auto">{h.why}</small><Button onClick={() => take(h)}>{h.better ? t('Replace') : t('Remove')}</Button></li>)}</ul>}</Dialog>}
+      {advice.hints.length > 0 && <ul className="advised">{advice.hints.map((h) => <li key={h.quote}><del dir="auto">{h.quote}</del>{h.better && <ins dir="auto">{h.better}</ins>}<small dir="auto">{h.why}</small><Button onClick={() => take(h)}>{h.better ? t('Replace') : t('Remove')}</Button></li>)}</ul>}</Dialog>}
     {subjects && <Dialog title={t('Suggest a subject')} onClose={() => setSubjects(null)}><div className="choices">{subjects.map((s) => <Button key={s} onClick={() => { onSubject(s); setSubjects(null); }}><bdi>{s}</bdi></Button>)}</div></Dialog>}
   </>;
 }
