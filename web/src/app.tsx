@@ -120,7 +120,7 @@ export function App() {
   const accent = boot?.settings.accent ?? 'plum';
   useEffect(() => { Object.assign(document.documentElement.dataset, { theme, accent }); }, [theme, accent]);
   const unread = boot?.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0) ?? 0;
-  useEffect(() => { document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
+  useEffect(() => { if (!alone()) document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
 
   const [found, setFound] = useState<{ problems: string[]; sending: boolean; decide: (go: boolean) => void } | null>(null);
   const check = useCallback<AppState['check']>(async (payload, sending) => {
