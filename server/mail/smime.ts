@@ -189,12 +189,16 @@ const decoded = (e: ReturnType<typeof entity>) => (/^(7bit|8bit|binary)$/i.test(
 /** The signed part exactly as it was sent, and the signature. */
 function signedParts(e: ReturnType<typeof entity>): [Buffer, Buffer] | null {
   const mark = `--${parameter(e.header('content-type'), 'boundary')}`, text = e.body.toString('latin1'), cuts: [number, number][] = [];
-  for (let i = mark.length > 2 ? text.indexOf(mark) : -1; i >= 0; i = text.indexOf(mark, i + mark.length)) {
+  let closed = false;
+  for (let i = mark.length > 2 ? text.indexOf(mark) : -1; i >= 0 && !closed; i = text.indexOf(mark, i + mark.length)) {
     if (i && text[i - 1] !== '\n') continue;
-    const eol = text.indexOf('\n', i);
+    const eol = text.indexOf('\n', i), rest = text.slice(i + mark.length, eol < 0 ? text.length : eol).trimEnd();
+    if (rest && rest !== '--') continue; // a longer boundary of a part inside
+    closed = rest === '--';
     cuts.push([i, eol < 0 ? text.length : eol + 1]);
   }
-  if (cuts.length < 3) return null;
+  // Exactly the content and its signature: a further part would not be covered by it.
+  if (cuts.length !== 3 || !closed) return null;
   const part = (n: number) => { let end = cuts[n + 1]![0] - 1; if (text[end - 1] === '\r') end--; return e.body.subarray(cuts[n]![1], end); };
   return [part(0), decoded(entity(part(1)))];
 }

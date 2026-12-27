@@ -222,6 +222,7 @@ test('S/MIME: sign, trust, encrypt; the draft stays here and the AI gets nothing
   const info = () => otto.api('GET', `/messages/${signed.id}/smime`);
   assert.deepEqual([(await info()).signature.state, (await info()).encrypted], ['unknown', false]);
   await assert.rejects(otto.api('POST', '/send', { payload: mail(await id(otto), { to: [{ name: '', address: 'anna@company.test' }], subject: 'x', html: 'x', encrypt: true }), sendAt: null, draftId: null }).then(() => until('refused', async () => { const o = (await otto.api('GET', '/outbox'))[0]; if (o?.error) { await otto.api('POST', `/outbox/${o.id}/cancel`); throw new Error(o.error); } return null; })), /no trusted certificate for anna@company\.test/);
+  assert.match(await (await otto.raw('GET', `/api/messages/${signed.id}/body?checked=1`)).text(), /Hello Otto/);
   await otto.api('POST', `/messages/${signed.id}/smime/trust`);
   assert.equal((await info()).signature.state, 'valid');
   assert.deepEqual(await otto.api('POST', '/certificates/ready', { sender: 'otto@company.test', recipients: ['anna@company.test', 'x@y.example'] }), { own: true, missing: ['x@y.example'] });

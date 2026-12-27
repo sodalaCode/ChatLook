@@ -36,6 +36,11 @@ test('S/MIME: a signed mail stays readable for everyone and is checked', async (
   const forged = Buffer.from(signed.toString('latin1').replace('Offer', 'Offer').replace(/YTtiCjE7/, 'YTtiCjE8'), 'latin1');
   assert.equal(openMail(forged, 'anna@company.test', [], roots)!.signature!.state, 'changed');
   assert.equal(openMail(await buildMime(mail), 'anna@company.test', [], roots), null);
+  // Something slipped in next to the signed part must not profit from the signature.
+  const raw = signed.toString('latin1'), mark = /boundary="(chatlook-[^"]+)"/.exec(raw)![1]!;
+  const more = raw.replace(`--${mark}--`, `--${mark}\r\nContent-Type: text/plain\r\n\r\nPay to another account.\r\n--${mark}--`);
+  assert.notEqual(more, raw);
+  assert.throws(() => openMail(Buffer.from(more, 'latin1'), 'anna@company.test', [], roots), /incomplete/);
 });
 
 test('S/MIME: only suitable certificates vouch for a sender', async () => {

@@ -58,6 +58,10 @@ function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: bool
   const [details, setDetails] = useState(false);
   const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
+  const fileList = files.length > 0 && <ul className="files">{files.map((a) => {
+    const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
+    return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
+  })}</ul>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><b>{nameOf(m.from)}</b><span>{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
   return (
@@ -75,11 +79,8 @@ function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: bool
       </header>
       {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul></div></div>}
       {m.invite && <Invite m={m} />}
-      {files.length > 0 && <ul className="files">{files.map((a) => {
-        const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
-        return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
-      })}</ul>}
-      {m.smime ? <Smime m={m}>{(inner) => (!inner ? m.smime === 'sealed' ? null : body : inner.html ? <HtmlBody m={{ ...m, hasRemoteImages: false }} /> : <div className="text-body"><Linked text={inner.text} /></div>)}</Smime> : body}
+      {!m.smime && fileList}
+      {m.smime ? <Smime m={m}>{(inner) => (!inner ? m.smime === 'sealed' ? null : <>{fileList}{body}</> : inner.html ? <HtmlBody key="checked" checked m={{ ...m, hasRemoteImages: inner.hasRemoteImages }} /> : <div className="text-body"><Linked text={inner.text} /></div>)}</Smime> : body}
     </section>
   );
 }
@@ -102,7 +103,7 @@ function Linked({ text }: { text: string }) {
 }
 
 /** HTML mail is a document of its own without scripts; the frame is only sized and its links are watched from here. */
-function HtmlBody({ m }: { m: MessageFull }) {
+function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the signature was made for. */ checked?: boolean }) {
   const { boot, compose } = useApp();
   const [images, setImages] = useState(boot.settings.loadRemoteImages);
   const [height, setHeight] = useState(120);
@@ -130,7 +131,7 @@ function HtmlBody({ m }: { m: MessageFull }) {
   return (
     <>
       {m.hasRemoteImages && !images && <p className="notice"><Image size={15} />{t('External images are blocked. Loading them tells the sender that you are opening the message.')} <button type="button" onClick={() => setImages(true)}>{t('Load images')}</button></p>}
-      <iframe ref={ref} className="html-body" title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body${images ? '?images=1' : ''}`} style={{ height }} onLoad={onLoad} />
+      <iframe ref={ref} className="html-body" title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body?${checked ? 'checked=1&' : ''}${images ? 'images=1' : ''}`} style={{ height }} onLoad={onLoad} />
     </>
   );
 }

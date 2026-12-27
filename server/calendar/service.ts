@@ -182,7 +182,7 @@ export class CalendarService {
     if (id && !old) throw new Error(t('The calendar no longer exists.'));
     const { name = old?.name ?? '', color = old?.color ?? '', visible = old ? !!old.visible : true } = c;
     if (!old && !name.trim()) throw new Error(t('Please enter a name.'));
-    if (old?.account_id && (name !== old.name || color !== old.color)) throw new Error(t('The name and colour of this calendar are set on the server.'));
+    if (old?.account_id && (name !== old.name || color !== old.color)) throw new Error(t('The name and color of this calendar are set on the server.'));
     if (old) this.#db.run('UPDATE calendars SET name = ?, color = ?, visible = ? WHERE id = ?', name.trim(), color, Number(visible), id);
     else this.#db.run('INSERT INTO calendars (name, color) VALUES (?, ?)', name.trim(), color);
     this.#changed();

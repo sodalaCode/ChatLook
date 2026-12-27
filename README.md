@@ -21,14 +21,33 @@ Then open the address shown in the terminal. The demo contains made-up mail and 
 
 | Area | Features |
 | --- | --- |
-| Mail | several accounts, shared inbox, conversations, folders, search, categories, flags, snooze, rules, signatures, attachments, scheduled sending, undo send, read receipts, automatic replies |
-| Calendar | day, work week, week, month, series and exceptions, send and answer invitations, reminders, import and export (iCalendar) |
-| Contacts, tasks | create, edit, vCard import and export, create a task from a message |
-| AI | triage with short summary and urgency, draft with sources, open points, refine on request, writing help in the editor |
+| Mail | several accounts and further sender addresses, shared mailboxes, one inbox for all, conversations, folders, search including older mail on the server, categories, flags, snooze, rules, signatures, templates, attachments, drafts on the server, scheduled sending, undo send, read receipts, automatic replies, unsubscribing with one click |
+| Safety | warnings of pretended senders, disguised links and dangerous attachments; S/MIME signing and encryption; a check for slips before sending (forgotten attachment, mistyped address, open placeholder) |
+| Calendar | day, work week, week, month, several calendars, series and exceptions, send and answer invitations, see when everyone is free, reminders, import and export (iCalendar), CalDAV |
+| Contacts, tasks | create, edit, vCard import and export, CardDAV, create a task from a message |
+| AI for a message | triage with short summary and urgency, draft with sources, open points, refine on request, reads PDF and Office attachments, suggests events, tasks, contacts and folders, writing help in the editor |
+| AI for the mailbox | answers questions about your mail with references, overview of the day, reminds you of missing replies and of what you promised, learns how you write, turns a sentence into a rule |
 
 The search understands `from:` `to:` `subject:` `text:` `has:attachment` `is:unread` `is:read` `is:flagged` `before:2026-01-31` `after:2026-01-01`. The German names of these operators work too.
 
-With Exchange and Microsoft 365, calendar, contacts, tasks, categories and automatic replies are stored on the server. IMAP has none of these. ChatLook then stores them on the computer, and the automatic reply only works while ChatLook is running.
+With Exchange and Microsoft 365, calendar, contacts, tasks, categories and automatic replies are stored on the server. IMAP has none of these. ChatLook then stores them on the computer, and the automatic reply only works while ChatLook is running. For calendar and contacts, you can connect a CalDAV and CardDAV server such as Nextcloud to an IMAP account under **Settings › Accounts › Calendar and contacts**.
+
+## What the AI may do
+
+- It prepares, you decide. It sends, moves, deletes and enters nothing by itself; suggestions take effect only when you click.
+- A draft that is written automatically sees only the mail exchanged with the same person, besides your knowledge and the busy times of your calendar. A message from a stranger can therefore not coax anything out of your mailbox.
+- The whole mailbox is searched only when you ask a question yourself on the **Ask** page. No tool that leads outside is available there.
+- Excluded senders and domains stay out everywhere, also in search results. The same applies to encrypted mail.
+- Learning your style sends about 30 of your sent messages to the AI once. The result is a text that you can read and change under **Settings › AI**.
+
+## Signing and encrypting (S/MIME)
+
+You need a certificate of your own as a `.p12` or `.pfx` file, from a certificate authority or your company. Add it under **Settings › Accounts › Signing and encrypting**. To write to someone in encrypted form, you need their certificate; ChatLook takes it from any message of theirs with a valid signature.
+
+- The private key is stored encrypted. Decrypted text is only kept in memory, so encrypted mail can be found by subject and sender, but not by its content.
+- As with every S/MIME program, the subject is not encrypted.
+- Encryption works with RSA certificates. Those with elliptic curves can only sign.
+- ChatLook does not check whether a certificate has been revoked.
 
 ## Languages
 
@@ -58,7 +77,8 @@ Both require the app to be registered once. IMAP accounts with a password and yo
 2. Account types: any organizational directory and personal Microsoft accounts
 3. Platform “Mobile and desktop applications”, redirect URI `http://localhost/api/oauth/callback`
 4. Delegated Graph permissions: `openid profile email offline_access User.Read Mail.ReadWrite Mail.Send MailboxSettings.ReadWrite Calendars.ReadWrite Contacts.ReadWrite Tasks.ReadWrite`
-5. Enter the application ID in ChatLook under **Settings › Accounts**. A client secret is not needed.
+5. For shared mailboxes also `Mail.ReadWrite.Shared Mail.Send.Shared Calendars.ReadWrite.Shared`. ChatLook only asks for these when you add one.
+6. Enter the application ID in ChatLook under **Settings › Accounts**. A client secret is not needed.
 
 In companies, the IT department often has to agree. ChatLook deliberately uses Graph for Microsoft 365 because Microsoft is [shutting down EWS in Exchange Online](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-ews-exchange-online). EWS remains for your own Exchange servers.
 
@@ -68,8 +88,11 @@ The easiest way is an app password. For signing in with Google, create an OAuth 
 
 ## Limits
 
-- No shared mailboxes, no public folders, no CalDAV or CardDAV. With Exchange and Microsoft 365 only the default calendar, contacts and tasks.
-- Exchange and Microsoft 365 are tested against mock servers, not yet against real ones. IMAP and SMTP are tested against GreenMail.
+- No public folders. With Exchange and Microsoft 365 only the default contacts and task list.
+- CalDAV and CardDAV work with user name and password (or an app password), not with a Google sign-in. Google Calendar can therefore not be connected.
+- You can only see the busy times of others if their server gives them out (Exchange, Microsoft 365 and some CalDAV servers).
+- The warnings catch common tricks, not every fraud. A message without a warning is not necessarily genuine.
+- Exchange and Microsoft 365 are tested against mock servers, not yet against real ones. IMAP and SMTP are tested against GreenMail, CalDAV and CardDAV against Radicale, S/MIME against OpenSSL.
 - The ChatGPT sign-in follows the published description and is tested against a mock service. OpenAI calls this access a preview.
 - Except for German and English, the translations have not been checked by native speakers. Corrections are welcome.
 - The programs are not signed. Windows and macOS therefore show a warning at the first start, see [docs/desktop.md](docs/desktop.md).
@@ -93,8 +116,8 @@ For the IMAP tests, download [GreenMail](https://repo1.maven.org/maven2/com/iceg
 | Folder | Content |
 | --- | --- |
 | `server/providers` | IMAP, EWS, Graph behind a common interface |
-| `server/mail`, `server/calendar` | synchronization, rules, outbox, events |
-| `server/ai` | triage and drafts, ChatGPT, Claude, knowledge, MCP |
+| `server/mail`, `server/calendar` | synchronization, rules, outbox, warnings, S/MIME, events |
+| `server/ai` | triage and drafts, questions, follow-ups, ChatGPT, Claude, knowledge, MCP |
 | `web/src` | user interface (React) |
 | `shared` | types and translations |
 | `electron`, `scripts/desktop` | desktop packaging |

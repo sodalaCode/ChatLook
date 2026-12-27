@@ -116,10 +116,10 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/messages/:id/thread', (req) => mail.store.thread(params.parse(req.params).id).map((r) => mail.store.full(r, calendar.invite(r))));
   /** The body as a page of its own: no scripts, no access to anything, remote images only on request. */
   app.get('/api/messages/:id/body', async (req, reply) => {
-    const m = full(params.parse(req.params).id), sealed = m.smime === 'sealed';
+    const m = full(params.parse(req.params).id), q = z.object({ images: z.string().optional(), checked: z.string().optional() }).parse(req.query);
+    const opened = m.smime === 'sealed' || (m.smime && q.checked) ? await certificates.open(m.id) : null;
     // Images could carry the text of an encrypted mail to whoever tampered with it, so there are none.
-    const images = !sealed && z.object({ images: z.string().optional() }).parse(req.query).images;
-    const inner = sealed ? (await certificates.open(m.id)).inner : null, html = inner ? inner.html && cleanHtml(inner.html) : m.html;
+    const images = !opened?.info.encrypted && q.images, inner = opened?.inner, html = inner ? inner.html && cleanHtml(inner.html) : m.html;
     reply.header('content-security-policy', `default-src 'none'; img-src data:${images ? ' https:' : ''}; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox${images ? '; upgrade-insecure-requests' : ''}`)
       .header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8');
     return `<!doctype html><html><head><meta charset="utf-8"><style>html{overflow:hidden}body{margin:0;padding:2px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:#1b1b1b;overflow-wrap:break-word}img{max-width:100%}pre{white-space:pre-wrap}</style></head><body>${html || textToHtml(inner?.text ?? m.text)}</body></html>`;

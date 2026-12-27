@@ -6,7 +6,7 @@ import { api, readBase64, refresh, size, useGet } from './api.ts';
 import { Button, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
 /** Result of the check, and the content of a mail that has to be unpacked first. */
-export function Smime({ m, children }: { m: MessageFull; children: (opened: SmimeInfo['content']) => React.ReactNode }) {
+export function Smime({ m, children }: { m: MessageFull; children: (opened: SmimeInfo['content'] | null) => React.ReactNode }) {
   const ui = useUi();
   const { data, error } = useGet<SmimeInfo>('smime', `/messages/${m.id}/smime`);
   const s = data?.signature;
@@ -19,7 +19,7 @@ export function Smime({ m, children }: { m: MessageFull; children: (opened: Smim
           : <p className="notice">{s.state === 'unknown' ? <ShieldQuestion size={15} /> : <ShieldAlert size={15} />}<span>{s.state === 'changed' ? t('The signature does not match.') : t('Signed by {name}.', { name: s.email || s.name || t('unknown') })} {s.reason}</span>
             {s.state === 'unknown' && s.email && <button type="button" onClick={() => { if (confirm(t('Trust the certificate of {name}? Only do this if you are sure that it belongs to this person.', { name: s.email }))) void trust(); }}>{t('Trust')}</button>}</p>)}
       </>}
-      {data?.content && data.content.attachments.length > 0 && <ul className="files">{data.content.attachments.map((a, i) => <li key={i}><Paperclip size={14} /><a href={`/api/messages/${m.id}/smime/${i}`} download={a.filename}>{a.filename}</a><span className="soft">{size(a.size)}</span></li>)}</ul>}
+      {data && data.content.attachments.length > 0 && <ul className="files">{data.content.attachments.map((a) => <li key={a.index}><Paperclip size={14} /><a href={`/api/messages/${m.id}/smime/${a.index}`} download={a.filename}>{a.filename}</a><span className="soft">{size(a.size)}</span></li>)}</ul>}
       {(m.smime !== 'sealed' || data) && children(data?.content ?? null)}
     </>
   );

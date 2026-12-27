@@ -4,6 +4,7 @@ import type { CertificateInfo, ComposePayload, SmimeInfo } from '../../shared/ty
 import type { Db, Row } from '../db.ts';
 import type { OutgoingMail } from '../providers/types.ts';
 import type { SecretBox } from '../secrets.ts';
+import { hasRemoteImages } from './html.ts';
 import { parseMime, type ParsedContent } from './mime.ts';
 import type { MailService } from './service.ts';
 import { canEncryptFor, certificateInfo, openMail, readCertificates, readPkcs12, type Identity } from './smime.ts';
@@ -61,11 +62,12 @@ export class Certificates {
     if (!opened) throw new Error(t('The signature of this message cannot be checked.'));
     const s = opened.signature, inner = await parseMime(opened.content);
     if (s?.state === 'valid' && s.cert) this.#store(s.cert, false); // so that the user can answer encrypted
-    const files = inner.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, size: a.size }));
+    const files = inner.attachments.map((a, index) => ({ index, filename: a.filename, contentType: a.contentType, size: a.size, inline: a.inline })).filter((a) => !a.inline || !inner.html).map(({ inline: _, ...a }) => a);
     return {
       info: {
         encrypted: opened.encrypted, signature: s && { state: s.state, name: s.name, email: s.emails[0] ?? '', issuer: s.issuer, reason: s.reason },
-        content: this.#mail.store.smime(m) === 'sealed' ? { text: inner.text, html: !!inner.html, attachments: files } : null,
+        // Always shown from what was checked, so that nothing unsigned can hide next to a valid signature.
+        content: { text: inner.text, html: !!inner.html, hasRemoteImages: !opened.encrypted && !!inner.html && hasRemoteImages(inner.html), attachments: files },
       },
       mime: opened.content, inner, signer: s?.cert ?? null,
     };

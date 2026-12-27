@@ -131,8 +131,8 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
 export interface SmimeInfo {
   encrypted: boolean;
   signature: { state: 'valid' | 'unknown' | 'other' | 'changed'; name: string; email: string; issuer: string; reason: string } | null;
-  /** The content of a sealed mail. It is never stored. */
-  content: { text: string; html: boolean; attachments: { filename: string; contentType: string; size: number }[] } | null;
+  /** Exactly what was signed or encrypted; for encrypted mail it is never stored. */
+  content: { text: string; html: boolean; hasRemoteImages: boolean; attachments: { index: number; filename: string; contentType: string; size: number }[] };
 }
 export interface CertificateInfo { id: number; own: boolean; name: string; emails: string[]; issuer: string; until: number; trusted: boolean; encrypts: boolean }
 
