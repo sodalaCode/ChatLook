@@ -515,6 +515,13 @@ function closeServer(): Promise<void> {
   return closing;
 }
 
+/** What was just typed into a message is saved while the server still runs. A window that does not answer must not keep the app from closing. */
+async function lastWords(): Promise<void> {
+  const pages = BrowserWindow.getAllWindows().map((w) => w.webContents).filter((c) => isOwn(c.getURL()));
+  const saved = pages.map((c) => c.executeJavaScript(`{ const wait = []; dispatchEvent(new CustomEvent('quit', { detail: wait })); Promise.all(wait).then(() => {}); }`));
+  await Promise.race([Promise.allSettled(saved), new Promise((done) => setTimeout(done, 3_000))]);
+}
+
 async function quit(code = 0): Promise<void> {
   if (quitting) return;
   quitting = true;
@@ -522,6 +529,7 @@ async function quit(code = 0): Promise<void> {
     if (open === window && !open.isDestroyed() && !smoke) state.update({ bounds: open.getNormalBounds(), maximized: open.isMaximized() });
     open.hide();
   }
+  await lastWords();
   await closeServer();
   tray?.destroy();
   if (restart && program) {

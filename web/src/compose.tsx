@@ -82,9 +82,14 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   // A window that closes waits for nobody. This way out only carries 64 KB; what is larger was saved a second ago.
   useEffect(() => {
     const last = () => { if (touched.current && !closed.current) fetch('/api/drafts', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: draftId.current, payload: latest.current }) }).catch(() => {}); };
-    addEventListener('pagehide', last);
-    return () => removeEventListener('pagehide', last);
-  }, []);
+    // The desktop app asks before it stops the server, and waits for the answer.
+    const quit = (e: Event) => {
+      if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } // not handed over yet, so it stays a draft
+      if (touched.current && !closed.current) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current));
+    };
+    addEventListener('pagehide', last); addEventListener('quit', quit);
+    return () => { removeEventListener('pagehide', last); removeEventListener('quit', quit); };
+  }, [save]);
   // Another message takes the place of this one.
   useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }, [save]);
 
