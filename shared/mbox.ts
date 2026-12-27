@@ -19,8 +19,11 @@ export async function* splitMbox(chunks: AsyncIterable<Uint8Array>, limit: numbe
     return undefined;
   };
   for await (const c of chunks) {
+    const next = chars(c);
+    // Parts of a long line are only put together, not searched again each time.
+    if (!next.includes('\n') && rest.length + next.length <= limit) { rest += next; continue; }
     const before = rest.length;
-    rest += chars(c);
+    rest += next;
     let from = 0;
     for (let at = rest.indexOf('\n', before); at >= 0; at = rest.indexOf('\n', from)) { const m = line(rest.slice(from, at + 1)); from = at + 1; if (m !== undefined) yield m; }
     rest = rest.slice(from);

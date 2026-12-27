@@ -73,8 +73,12 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
     if (!m) return reply.code(404).send({ error: '' });
     const list = s.mail.store.full(m, null).attachments.filter((a) => !a.inline).slice(0, 200);
     if (list.reduce((n, a) => n + a.size, 0) > ZIP_BYTES) throw new Error(t('Together, these files are too large. Please save them one by one.'));
+    let total = 0;
     for (const a of list) {
-      const { content } = await mail.attachment(a.id), clean = fileName(a.filename) || t('Attachment'), dot = clean.lastIndexOf('.');
+      const { content } = await mail.attachment(a.id);
+      // What the server said about the sizes need not be true.
+      if ((total += content.length) > ZIP_BYTES) throw new Error(t('Together, these files are too large. Please save them one by one.'));
+      const clean = fileName(a.filename) || t('Attachment'), dot = clean.lastIndexOf('.');
       let as = clean;
       for (let n = 2; Object.hasOwn(files, as); n++) as = dot > 0 ? `${clean.slice(0, dot)} (${n})${clean.slice(dot)}` : `${clean} (${n})`;
       files[as] = [content, { level: 0 }];
