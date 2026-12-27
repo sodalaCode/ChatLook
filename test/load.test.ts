@@ -227,3 +227,77 @@ test('Of files that others have sent, only as much is read as is needed', async 
   const sheet = zip({ 'xl/sharedStrings.xml': '<si><t>Ann</t></si><si><t>Ben</t></si>', 'xl/worksheets/sheet1.xml': '<row><c t="s"><v>1</v></c><c t="s"><v>0</v></c><c><v>7</v></c></row><row><c t="s"><v>1</v></c><c t="s"><v>9</v></c></row>' });
   for (const most of [undefined, 10_000]) assert.equal(await extractText('a.xlsx', sheet, most), 'Ben | Ann | 7\nBen | ');
 });
+
+/** A server with two folders that does not say what a moved mail is called in its new place. */
+function silentServer(names: string[]) {
+  const boxes = new Map(['INBOX', 'Trash'].map((f) => [f, new Map<string, RemoteMessage>()])), state = { uid: 100, down: false, away: false };
+  for (const n of names) boxes.get('INBOX')!.set(n, mail(n));
+  const provider = {
+    ...createDemoProvider(),
+    listFolders: async () => state.away ? Promise.reject(new Error('away')) : ['INBOX', 'Trash'].map((f) => ({ remoteId: f, parentRemoteId: null, name: f, path: f, role: f === 'INBOX' ? 'inbox' : 'trash', total: 0, unread: 0 })),
+    async *sync(f: string, ctx: { known: () => Set<string> }) {
+      const known = ctx.known(), here = boxes.get(f)!;
+      yield { upserts: [...here.values()].filter((m) => !known.has(m.remoteId) && m.subject !== 'old'), deletes: [...known].filter((k) => !here.has(k)) };
+    },
+    async move(from: string, ids: string[], to: string) {
+      if (state.down) throw new Error('down');
+      for (const id of ids) { const m = boxes.get(from)!.get(id)!, uid = String(++state.uid); boxes.get(from)!.delete(id); boxes.get(to)!.set(uid, { ...m, remoteId: uid, subject: id === '3' ? 'old' : m.subject }); }
+      return new Map(ids.map((id) => [id, null]));
+    },
+  };
+  return { boxes, state, provider };
+}
+
+test('What hangs on a mail survives a move whose new number the server does not tell', async () => {
+  const db = new Db(':memory:'), store = new MailStore(db), one = silentServer(['1', '2', '3']), two = silentServer(['4']);
+  for (const who of ['one', 'two']) db.run(`INSERT INTO accounts (kind, auth, email, config, secret) VALUES ('imap', 'password', ?, '{}', NULL)`, who);
+  const service = new MailService(db, { open: () => ({}), seal: () => '' } as never, new SettingsStore(db, {} as never), new EventBus(), store, (a) => (a.email === 'one' ? one : two).provider as never);
+  service.start(); await service.sync(1); await service.sync(2);
+  const id = (subject: string) => db.get('SELECT id FROM messages WHERE message_id = ?', `<${subject}@x>`)?.id as number | undefined, at = (n: number) => store.folderRow(store.row(n)!.folder_id)!.name;
+  const [a, b, c, d] = ['1', '2', '3', '4'].map((x) => id(x)!) as [number, number, number, number];
+  db.run('UPDATE messages SET no_ai = 1, pinned = 1 WHERE id = ?', a); store.setCategoryNames(a, ['Customers']);
+  const moved = await service.act([a, b, c], { type: 'delete' }), undo = service.remember(moved)!;
+  assert.equal(at(a), 'Trash');
+  await service.sync(1);
+  assert.match(store.row(a)!.remote_id, /^\d+$/); assert.equal(store.row(a)!.no_ai, 1); assert.equal(store.row(a)!.pinned, 1); assert.deepEqual(store.categoryNames(a), ['Customers']);
+  assert.equal(id('3'), undefined, 'too old for this computer');
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM messages WHERE account_id = 1')!.n, 2);
+  await assert.rejects(service.undo(undo), /no longer exists/); // the old one; the others are back
+  await service.sync(1);
+  assert.equal(at(a), 'INBOX'); assert.equal(at(b), 'INBOX'); assert.equal(store.row(a)!.no_ai, 1);
+
+  // Something is wanted before the new number is known.
+  await service.act([a], { type: 'delete' }); await service.act([a], { type: 'delete' });
+  assert.equal(at(a), 'Trash', 'not for good without the explicit wish');
+  // Out of reach right after a move: nothing is done, and it is said.
+  await service.sync(1); one.state.away = true;
+  await service.act([b], { type: 'delete' }); await service.sync(1);
+  await assert.rejects(service.act([b], { type: 'read' }), /interrupted/);
+  one.state.away = false; await service.sync(1); await service.act([b], { type: 'read' });
+  await service.undo(service.remember([{ id: b, accountId: 1, messageId: '<2@x>', from: store.folderByRole(1, 'inbox')!.id, to: store.folderByRole(1, 'trash')!.id, snoozed: null }])!); await service.sync(1);
+
+  // One account is down: the other one's mail has gone and can be taken back.
+  two.state.down = true;
+  const trouble: string[] = [], part = await service.act([d, b], { type: 'delete' }, trouble);
+  assert.deepEqual([part.map((x) => x.id), trouble, at(b), at(d)], [[b], ['down'], 'Trash', 'INBOX']);
+  await assert.rejects(service.act([d], { type: 'delete' }), /down/);
+  await service.stop();
+});
+
+test('Deleted mail is not among the hits of a search or in a category', () => {
+  const { db, store, folder } = box(), trash = db.run(`INSERT INTO folders (account_id, remote_id, name, path, role) VALUES (1, 'T', 'Trash', 'T', 'trash')`).id;
+  const here = store.upsert(1, folder, mail('1'))!, gone = store.upsert(1, trash, mail('2'))!, found = (q: object) => store.list(q).map((m) => m.id);
+  for (const id of [here, gone]) store.setCategoryNames(id, ['Customers']);
+  assert.deepEqual(found({ categoryId: store.categoryId('Customers') }), [here]);
+  assert.deepEqual(found({ q: 'text' }), [here]); assert.deepEqual(found({ q: 'text in:trash' }), [gone]); assert.deepEqual(found({ folderId: trash }), [gone]);
+});
+
+test('A PDF is read page by page and only as far as is needed', async () => {
+  const pages = ['one', 'two', 'three'], objects = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count 3/Kids[${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    ...pages.flatMap((text, i) => [`<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents ${5 + i * 2} 0 R/Resources<</Font<</F 3 0 R>>>>>>`, `<</Length ${text.length + 33}>>stream\nBT /F 12 Tf 10 700 Td (${text}) Tj ET\nendstream`])];
+  let file = '%PDF-1.4\n';
+  const at = objects.map((o, i) => { const start = file.length; file += `${i + 1} 0 obj\n${o}\nendobj\n`; return start; }), xref = file.length;
+  file += `xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+  assert.deepEqual((await extractText('a.pdf', Buffer.from(file))).split(/\s+/), pages);
+  assert.deepEqual((await extractText('a.pdf', Buffer.from(file), 16)).split(/\s+/), ['one']);
+});

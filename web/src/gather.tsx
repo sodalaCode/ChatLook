@@ -35,7 +35,7 @@ export function Gather({ rows, onDone }: { rows: MessageSummary[]; onDone: () =>
     for (const i of chosen) if (i.folderId) add({ type: 'move', folderId: i.folderId }, of(i)); else if (i.archive) add({ type: 'archive' }, of(i));
     const marked: { action: object; ids: number[] }[] = [];
     let ok = true;
-    for (const x of steps.values()) { const r = await ui.attempt(api<{ undo: number | null; fresh?: number[] }>('POST', '/messages/actions', x)); if (!r) { ok = false; break; } if (r.fresh) marked.push({ ...x, ids: r.fresh }); if (r.undo) undo.push(r.undo); }
+    for (const x of steps.values()) { const r = await ui.attempt(api<{ undo: number | null; fresh?: number[]; error?: string }>('POST', '/messages/actions', x)); if (!r) { ok = false; break; } if (r.fresh) marked.push({ ...x, ids: r.fresh }); if (r.undo) undo.push(r.undo); if (r.error) { ui.toast(r.error, { error: true }); ok = false; break; } }
     const seen = () => refresh('list', 'boot', 'thread', 'today'), back = async () => { for (const n of undo.reverse()) await api('POST', '/messages/undo', { undo: n }); for (const x of marked) if (x.ids.length) await api('POST', '/messages/actions', { ids: x.ids, action: { ...x.action, type: 'uncategory' } }); };
     setBusy(false); seen();
     if (ok) onDone();

@@ -36,7 +36,8 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   }, []);
   // Opened from a notification: the list has not marked it as read.
   const unseen = m && !m.seen && !summary && boot.settings.markRead === 'now';
-  useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
+  const looked = useRef(false); // once only, or “Mark as unread” would be taken back at once
+  useEffect(() => { if (!m || looked.current) return; looked.current = true; if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [!!m, unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
   // Whoever goes on to another message does not want to hear this one any longer.
   useEffect(() => () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); }, []);

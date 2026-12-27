@@ -12,7 +12,7 @@ import { AuthError, type Provider } from '../providers/types.ts';
 import type { SecretBox } from '../secrets.ts';
 import type { SettingsStore } from '../settings.ts';
 import { parseMime, type ParsedContent } from './mime.ts';
-import { parseSearch, type MailStore } from './store.ts';
+import { isMoving, MOVING, parseSearch, type MailStore } from './store.ts';
 
 export interface AccountConfig {
   imapHost: string; imapPort: number; imapSecure: boolean;
@@ -27,7 +27,9 @@ export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, 
   kind: AccountKind; auth: AuthKind; email: string; name: string; signature: string;
 }
 export type MessageAction =
-  | { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' }
+  | { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'unsnooze' }
+  /** What is in the trash already only goes with `forever`: the user may not see where a message is. */
+  | { type: 'delete'; forever?: boolean }
   | { type: 'pin' | 'unpin' } | { type: 'due'; day: string | null }
   | { type: 'move'; folderId: number } | { type: 'snooze'; until: number }
   | { type: 'category' | 'uncategory'; categoryId: number };
@@ -50,6 +52,8 @@ const SERVER_SEARCH = { perFolder: 50, total: 200, ms: 45_000 };
 /** How many of the last moves can be taken back. */
 const UNDO = 30;
 export interface Moved { id: number; accountId: number; messageId: string; from: number; to: number; snoozed: number | null }
+/** Messages per request to a server. */
+const PORTION = 500;
 const FIRST_RUN_AI = { days: 2, max: 15 };
 
 export class MailService {
@@ -306,6 +310,7 @@ export class MailService {
     const first = !f.synced_at;
     const arrived: number[] = [], sent: number[] = [];
     let firstRunAi = 0;
+    const moving = this.store.moving(f.id);
     const since = Date.now() - this.#settings.get().syncDays * 86_400_000;
     for await (const batch of provider.sync(f.remote_id, { syncState: f.sync_state, since, known: () => this.store.knownRemoteIds(f.id) })) {
       if (!this.#db.get('SELECT 1 FROM folders WHERE id = ?', f.id)) return; // account or folder was removed meanwhile
@@ -329,6 +334,8 @@ export class MailService {
       if (first) { if (fresh.length) await this.#arrived(fresh, true); } else arrived.push(...fresh);
       if (changed) this.#bus.emit({ type: 'mail' });
     }
+    // Not found although the server had it before: too old to be kept here, or gone.
+    this.store.forgetMoving(moving);
     this.#db.run('UPDATE folders SET synced_at = ? WHERE id = ?', Date.now(), f.id);
     // Only now: rules may move mail, which needs the mailbox the sync was holding.
     if (arrived.length) await this.#arrived(arrived, false);
@@ -372,16 +379,30 @@ export class MailService {
   }
 
   // ---- actions ----
-  /** Returns what was moved, for undo(). */
-  async act(ids: number[], action: MessageAction): Promise<Moved[]> {
-    const moved: Moved[] = [];
-    const groups = new Map<number, Row[]>();
-    for (const id of ids) {
-      const r = this.store.row(id);
-      if (r) groups.set(r.folder_id, [...(groups.get(r.folder_id) ?? []), r]);
+  /** Returns what was moved, for undo(). One mailbox in trouble does not hold up the others: with `trouble` the caller learns of it there and can still take back the rest. */
+  async act(ids: number[], action: MessageAction, trouble?: string[]): Promise<Moved[]> {
+    const moved: Moved[] = [], errors: unknown[] = [];
+    const read = () => ids.flatMap((id) => this.#db.get('SELECT id, account_id, folder_id, remote_id, message_id, snoozed_until, flagged FROM messages WHERE id = ?', id) ?? []);
+    let rows = read();
+    // Just moved, and the server has not said yet what they are called now.
+    const waiting = new Set(rows.filter((r) => isMoving(r.remote_id)).map((r) => r.account_id as number));
+    if (waiting.size) {
+      for (const id of waiting) await this.sync(id, 'all');
+      const known = (rows = read()).filter((r) => !isMoving(r.remote_id));
+      if (known.length < rows.length) errors.push(new Error(t('The connection was interrupted.')));
+      rows = known;
     }
-    for (const [folderId, rows] of groups) moved.push(...await this.#actInFolder(this.store.folderRow(folderId)!, rows, action) ?? []);
+    const groups = new Map<number, Row[]>();
+    for (const r of rows) { const all = groups.get(r.folder_id); if (all) all.push(r); else groups.set(r.folder_id, [r]); }
+    for (const [folderId, all] of groups) {
+      for (let i = 0; i < all.length; i += PORTION) {
+        const folder = this.store.folderRow(folderId);
+        try { if (folder) moved.push(...await this.#actInFolder(folder, all.slice(i, i + PORTION), action) ?? []); } catch (e) { errors.push(e); break; }
+      }
+    }
     this.#bus.emit({ type: 'mail' });
+    if (errors.length && !trouble) throw errors[0];
+    trouble?.push(...errors.map((e) => (e as Error).message));
     return moved;
   }
   /** Keeps a move for a while so that the user can take it back. Null if nothing was moved. */
@@ -396,7 +417,7 @@ export class MailService {
     also?.();
     entry.also = undefined; // if the server fails halfway, the rest can be tried again
     // Some servers do not say what a moved mail is called in its new folder. It then has a new entry here, which may still be on its way.
-    for (const id of new Set(list.filter((x) => !this.store.row(x.id)).map((x) => x.accountId))) await this.sync(id, 'all');
+    for (const id of new Set(list.filter((x) => isMoving(this.store.row(x.id)?.remote_id ?? MOVING)).map((x) => x.accountId))) await this.sync(id, 'all');
     const back = new Map<string, { row: Row; was: Moved }[]>();
     let missing = !list.length && !also;
     for (const was of list) {
@@ -409,7 +430,7 @@ export class MailService {
     for (const items of back.values()) {
       const at = this.store.folderRow(items[0]!.row.folder_id)!, home = this.store.folderRow(items[0]!.was.from);
       if (!home) throw new Error(t('The folder no longer exists on the server.'));
-      await this.#move(at, items.map((x) => x.row), home);
+      for (let i = 0; i < items.length; i += PORTION) await this.#move(at, items.slice(i, i + PORTION).map((x) => x.row), home);
       for (const { row, was } of items) if (was.snoozed) this.#db.run('UPDATE messages SET snoozed_until = ? WHERE id = ?', was.snoozed, row.id);
     }
     this.#moves.delete(move);
@@ -450,6 +471,7 @@ export class MailService {
         return;
       }
       case 'delete':
+        if (folder.role === 'trash' && !action.forever) return;
         if (folder.role === 'trash' || !this.store.folderByRole(folder.account_id, 'trash')) {
           await provider.remove(folder.remote_id, remote);
           this.store.removeRemote(folder.id, remote);
@@ -489,7 +511,12 @@ export class MailService {
         if (id) {
           this.#db.run('DELETE FROM messages WHERE folder_id = ? AND remote_id = ? AND id <> ?', to.id, id, r.id);
           this.#db.run('UPDATE messages SET folder_id = ?, remote_id = ?, snoozed_until = NULL WHERE id = ?', to.id, id, r.id);
-        } else { this.#db.run('DELETE FROM messages WHERE id = ?', r.id); resync = true; }
+        } else {
+          // It keeps its place here with all that hangs on it, until the next synchronization finds it in the new folder.
+          if (r.message_id) this.#db.run('UPDATE messages SET folder_id = ?, remote_id = ?, snoozed_until = NULL WHERE id = ?', to.id, `${MOVING}${r.id}`, r.id);
+          else this.#db.run('DELETE FROM messages WHERE id = ?', r.id);
+          resync = true;
+        }
       }
     });
     if (resync) void this.sync(from.account_id, 'all');

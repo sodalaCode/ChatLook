@@ -86,9 +86,12 @@ export class MailStore {
 
   // ---- writing messages ----
   knownRemoteIds(folderId: number): Set<string> {
-    return new Set(this.#db.all('SELECT remote_id FROM messages WHERE folder_id = ?', folderId).map((r) => r.remote_id));
+    return new Set(this.#db.all('SELECT remote_id FROM messages WHERE folder_id = ?', folderId).map((r) => r.remote_id as string).filter((r) => !isMoving(r)));
   }
-  clearFolder(folderId: number) { this.#db.run('DELETE FROM messages WHERE folder_id = ?', folderId); }
+  clearFolder(folderId: number) { this.#db.run(`DELETE FROM messages WHERE folder_id = ? AND NOT ${IS_MOVING}`, folderId); }
+  /** Mail that has been moved into this folder and whose number there is not known yet. */
+  moving(folderId: number): number[] { return this.#db.all(`SELECT id FROM messages WHERE folder_id = ? AND ${IS_MOVING}`, folderId).map((r) => r.id as number); }
+  forgetMoving(ids: number[]) { this.#db.tx(() => { for (const id of ids) this.#db.run(`DELETE FROM messages WHERE id = ? AND ${IS_MOVING}`, id); }); }
   removeRemote(folderId: number, remoteIds: string[]): number {
     return this.#db.tx(() => remoteIds.reduce((n, id) => n + this.#db.run('DELETE FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, id).changes, 0));
   }
@@ -124,7 +127,11 @@ export class MailStore {
   /** Inserts or refreshes a message. Returns its id if it is new, otherwise null. */
   upsert(accountId: number, folderId: number, m: RemoteMessage): number | null {
     return this.#db.tx(() => {
-      const existing = this.#db.get('SELECT id FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, m.remoteId);
+      let existing = this.#db.get('SELECT id FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, m.remoteId);
+      if (!existing && m.messageId) {
+        existing = this.#db.get(`SELECT id FROM messages WHERE folder_id = ? AND ${IS_MOVING} AND message_id = ? ORDER BY id LIMIT 1`, folderId, m.messageId);
+        if (existing) this.#db.run('UPDATE messages SET remote_id = ? WHERE id = ?', m.remoteId, existing.id);
+      }
       const snippet = m.text.replace(/\s+/g, ' ').trim().slice(0, 200);
       const visible = m.attachments.some((a) => !a.inline && a.contentType !== 'text/calendar');
       const values = [
@@ -220,6 +227,8 @@ export class MailStore {
       OR EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.priority = 'high' AND ai.status NOT IN ('discarded', 'skipped')))`, Date.now() - 14 * 86_400_000);
     if (q.view === 'snoozed') add('m.snoozed_until IS NOT NULL'); else if (!q.q) add('m.snoozed_until IS NULL');
     if (q.part) add(`${OTHER} = ?`, Number(q.part === 'other'));
+    // Deleted mail is in the trash. Among others nobody could tell it apart, and deleting it once more would be for good.
+    if (q.categoryId || (q.q && !parseSearch(q.q).folder)) add(`f.role IS NOT 'trash'`);
     if (q.categoryId) add('EXISTS (SELECT 1 FROM message_categories mc WHERE mc.message_id = m.id AND mc.category_id = ?)', q.categoryId);
     if (q.filter === 'unread') add('m.seen = 0');
     if (q.filter === 'flagged') add('m.flagged = 1');
@@ -344,6 +353,10 @@ export class MailStore {
     return [...out.values()].slice(0, 8);
   }
 }
+
+/** Takes the place of the number on the server for as long as it is not known. */
+export const MOVING = 'moving:', isMoving = (remoteId: string): boolean => remoteId.startsWith(MOVING);
+const IS_MOVING = `(remote_id >= 'moving:' AND remote_id < 'moving;')`;
 
 const likeQuote = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 const ftsQuote = (s: string) => `"${s.replace(/"/g, '""')}"`;

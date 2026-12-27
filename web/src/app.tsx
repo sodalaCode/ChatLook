@@ -120,12 +120,12 @@ export function App() {
     if (apart()) return;
     const channel = new BroadcastChannel('left');
     channel.onmessage = (e: MessageEvent<Left>) => {
-      const { done, undo, sent, go: to, want: message } = e.data, seen = () => refresh('list', 'boot', 'thread', 'today', 'drafts');
+      const { done, error, undo, sent, go: to, want: message } = e.data, seen = () => refresh('list', 'boot', 'thread', 'today', 'drafts');
       if (to) return go(to[0] as Page, to[1]);
       if (message) { want(message); return go('mail'); }
       seen();
       if (sent) onSent.current(sent);
-      if (done) ui.toast(done, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(seen) } } : {});
+      if (done || error) ui.toast(error ?? done!, undo ? { error: !!error, ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(seen) } } : {});
     };
     return () => channel.close();
   }, [ui, go]);
