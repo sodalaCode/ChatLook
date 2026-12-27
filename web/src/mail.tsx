@@ -1,11 +1,12 @@
 import {
   AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal, PanelLeft, Paperclip, PenLine, RefreshCw, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
-import { t } from '../../shared/i18n.ts';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
+import { isRtl, t } from '../../shared/i18n.ts';
 import type { Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
 import { Avatar, Button, Dialog, Empty, IconButton, Menu, useUi } from './ui.tsx';
 
@@ -31,6 +32,7 @@ export function MailPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [drawer, setDrawer] = useState(false);
+  const [width, setWidth] = useState(() => clampList(Number(localStorage.getItem('list-width')) || LIST.normal));
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { const timer = setTimeout(() => setSearch(query.trim()), 220); return () => clearTimeout(timer); }, [query]);
@@ -105,7 +107,7 @@ export function MailPage() {
     : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : place.local === 'drafts' ? t('Drafts') : t('Outbox');
   let group = '';
   return (
-    <main className={`mail${open ? ' reading' : ''}`}>
+    <main className={`mail${open ? ' reading' : ''}`} style={{ '--list': `${width}px` } as CSSProperties}>
       <FolderPane place={place} onChoose={choose} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
       <section className="list-pane" aria-label={t('Messages')}>
         {marked.size > 1 ? (
@@ -147,13 +149,30 @@ export function MailPage() {
           {rows.length >= 200 && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
         </div>
       </section>
+      <Splitter width={width} onChange={setWidth} />
       <section className="read-pane" aria-label={t('Reading pane')}>
         {open ? <Reader id={open} key={open} act={act} summary={current} onBack={() => setOpen(null)} actions={(m) => <RowActions rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
-          : <Empty icon={<MailOpen size={34} strokeWidth={1.3} />} title={boot.counts.aiReady ? boot.counts.aiReady === 1 ? t('One reply draft is ready') : t('{n} reply drafts are ready', { n: boot.counts.aiReady }) : t('No message selected')}>
-            {boot.counts.aiReady > 0 && <Button onClick={() => choose({ view: 'ai' })}>{t('View drafts')}</Button>}
-          </Empty>}
+          : <Overview onOpen={setOpen} onDrafts={() => choose({ view: 'ai' })} />}
       </section>
     </main>
+  );
+}
+
+const LIST = { min: 290, normal: 390, max: 620 };
+const clampList = (n: number) => Math.round(Math.min(Math.max(n, LIST.min), LIST.max));
+
+/** Between list and message: drag, arrow keys, or double-click for the normal width. */
+function Splitter({ width, onChange }: { width: number; onChange: (n: number) => void }) {
+  const from = useRef<{ x: number; width: number } | null>(null);
+  const set = (n: number) => { const next = clampList(n); onChange(next); localStorage.setItem('list-width', String(next)); };
+  const sign = () => (isRtl() ? -1 : 1);
+  return (
+    <div className="splitter" role="separator" aria-orientation="vertical" aria-label={t('Messages')} aria-valuemin={LIST.min} aria-valuemax={LIST.max} aria-valuenow={width} tabIndex={0}
+      onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); from.current = { x: e.clientX, width: e.currentTarget.previousElementSibling!.getBoundingClientRect().width }; }}
+      onPointerMove={(e) => { if (from.current) set(from.current.width + (e.clientX - from.current.x) * sign()); }}
+      onLostPointerCapture={() => { from.current = null; }}
+      onDoubleClick={() => set(LIST.normal)}
+      onKeyDown={(e) => { const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (by) { e.preventDefault(); set(width + by * sign()); } }} />
   );
 }
 

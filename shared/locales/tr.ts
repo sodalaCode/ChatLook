@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Bir yanıt taslağı hazır',
   '{n} reply drafts are ready': '{n} yanıt taslağı hazır',
   'No message selected': 'İleti seçilmedi',
-  'View drafts': 'Taslakları görüntüle',
   'Send and receive': 'Gönder ve al',
   'All inboxes': 'Tüm gelen kutuları',
   'Connected': 'Bağlı',

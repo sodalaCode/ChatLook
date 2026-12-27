@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Satu draf balasan sudah siap',
   '{n} reply drafts are ready': 'Draf balasan yang siap: {n}',
   'No message selected': 'Tidak ada pesan dipilih',
-  'View drafts': 'Lihat draf',
   'Send and receive': 'Kirim dan terima',
   'All inboxes': 'Semua kotak masuk',
   'Connected': 'Terhubung',

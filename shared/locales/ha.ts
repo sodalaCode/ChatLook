@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Daftarin amsa ɗaya yana shirye',
   '{n} reply drafts are ready': 'Daftarorin amsa da suke shirye: {n}',
   'No message selected': 'Ba a zaɓi saƙo ba',
-  'View drafts': 'Duba daftarori',
   'Send and receive': 'Aika kuma karɓa',
   'All inboxes': 'Duk akwatunan shiga',
   'Connected': 'An haɗa',

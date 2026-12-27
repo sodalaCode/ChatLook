@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Handa na ang isang draft na reply',
   '{n} reply drafts are ready': 'Mga handang draft na reply: {n}',
   'No message selected': 'Walang napiling mensahe',
-  'View drafts': 'Tingnan ang mga draft',
   'Send and receive': 'Magpadala at tumanggap',
   'All inboxes': 'Lahat ng inbox',
   'Connected': 'Nakakonekta',

@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': '1 份回复草稿已就绪',
   '{n} reply drafts are ready': '{n} 份回复草稿已就绪',
   'No message selected': '未选择邮件',
-  'View drafts': '查看草稿',
   'Send and receive': '发送和接收',
   'All inboxes': '所有收件箱',
   'Connected': '已连接',

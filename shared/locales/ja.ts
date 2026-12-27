@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': '返信案が 1 件できています',
   '{n} reply drafts are ready': '返信案が {n} 件できています',
   'No message selected': 'メッセージが選択されていません',
-  'View drafts': '返信案を表示',
   'Send and receive': '送受信',
   'All inboxes': 'すべての受信トレイ',
   'Connected': '接続済み',

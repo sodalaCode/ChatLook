@@ -36,7 +36,7 @@ export default function TasksPage() {
       }}><input value={title} placeholder={t('New task')} aria-label={t('New task')} onChange={(e) => setTitle(e.target.value)} /><input type="date" aria-label={t('Due on')} value={due} onChange={(e) => setDue(e.target.value)} /><Button type="submit" kind="main" disabled={!title.trim()}>{t('Add')}</Button></form>
       {!open.length && <Empty icon={<CheckSquare size={28} strokeWidth={1.5} />} title={t('No open tasks')} />}
       {groups.map(([name, list]) => list.length > 0 && <section key={name}><h2>{name}</h2><ul className="tasks">{list.map((x) => (
-        <li key={x.id} className={x.done ? 'done' : ''}><input type="checkbox" checked={x.done} aria-label={t('{title} done', { title: x.title })} onChange={(e) => void put(x, { done: e.target.checked })} />
+        <li key={x.id} className={x.done ? 'done' : ''}><input type="checkbox" className="round" checked={x.done} aria-label={t('{title} done', { title: x.title })} onChange={(e) => void put(x, { done: e.target.checked })} />
           <button type="button" onClick={() => setEdit(x)}><span>{x.title}</span>{x.priority === 'high' && <i className="high">{t('Important')}</i>}{x.due && <time className={!x.done && x.due < today ? 'late' : ''}>{new Date(`${x.due}T00:00:00`).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</time>}</button>
           <IconButton label={t('Delete')} onClick={() => void ui.attempt(api('DELETE', `/tasks/${x.id}`), t('Task deleted')).then(() => refresh('tasks'))}><Trash2 size={15} /></IconButton></li>))}</ul></section>)}
       {all.some((x) => x.done) && <Button kind="quiet" onClick={() => setShowDone(!showDone)}>{showDone ? t('Hide completed') : t('Show completed')}</Button>}

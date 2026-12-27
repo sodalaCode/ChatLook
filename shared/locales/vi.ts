@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Một bản nháp trả lời đã sẵn sàng',
   '{n} reply drafts are ready': '{n} bản nháp trả lời đã sẵn sàng',
   'No message selected': 'Chưa chọn thư nào',
-  'View drafts': 'Xem bản nháp',
   'Send and receive': 'Gửi và nhận',
   'All inboxes': 'Tất cả hộp thư đến',
   'Connected': 'Đã kết nối',

@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'ฉบับร่างคำตอบพร้อมแล้วหนึ่งฉบับ',
   '{n} reply drafts are ready': 'ฉบับร่างคำตอบพร้อมแล้ว {n} ฉบับ',
   'No message selected': 'ไม่ได้เลือกข้อความ',
-  'View drafts': 'ดูฉบับร่าง',
   'Send and receive': 'ส่งและรับ',
   'All inboxes': 'กล่องจดหมายเข้าทั้งหมด',
   'Connected': 'เชื่อมต่อแล้ว',

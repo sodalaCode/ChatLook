@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'One reply draft don ready',
   '{n} reply drafts are ready': 'Reply drafts wey don ready: {n}',
   'No message selected': 'Yu neva select any message',
-  'View drafts': 'Si drafts',
   'Send and receive': 'Send and receive',
   'All inboxes': 'All inboxes',
   'Connected': 'E don konet',

@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'یک پیش‌نویس پاسخ آماده است',
   '{n} reply drafts are ready': 'پیش‌نویس‌های پاسخ آماده: {n}',
   'No message selected': 'پیامی انتخاب نشده است',
-  'View drafts': 'مشاهده پیش‌نویس‌ها',
   'Send and receive': 'ارسال و دریافت',
   'All inboxes': 'همه صندوق‌های ورودی',
   'Connected': 'متصل',

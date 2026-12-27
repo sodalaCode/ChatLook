@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Готов один черновик ответа',
   '{n} reply drafts are ready': 'Готовых черновиков ответа: {n}',
   'No message selected': 'Письмо не выбрано',
-  'View drafts': 'Посмотреть черновики',
   'Send and receive': 'Отправить и получить',
   'All inboxes': 'Все входящие',
   'Connected': 'Подключено',

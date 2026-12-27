@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'توجد مسودة رد واحدة جاهزة',
   '{n} reply drafts are ready': 'مسودات الرد الجاهزة: {n}',
   'No message selected': 'لم يتم تحديد رسالة',
-  'View drafts': 'عرض المسودات',
   'Send and receive': 'إرسال وتلقي',
   'All inboxes': 'جميع صناديق الوارد',
   'Connected': 'متصل',

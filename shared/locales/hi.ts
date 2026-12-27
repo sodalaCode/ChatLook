@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'जवाब का एक ड्राफ़्ट तैयार है',
   '{n} reply drafts are ready': 'जवाब के {n} ड्राफ़्ट तैयार हैं',
   'No message selected': 'कोई संदेश नहीं चुना गया',
-  'View drafts': 'ड्राफ़्ट देखें',
   'Send and receive': 'भेजें और पाएँ',
   'All inboxes': 'सभी इनबॉक्स',
   'Connected': 'कनेक्ट है',

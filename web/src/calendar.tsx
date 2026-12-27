@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Download, Plus, Upload, Users } from 'lucide
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { Address, AttendeeStatus, CalendarOccurrence, EventInput, EventScope } from '../../shared/types.ts';
-import { api, isoDay, isoLocal, refresh, time, useGet } from './api.ts';
+import { api, endOf, isoDay, isoLocal, refresh, startOf, time, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { People } from './compose.tsx';
 import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
@@ -13,9 +13,6 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const midnight = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const monday = (d: Date) => addDays(midnight(d), -((d.getDay() + 6) % 7));
-/** All-day events are stored as UTC days; everything on screen uses local days. */
-const startOf = (e: CalendarOccurrence) => (e.allDay ? new Date(`${new Date(e.start).toISOString().slice(0, 10)}T00:00:00`) : new Date(e.start));
-const endOf = (e: CalendarOccurrence) => (e.allDay ? new Date(`${new Date(e.end).toISOString().slice(0, 10)}T00:00:00`) : new Date(e.end));
 const covers = (e: CalendarOccurrence, d: Date) => startOf(e) < addDays(d, 1) && endOf(e) > d;
 function isoWeek(d: Date): number {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -130,14 +127,14 @@ function Grid({ days, events, color, onOpen, onCreate, onDay }: ViewProps & { on
         <div className="grid" style={{ ...cols, height: 24 * HOUR_PX }}>
           <div className="hours">{Array.from({ length: 23 }, (_, i) => <span key={i} style={{ top: (i + 1) * HOUR_PX }}>{time(new Date(2026, 0, 1, i + 1).getTime())}</span>)}</div>
           {days.map((d) => (
-            <div key={d.getTime()} className={`column${[0, 6].includes(d.getDay()) ? ' weekend' : ''}`} onClick={(e) => {
+            <div key={d.getTime()} className={`column${[0, 6].includes(d.getDay()) ? ' weekend' : ''}${isToday(d) ? ' today' : ''}`} onClick={(e) => {
               if (e.target !== e.currentTarget) return;
               const m = Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / HOUR_PX * 2) * 30, at = new Date(d);
               at.setHours(0, m); onCreate(at);
             }}>
               {isToday(d) && <i className="now" style={{ top: (now.getHours() + now.getMinutes() / 60) * HOUR_PX }} />}
               {layout(events.filter((e) => !isFull(e) && covers(e, d)), d).map(({ e, a, b, col, cols: n }) => (
-                <button key={e.key} type="button" className={`event ${e.showAs}${e.myStatus === 'declined' ? ' declined' : ''}${e.myStatus === 'needs-action' ? ' open-invite' : ''}${b - a < 45 ? ' short' : ''}`} onClick={() => onOpen(e)}
+                <button key={e.key} type="button" className={`event ${e.showAs}${e.myStatus === 'declined' ? ' declined' : ''}${e.myStatus === 'needs-action' ? ' open-invite' : ''}${b - a < 45 ? ' short' : b - a < 75 ? ' tight' : ''}${e.end < now.getTime() ? ' past' : ''}`} onClick={() => onOpen(e)}
                   style={{ '--c': color(e.accountId), top: a / 60 * HOUR_PX, height: (b - a) / 60 * HOUR_PX - 2, insetInlineStart: `${col / n * 100}%`, width: `calc(${100 / n}% - 4px)` } as React.CSSProperties}>
                   <b><bdi>{e.title || t('(No title)')}</bdi></b><span>{time(e.start)}{e.location && <>, <bdi>{e.location}</bdi></>}</span></button>
               ))}

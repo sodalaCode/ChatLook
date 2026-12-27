@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': '답장 초안 1개가 준비되었습니다',
   '{n} reply drafts are ready': '답장 초안 {n}개가 준비되었습니다',
   'No message selected': '선택한 메일 없음',
-  'View drafts': '초안 보기',
   'Send and receive': '보내기 및 받기',
   'All inboxes': '모든 받은 편지함',
   'Connected': '연결됨',

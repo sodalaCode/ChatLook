@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Rasimu moja ya jibu iko tayari',
   '{n} reply drafts are ready': 'Rasimu {n} za majibu ziko tayari',
   'No message selected': 'Hakuna ujumbe uliochaguliwa',
-  'View drafts': 'Angalia rasimu',
   'Send and receive': 'Tuma na upokee',
   'All inboxes': 'Vikasha vyote',
   'Connected': 'Imeunganishwa',

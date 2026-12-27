@@ -266,7 +266,6 @@ const texts: Dictionary = {
   'One reply draft is ready': 'Siji draf balesan wis siyap',
   '{n} reply drafts are ready': 'Draf balesan sing wis siyap: {n}',
   'No message selected': 'Ora ana pesen sing dipilih',
-  'View drafts': 'Deleng draf',
   'Send and receive': 'Kirim lan tampa',
   'All inboxes': 'Kabeh kothak mlebu',
   'Connected': 'Kesambung',
