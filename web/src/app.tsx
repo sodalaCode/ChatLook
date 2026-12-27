@@ -8,7 +8,7 @@ import { TitleBar } from './frame.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
 import { Find } from './palette.tsx';
-import { Button, Dialog, useUi } from './ui.tsx';
+import { Button, Dialog, Guard, useUi } from './ui.tsx';
 
 const editor = () => import('./compose.tsx');
 const Compose = lazy(() => editor().then((m) => ({ default: m.Compose })));
@@ -149,7 +149,7 @@ export function App() {
             </a>
           ))}
         </nav>
-        <Suspense fallback={<main className="page" />}>
+        <Guard key={route.page}><Suspense fallback={<main className="page" />}>
           {route.page === 'mail' && <MailPage />}
           {route.page === 'today' && <TodayPage />}
           {route.page === 'ask' && <AskPage />}
@@ -158,8 +158,8 @@ export function App() {
           {route.page === 'tasks' && <TasksPage />}
           {route.page === 'knowledge' && <KnowledgePage />}
           {route.page === 'settings' && <SettingsPage />}
-        </Suspense>
-        {compose && <Suspense><Compose key={compose.key} state={compose} onClose={() => setCompose(null)} /></Suspense>}
+        </Suspense></Guard>
+        {compose && <Guard key={compose.key} onFail={(e) => { setCompose(null); void ui.attempt(Promise.reject(e)); }}><Suspense><Compose state={compose} onClose={() => setCompose(null)} /></Suspense></Guard>}
         {found && <Dialog title={found.sending ? t('Before you send') : t('What stands out')} onClose={() => found.decide(false)} footer={found.sending ? <><Button onClick={() => found.decide(true)}>{t('Send anyway')}</Button><Button kind="main" onClick={() => found.decide(false)}>{t('Keep editing')}</Button></> : <Button kind="main" onClick={() => found.decide(false)}>{t('OK')}</Button>}>
           <ul className="problems">{found.problems.map((x) => <li key={x} dir="auto">{x}</li>)}</ul></Dialog>}
       </div>

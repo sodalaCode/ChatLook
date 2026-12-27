@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n.ts';
 import { AlertTriangle, X, Paperclip } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Component, createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
 export function Button({ kind = 'plain', icon, children, className = '', ...rest }: { kind?: Kind; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -121,6 +121,14 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
 /** What did not load must not look as if there were nothing. */
 export function Failed({ error, refetch }: { error: Error; refetch: () => unknown }) {
   return <Empty icon={<AlertTriangle size={28} strokeWidth={1.5} />} title={t('Loading failed')}><p>{error.message}</p><Button onClick={() => void refetch()}>{t('Try again')}</Button></Empty>;
+}
+
+/** A fault in one area stays there; the rest of the window goes on working. */
+export class Guard extends Component<{ children: ReactNode; /** Closes what failed instead of showing the fault in its place. */ onFail?: (error: Error) => void }, { error: Error | null }> {
+  override state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  override componentDidCatch(error: Error) { this.props.onFail?.(error); }
+  override render() { return this.state.error ? this.props.onFail ? null : <main className="page"><Failed error={this.state.error} refetch={() => this.setState({ error: null })} /></main> : this.props.children; }
 }
 
 /** Shows why a passage or a message was found. */

@@ -2,9 +2,9 @@ import {
   AlertTriangle, Archive, Clock, FilePen, Flag, FolderClosed, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal,
   PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react';
 import { isRtl, locale, t } from '../../shared/i18n.ts';
-import type { Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
+import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Overview } from './overview.tsx';
@@ -14,7 +14,7 @@ import { Avatar, Bones, Button, Dialog, Empty, Failed, IconButton, Marked, Menu,
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { local: 'drafts' | 'outbox' };
 type Filter = '' | 'unread' | 'flagged' | 'attachments' | 'ai';
-const PAGE = 60;
+const PAGE = 60, MOST = 2000;
 const LEAVES: Action['type'][] = ['archive', 'junk', 'delete', 'move', 'snooze'];
 
 export function snoozeTimes(): [string, number][] {
@@ -47,13 +47,16 @@ export function MailPage() {
     if ('local' in place && !search) return null;
     const p = new URLSearchParams(search ? { q: search } : Object.entries(place).map(([k, v]) => [k, String(v)]));
     if (filter) p.set('filter', filter);
-    p.set('limit', String(Math.min(limit, 200)));
+    p.set('limit', String(limit));
     return `/messages?${p}`;
   }, [place, search, filter, limit]);
   const { data, isPending, error, refetch } = useGet<MessageSummary[]>('list', path);
   // Only free words are marked; from:smith and the like already say where they fit.
   const words = useMemo(() => search.replace(/[\p{L}]+:("[^"]*"|\S*)/gu, ' '), [search]);
   const rows = useMemo(() => (isLocal ? [] : data ?? []), [data, isLocal]);
+
+  const today = new Date().toDateString();
+  const days = useMemo(() => rows.map((r) => dayGroup(r.date)), [rows, today]);
 
   const choose = (p: Place) => { setPlace(p); setQuery(''); setSearch(''); setFilter(''); setLimit(PAGE); setMarked(new Set()); setOpen(null); setDrawer(false); listRef.current?.scrollTo(0, 0); };
   useEffect(() => { if (wanted) { setOpen(wanted); want(null); } }, [wanted, want]);
@@ -108,6 +111,14 @@ export function MailPage() {
   const title = 'view' in place ? { inbox: boot.accounts.length > 1 ? t('All inboxes') : t('Inbox'), ai: t('Drafts ready'), flagged: t('Flagged'), snoozed: t('Snoozed') }[place.view]
     : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : place.local === 'drafts' ? t('Drafts') : t('Outbox');
   const EmptyIcon = search ? Search : 'view' in place ? { inbox: Inbox, ai: PenLine, flagged: Flag, snoozed: Clock }[place.view] : 'folderId' in place ? ROLE_ICONS[boot.folders.find((f) => f.id === place.folderId)?.role ?? 'none'] : 'categoryId' in place ? Tag : Inbox;
+  // The rows only get what stays the same between two drawings; otherwise every key press would draw all of them again.
+  const onRow = { act, drag: (r: MessageSummary, e: DragEvent) => e.dataTransfer.setData('application/x-chatlook', JSON.stringify(marked.has(r.id) ? [...marked] : [r.id])),
+    open: (r: MessageSummary, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
+      if (e.ctrlKey || e.metaKey) setMarked((s) => { const n = new Set(s.size ? s : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id); return n; });
+      else if (e.shiftKey && open) { const a = rows.findIndex((x) => x.id === open), b = rows.findIndex((x) => x.id === r.id); setMarked(new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))); } else openRow(r);
+    } };
+  const hand = useRef(onRow);
+  useEffect(() => { hand.current = onRow; });
   let group = '';
   return (
     <main className={`mail${open ? ' reading' : ''}`} style={{ '--list': `${width}px` } as CSSProperties}>
@@ -133,24 +144,19 @@ export function MailPage() {
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error && !data ? <Failed error={error} refetch={refetch} />
             : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={<EmptyIcon size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
-              : rows.map((r) => {
-                const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
-                group = g;
+              : rows.map((r, i) => {
+                const g = days[i], head = g !== group && <div className="day" role="presentation">{g}</div>;
+                group = g!;
                 return (
                   <div key={r.id} role="presentation">
                     {head}
-                    <Row r={r} words={words} on={r.id === open} marked={marked.has(r.id)} act={act}
-                      onOpen={(e) => {
-                        if (e.ctrlKey || e.metaKey) setMarked((s) => { const n = new Set(s.size ? s : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id); return n; });
-                        else if (e.shiftKey && open) { const a = rows.findIndex((x) => x.id === open), b = rows.indexOf(r); setMarked(new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))); } else openRow(r);
-                      }}
-                      onDrag={(e) => e.dataTransfer.setData('application/x-chatlook', JSON.stringify(marked.has(r.id) ? [...marked] : [r.id]))} />
+                    <Row r={r} words={words} on={r.id === open} marked={marked.has(r.id)} folders={boot.folders} categories={boot.categories} hand={hand} />
                   </div>
                 );
               })}
-          {rows.length >= limit && limit < 200 && <button type="button" className="more" onClick={() => setLimit(Math.min(limit + PAGE, 200))}>{t('Load more')}</button>}
+          {rows.length >= limit && limit < MOST && <More key={limit} onMore={() => setLimit(Math.min(limit * 2, MOST))} />}
           {!!search && rows.length > 0 && rows.length < limit && <div className="more-hint"><ServerSearch key={search} q={search} /></div>}
-          {rows.length >= 200 && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
+          {rows.length >= MOST && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
         </div>
       </section>
       <Splitter width={width} onChange={setWidth} />
@@ -309,14 +315,26 @@ function RowActions({ rows, act }: { rows: MessageSummary[]; act: (rows: Message
   );
 }
 
-function Row({ r, words, on, marked, onOpen, onDrag, act }: { r: MessageSummary; words: string; on: boolean; marked: boolean; onOpen: (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void; onDrag: (e: DragEvent) => void; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void> }) {
-  const { boot } = useApp();
-  const sent = boot.folders.find((f) => f.id === r.folderId)?.role === 'sent';
+/** Loads older messages shortly before the end of the list comes into sight. */
+function More({ onMore }: { onMore: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null), more = useRef(onMore);
+  useEffect(() => {
+    const seen = new IntersectionObserver((l) => { if (l.some((x) => x.isIntersecting)) more.current(); }, { root: ref.current!.closest('.list'), rootMargin: '900px' });
+    seen.observe(ref.current!);
+    return () => seen.disconnect();
+  }, []);
+  return <button type="button" ref={ref} className="more" onClick={onMore}>{t('Load more')}</button>;
+}
+
+interface Hand { act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void>; drag: (r: MessageSummary, e: DragEvent) => void; open: (r: MessageSummary, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void }
+const Row = memo(function Row({ r, words, on, marked, folders, categories: all, hand }: { r: MessageSummary; words: string; on: boolean; marked: boolean; folders: Folder[]; categories: Category[]; hand: RefObject<Hand> }) {
+  const act: Hand['act'] = (...x) => hand.current.act(...x), onOpen = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => hand.current.open(r, e);
+  const sent = folders.find((f) => f.id === r.folderId)?.role === 'sent';
   const who = sent ? t('To {names}', { names: r.to.map(nameOf).join(', ') }) : nameOf(r.from);
-  const categories = boot.categories.filter((c) => r.categoryIds.includes(c.id));
+  const categories = all.filter((c) => r.categoryIds.includes(c.id));
   const status = r.ai?.status;
   return (
-    <div id={`m${r.id}`} role="option" aria-selected={on || marked} tabIndex={0} draggable onDragStart={onDrag} className={`row faced${on ? ' on' : ''}${marked ? ' marked' : ''}${r.threadUnread ? ' unread' : ''}`}
+    <div id={`m${r.id}`} role="option" aria-selected={on || marked} tabIndex={0} draggable onDragStart={(e) => hand.current.drag(r, e)} className={`row faced${on ? ' on' : ''}${marked ? ' marked' : ''}${r.threadUnread ? ' unread' : ''}`}
       onClick={onOpen} onKeyDown={(e: KeyEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(e); } }}>
       <Avatar name={sent ? r.to[0]?.name ?? '' : r.from.name} address={sent ? r.to[0]?.address ?? '' : r.from.address} />
       <div className="row-main">
@@ -339,7 +357,7 @@ function Row({ r, words, on, marked, onOpen, onDrag, act }: { r: MessageSummary;
       </div>
     </div>
   );
-}
+});
 
 function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
   const { compose } = useApp();
