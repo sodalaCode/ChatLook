@@ -429,8 +429,8 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.patch('/api/messages/:id/ai', (req) => { ai.edit(params.parse(req.params).id, z.object({ draft: text }).parse(req.body).draft); return ok; });
   app.delete('/api/messages/:id/ai', (req) => { ai.discard(params.parse(req.params).id); return ok; });
   app.post('/api/ai/compose', (req) => {
-    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(50).default([]) }).parse(req.body);
-    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients);
+    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(500).default([]), encrypt: z.boolean().default(false) }).parse(req.body);
+    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients, b.encrypt);
   });
   app.post('/api/ai/style', async () => { const aiLearnedStyle = await s.helper.style(); settings.update({ aiLearnedStyle }); bus.emit({ type: 'settings' }); return { style: aiLearnedStyle }; });
   app.get('/api/ask', () => assistant.chats());
