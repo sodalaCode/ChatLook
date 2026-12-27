@@ -73,7 +73,7 @@ export default function ContactsPage() {
           </div>
           <dl className="facts">{([[Mail, t('Email'), c.email], [Phone, t('Phone'), c.phone], [Building2, t('Company'), c.company], [MapPin, t('Postal address'), c.address], [Cake, t('Birthday'), birthday(c.birthday)], [StickyNote, t('Notes'), c.notes]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => (
             <div key={l}><Icon size={17} /><dt>{l}</dt><dd dir="auto">{v}</dd>{(Icon === Mail || Icon === Phone || Icon === MapPin) && <IconButton label={`${t('Copy')}: ${l}`} onClick={() => void ui.attempt(navigator.clipboard.writeText(v), t('Copied'))}><Copy size={15} /></IconButton>}</div>))}</dl>
-          {c.email && boot.settings.aiEnabled && <Overview key={`o${c.id}`} email={c.email} />}
+          {c.email && <Overview key={`o${c.id}`} email={c.email} />}
           {c.email && <Shared key={c.id} email={c.email} />}
         </article>) : data && <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No contact selected')} />}</section>}
       {edit && <ContactDialog value={edit} onClose={() => setEdit(null)} />}
@@ -95,14 +95,14 @@ function GroupDialog({ value, onClose }: { value: Omit<ContactGroup, 'id'> & { i
 
 /** Where things stand with this person. The AI writes it when asked, and it stays until it is written again. */
 function Overview({ email }: { email: string }) {
-  const { go, want } = useApp();
+  const { boot, go, want } = useApp(), ai = boot.settings.aiEnabled;
   const ui = useUi();
   const [busy, setBusy] = useState(false);
   const { data } = useGet<{ note: AiNote | null }>('person', `/ai/person?address=${encodeURIComponent(email)}`);
-  if (!data) return null;
+  if (!data || (!data.note && !ai)) return null;
   const ask = async () => { setBusy(true); await ui.attempt(api('POST', '/ai/person', { address: email })); setBusy(false); refresh('person'); };
   if (!data.note) return <Button icon={<Sparkles size={15} />} disabled={busy} onClick={() => void ask()}>{busy ? t('Writing …') : t('Where do things stand?')}</Button>;
-  return <Written note={data.note} onOpen={(id) => { want(id); go('mail'); }} actions={<button type="button" className="text-btn" disabled={busy} onClick={() => void ask()}>{busy ? t('Writing …') : t('Summarize again')}</button>} />;
+  return <Written note={data.note} onOpen={(id) => { want(id); go('mail'); }} actions={ai && <button type="button" className="text-btn" disabled={busy} onClick={() => void ask()}>{busy ? t('Writing …') : t('Summarize again')}</button>} />;
 }
 
 /** "--04-12" if the year is not known. */

@@ -23,10 +23,11 @@ Then open the address shown in the terminal. The demo contains made-up mail and 
 | --- | --- |
 | Mail | several accounts and further sender addresses, shared mailboxes, one inbox for all, conversations, folders, search including older mail on the server, categories, flags, snooze, rules, signatures, templates, attachments, drafts on the server, scheduled sending, undo for sending, moving and deleting, read receipts, automatic replies, unsubscribing with one click |
 | Safety | warnings of pretended senders, disguised links and dangerous attachments; S/MIME signing and encryption; a check for slips before sending (forgotten attachment, mistyped address, open placeholder) |
-| Calendar | day, work week, week, month, several calendars, series and exceptions, send and answer invitations, see when everyone is free, reminders, import and export (iCalendar), CalDAV |
-| Contacts, tasks | create, edit, vCard import and export, CardDAV, create a task from a message |
+| Calendar | day, work week, week, month, agenda, several calendars, subscribed calendars (iCalendar address), birthdays from the contacts, categories, second time zone, series and exceptions, send and answer invitations, propose another time, join online meetings, see when everyone is free, reminders, import and export (iCalendar), CalDAV |
+| Contacts, tasks | create, edit, groups, birthdays, vCard import and export, CardDAV; tasks with steps, repetition and reminder, create a task from a message |
 | AI for a message | triage with short summary and urgency, draft with sources, open points, refine on request, reads PDF and Office attachments, suggests events, tasks, contacts and folders, writing help in the editor |
-| AI for the mailbox | answers questions about your mail with references, overview of the day, reminds you of missing replies and of what you promised, learns how you write, turns a sentence into a rule |
+| AI for the mailbox | answers questions about your mail with references and, if you ask for it, prepares events, tasks and messages; overview and plan of the day, reminds you of missing replies and of what you promised, learns how you write, turns a sentence into a rule |
+| AI for your time | prepares meetings, plans the day into your free times, shows where things stand with a person, fills in an event or task from a sentence, breaks a task into steps |
 
 The search understands `from:` `to:` `subject:` `text:` `has:attachment` `is:unread` `is:read` `is:flagged` `before:2026-01-31` `after:2026-01-01`. The German names of these operators work too.
 
@@ -37,6 +38,7 @@ With Exchange and Microsoft 365, calendar, contacts, tasks, categories and autom
 - It prepares, you decide. It sends, moves, deletes and enters nothing by itself; suggestions take effect only when you click.
 - A draft that is written automatically sees only the mail exchanged with the same person, besides your knowledge and the busy times of your calendar. A message from a stranger can therefore not coax anything out of your mailbox.
 - The whole mailbox is searched only when you ask a question yourself on the **Ask** page. No tool that leads outside is available there.
+- What you start with a click sees what it needs: the preparation of an event the mail with its attendees (without attendees, mail on its topic), the overview of a person the mail with this person, the plan of the day your open tasks, important messages and free times. It uses no online sources either.
 - Excluded senders and domains stay out everywhere, also in search results. The same applies to encrypted mail.
 - Learning your style sends about 30 of your sent messages to the AI once. The result is a text that you can read and change under **Settings › AI**.
 
@@ -89,10 +91,11 @@ The easiest way is an app password. For signing in with Google, create an OAuth 
 ## Limits
 
 - No public folders. With Exchange and Microsoft 365 only the default contacts and task list.
-- CalDAV and CardDAV work with user name and password (or an app password), not with a Google sign-in. Google Calendar can therefore not be connected.
+- CalDAV and CardDAV work with user name and password (or an app password), not with a Google sign-in. Google Calendar can therefore not be connected that way. You can subscribe to it with its secret iCal address and read it.
 - You can only see the busy times of others if their server gives them out (Exchange, Microsoft 365 and some CalDAV servers).
 - The warnings catch common tricks, not every fraud. A message without a warning is not necessarily genuine.
 - Exchange and Microsoft 365 are tested against mock servers, not yet against real ones. IMAP and SMTP are tested against GreenMail, CalDAV and CardDAV against Radicale, S/MIME against OpenSSL.
+- Subscribed calendars, birthdays on Microsoft servers, categories of events, contact groups and the steps, repetition and reminder of a task are only on this computer.
 - The ChatGPT sign-in follows the published description and is tested against a mock service. OpenAI calls this access a preview.
 - Except for German and English, the translations have not been checked by native speakers. Corrections are welcome.
 - The programs are not signed. Windows and macOS therefore show a warning at the first start, see [docs/desktop.md](docs/desktop.md).

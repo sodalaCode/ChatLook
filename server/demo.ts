@@ -184,6 +184,12 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
     db.run('INSERT INTO quick_steps (name, actions) VALUES (?, ?)', 'Read and archive', JSON.stringify([{ type: 'read', value: '' }, { type: 'archive', value: '' }]));
     db.run('INSERT INTO quick_steps (name, actions) VALUES (?, ?)', 'Invoice to Projects', JSON.stringify([{ type: 'read', value: '' }, { type: 'category', value: 'Invoices' }, { type: 'move', value: 'Projects' }]));
     db.run('INSERT INTO contact_groups (name, members) VALUES (?, ?)', 'Trade fair team', JSON.stringify([{ name: 'Jonas Keller', address: 'jonas@lindner-furniture.example' }, { name: 'Sofia Lindner', address: 'sofia@lindner-furniture.example' }]));
+    const inDays = (n: number) => utcToLocal(now + n * DAY, tz).slice(4, 10);
+    db.run('UPDATE contacts SET birthday = ? WHERE name = ?', `1988${inDays(4)}`, 'Miriam Vogt'); db.run('UPDATE contacts SET birthday = ? WHERE name = ?', `-${inDays(16)}`, 'Jonas Keller');
+    db.run('UPDATE tasks SET steps = ? WHERE title = ?', JSON.stringify([{ text: 'Look up the current oak price', done: true }, { text: 'Work out the discount for 40 tables', done: false }, { text: 'Send the new quote to Miriam Vogt', done: false }]), 'Update quote 2417');
+    db.run("UPDATE tasks SET repeat = 'monthly' WHERE title = 'Reorder oak planks'");
+    for (const [title, category] of [['Call with Lakeview Hotel', 'Customers'], ['Customer visit to the showroom', 'Customers'], ['Prepare trade fair planning', 'Internal']] as const) db.run('INSERT INTO event_categories (uid, category_id) SELECT ?, id FROM categories WHERE name = ?', `demo-${title}`, category);
+    note('pm.vogt@lakeview-hotel.example', 'person', `Miriam Vogt wants to order 40 “Fjord” bedside tables and is waiting for the delivery time and a volume discount by noon tomorrow [M${idOf('quote')}].\n– She would like to see oak samples in the showroom next Wednesday at 10 a.m. [M${idOf('showroom')}]`, [ref('quote'), ref('showroom')], String(idOf('quote')));
     for (const [name, text] of Object.entries(DOCS)) {
       const doc = db.run('INSERT INTO docs (name, bytes, added_at) VALUES (?, ?, ?)', name, Buffer.byteLength(text), now).id;
       const c = db.run('INSERT INTO chunks (doc_id, seq, text) VALUES (?, 0, ?)', doc, text).id;
