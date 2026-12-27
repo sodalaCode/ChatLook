@@ -12,7 +12,7 @@ import { ConflictError, type CalDav } from '../providers/dav.ts';
 import type { RemoteCalendar, RemoteEvent } from '../providers/types.ts';
 import { feedUrl, loadFeed, type FeedOptions } from './feed.ts';
 import { buildIcs, parseIcs, storeIcs, type IcsEvent } from './ics.ts';
-import { startTime, usableRule } from './recur.ts';
+import { ahead, bounded, startTime, usableRule, type Budget } from './recur.ts';
 import { addLocal, localDiff, localToUtc, utcToLocal, validTz } from './time.ts';
 
 const DAY = 86_400_000;
@@ -20,6 +20,8 @@ const DAY = 86_400_000;
 const UPCOMING = 15 * 60_000;
 /** Subscribed calendars: how often they are read, and how much of them is taken. */
 const FEED_EVERY = 3 * 3_600_000, FEED_RETRY = 6 * 3_600_000, FEED_PAST = 400 * DAY, FEED_EVENTS = 5_000, FEED_SERIES = 500;
+/** What the series of one subscribed calendar may cost each time they are shown: dates, and steps to find them. */
+const FEED_DATES = 10_000, FEED_STEPS = 60_000;
 const REMOTE_PAST = 60 * DAY, REMOTE_FUTURE = 400 * DAY;
 /** Changed dates of a series are stored as events of their own; the date itself is excluded from the series. */
 const storedUid = (e: IcsEvent) => (e.recurrence ? `${e.uid}#${e.recurrence.utc}` : e.uid);
@@ -52,7 +54,8 @@ export class CalendarService {
       WHERE COALESCE(c.visible, 1) AND (NOT ? OR (COALESCE(c.writable, 1) AND NOT COALESCE(json_extract(a.config, '$.shared'), 0)))
       AND ((rrule IS NULL AND start_utc < ? AND end_utc > ?) OR (rrule IS NOT NULL AND e.account_id IS NOT NULL AND start_utc < ? AND end_utc > ?) OR (rrule IS NOT NULL AND e.account_id IS NULL AND start_utc < ?))`, Number(own), to, from, to, from, to);
     // Servers deliver occurrences already expanded; only series managed here are expanded.
-    const events = rows.flatMap((r) => (r.rrule && !r.account_id ? this.#expand(r, from, to) : [this.#occurrence(r, r.start_utc, r.end_utc)]));
+    const feeds = new Map(this.#db.all('SELECT id FROM calendars WHERE url IS NOT NULL').map((c) => [c.id as number, { left: FEED_DATES, steps: { left: FEED_STEPS } }]));
+    const events = rows.flatMap((r) => (r.rrule && !r.account_id ? this.#expand(r, from, to, feeds.get(r.calendar_id)) : [this.#occurrence(r, r.start_utc, r.end_utc)]));
     const marked = new Map(this.#db.all('SELECT uid, category_id FROM event_categories').map((r) => [r.uid as string, r.category_id as number])), uids = marked.size ? new Map(rows.map((r) => [r.id as number, baseUid(r.uid)])) : null;
     if (uids) for (const e of events) e.categoryId = marked.get(uids.get(e.eventId)!) ?? null;
     return [...events, ...(own || !this.birthdays() ? [] : this.#birthdays(from, to))].sort((a, b) => a.start - b.start);
@@ -93,8 +96,9 @@ export class CalendarService {
     };
   }
   #toUtc(local: string, r: Row) { return r.all_day ? Date.parse(`${local.slice(0, 10)}T00:00:00Z`) : localToUtc(local, r.tz); }
-  #expand(r: Row, from: number, to: number): CalendarOccurrence[] {
+  #expand(r: Row, from: number, to: number, feed?: { left: number; steps: Budget }): CalendarOccurrence[] {
     const out: CalendarOccurrence[] = [];
+    if (feed && (feed.left <= 0 || feed.steps.left <= 0)) return out;
     const skip = new Set(JSON.parse(r.exdates) as string[]);
     const length = localDiff(r.start_local, r.end_local);
     // Working out the time zone is expensive, so dates that are long over by any clock are passed by. All of this only compares text.
@@ -106,9 +110,11 @@ export class CalendarService {
         const ms = Date.parse(`${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}T${u.slice(9, 11)}:${u.slice(11, 13)}:00Z`);
         return `UNTIL=${utcToLocal(ms, r.tz).replace(/[-:]/g, '')}00`;
       }));
-      const it = rule.iterator(startTime(r.all_day ? r.start_local.slice(0, 10) : r.start_local));
+      const first = startTime(ahead(rule, r.all_day ? r.start_local.slice(0, 10) : r.start_local, early));
+      const walk = <T>(run: () => T) => (feed ? bounded(feed.steps, run) : run()), it = walk(() => rule.iterator(first));
       for (let i = 0; i < 20_000; i++) {
-        const t = it.next();
+        if (feed && --feed.left < 0) break;
+        const t = walk(() => it.next());
         if (!t) break;
         found = true;
         if (t.year < Number(early.slice(0, 4))) continue;
