@@ -3,7 +3,7 @@ import { isIP, type LookupFunction } from 'node:net';
 import { t } from '../../shared/i18n.ts';
 import { publicOnly } from '../mail/unsubscribe.ts';
 
-const MAX_BYTES = 10 * 1024 * 1024, MAX_MS = 30_000, REDIRECTS = 4;
+const MAX_BYTES = 5 * 1024 * 1024, MAX_MS = 30_000, REDIRECTS = 4;
 export interface Feed { text: string; etag: string }
 export interface FeedOptions { request?: typeof https; resolve?: LookupFunction }
 

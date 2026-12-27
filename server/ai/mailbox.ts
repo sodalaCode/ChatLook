@@ -83,7 +83,8 @@ export class Mailbox {
     return `[M${m.id}] ${day(m.date)}, ${clock(m.date)}${m.folder ? ` (folder ${m.folder})` : ''}\nFrom: ${who({ name: m.from_name, address: m.from_addr })}\nTo: ${to}\nSubject: ${m.subject}${m.has_attachments ? '\nHas attachments' : ''}\n${limit(String(m.text).replace(/\s+/g, ' ').trim(), chars)}`;
   }
   events(from: number, to: number): string {
-    const list = this.#calendar.list(from, to).filter((e) => !(e.organizer && isExcluded(e.organizer.address, this.#excluded)));
+    const hidden = new Set(this.#pim.contacts().filter((c) => isExcluded(c.email, this.#excluded)).map((c) => c.id));
+    const list = this.#calendar.list(from, to).filter((e) => !(e.organizer && isExcluded(e.organizer.address, this.#excluded)) && !(e.contactId && hidden.has(e.contactId)));
     return list.slice(0, 150).map((e) => `${day(e.start)}${e.allDay ? ', all day' : `, ${clock(e.start)}–${clock(e.end)}`}: ${e.title || '(untitled)'}${e.location ? `, ${e.location}` : ''}${e.attendees.length ? `, with ${e.attendees.slice(0, 10).map((a) => a.name || a.address).join(', ')}` : ''}${e.myStatus === 'declined' ? ' (declined)' : ''}`).join('\n') || 'No appointments.';
   }
 

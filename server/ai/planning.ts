@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { t } from '../../shared/i18n.ts';
-import type { Address, MailRef } from '../../shared/types.ts';
+import type { Address, DayPlan, MailRef, Understood } from '../../shared/types.ts';
 import type { CalendarService } from '../calendar/service.ts';
 import type { MailService } from '../mail/service.ts';
 import type { Pim } from '../pim.ts';
@@ -20,11 +20,7 @@ const OPENS = 8, CLOSES = 18, STEP = 5;
 const PEOPLE = 6, MAIL_CHARS = 1_500;
 
 export interface Noted { text: string; refs: MailRef[] }
-/** `messageId` or `taskId` says what the time is meant for. */
-export interface PlanBlock { title: string; start: string; end: string; why: string; taskId: number | null; messageId: number | null }
-export interface DayPlan { day: string; blocks: PlanBlock[] }
-/** What a sentence means, ready for the form. Nothing is stored. */
-export interface QuickEntry { kind: 'event' | 'task'; title: string; start: string; end: string; allDay: boolean; location: string; attendees: Address[]; due: string | null }
+type PlanBlock = DayPlan['blocks'][number];
 export interface MeetingInfo { title: string; description: string; location: string; start: number; end: number; people: Address[] }
 
 const FOREIGN = () => UNTRUSTED.replace('in “reason” or “openQuestions”', 'in the answer');
@@ -62,8 +58,10 @@ const stepsSystem = () => `You break a task down into steps for its owner. ${FOR
 
 Reply only with a JSON object with the field “steps”.`;
 
-const quickSchema = object({ kind: { type: 'string', enum: ['event', 'task'] }, title: str, start: str, end: str, location: str, people: list, due: str });
-const quickShape = z.object({ kind: z.enum(['event', 'task']), title: z.string(), start: z.string(), end: z.string(), location: z.string(), people: z.array(z.string()), due: z.string() });
+const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'every two weeks', 'monthly', 'yearly'] as const;
+const RULES: Record<(typeof REPEATS)[number], string | null> = { none: null, daily: 'FREQ=DAILY', weekdays: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', weekly: 'FREQ=WEEKLY', 'every two weeks': 'FREQ=WEEKLY;INTERVAL=2', monthly: 'FREQ=MONTHLY', yearly: 'FREQ=YEARLY' };
+const quickSchema = object({ kind: { type: 'string', enum: ['event', 'task'] }, title: str, start: str, end: str, location: str, repeat: { type: 'string', enum: [...REPEATS] }, people: list, due: str, notes: str, important: { type: 'boolean' } });
+const quickShape = z.object({ kind: z.enum(['event', 'task']), title: z.string(), start: z.string(), end: z.string(), location: z.string(), repeat: z.enum(REPEATS).catch('none'), people: z.array(z.string()), due: z.string(), notes: z.string().catch(''), important: z.boolean().catch(false) });
 const quickSystem = () => `You turn a sentence of the user into an appointment or a task. They see the filled-in form before anything is stored.
 
 Reply only with a JSON object with these fields:
@@ -72,7 +70,10 @@ Reply only with a JSON object with these fields:
 - start, end: for events local time “YYYY-MM-DDTHH:MM”, or “YYYY-MM-DD” for whole days (end is then the last day). end empty if neither an end nor a length is given. Both empty for tasks. Work out words like “tomorrow” or “next Tuesday” from the current date; without a year the next such day is meant.
 - location: the place, otherwise empty.
 - people: names or addresses of the others who take part, exactly as in the sentence; otherwise empty.
-- due: for tasks the day “YYYY-MM-DD”, otherwise empty.`;
+- repeat: how often an event repeats; "none" if the sentence does not say so.
+- due: for tasks the day “YYYY-MM-DD”, otherwise empty.
+- notes: details of the sentence that fit nowhere else, otherwise empty.
+- important: true only if a task is called important or urgent.`;
 
 const isoDay = (d: Date) => d.toLocaleDateString('sv-SE');
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -152,7 +153,7 @@ export class Planner {
     const free: { start: number; end: number }[] = [];
     let at = from;
     for (const b of [...busy, { start: to, end: to }]) { if (b.start - at >= 10 * MINUTE) free.push({ start: at, end: b.start }); at = Math.max(at, b.end); }
-    if (!free.length) return { day, blocks: [] };
+    if (!free.length) return { day, blocks: [], note: t('There is no free time left on this day.') };
     const items = new Map<string, { title: string; text: string; taskId: number | null; messageId: number | null }>();
     for (const x of this.#pim.tasks().filter((x) => !x.done && (x.priority === 'high' || (x.due && x.due <= soon))).slice(0, 25)) {
       items.set(`T${x.id}`, { title: x.title, taskId: x.id, messageId: null, text: `task: ${short(x.title)}${x.due ? `, due ${x.due}` : ''}${x.priority === 'high' ? ', important' : ''}${x.notes ? ` (${short(x.notes, 150)})` : ''}` });
@@ -164,7 +165,7 @@ export class Planner {
       const ai = this.#mail.store.ai(m.id);
       items.set(`M${m.id}`, { title: t('Reply: {subject}', { subject: m.subject || m.from.name || m.from.address }), taskId: null, messageId: m.id, text: `message to answer, from ${short(m.from.name || m.from.address, 80)}: ${short(m.subject)}${ai?.summary ? ` (${short(ai.summary)})` : ''}${ai?.status === 'ready' ? ', a draft is ready' : ''}` });
     }
-    if (!items.size) return { day, blocks: [] };
+    if (!items.size) return { day, blocks: [], note: t('Nothing is open that needs a time.') };
     const mark = fence();
     const user = [
       `The day to plan is ${new Date(from).toLocaleDateString('en-GB', { dateStyle: 'full' })}.`,
@@ -182,7 +183,7 @@ export class Planner {
       used.add(id);
       blocks.push({ title: item.title, start: local(start), end: local(end), why: short(b.why, 160), taskId: item.taskId, messageId: item.messageId, from: start, to: end });
     }
-    return { day, blocks: blocks.sort((a, b) => a.from - b.from).map(({ from: _f, to: _t, ...b }) => b) };
+    return { day, blocks: blocks.sort((a, b) => a.from - b.from).map(({ from: _f, to: _t, ...b }) => b), note: blocks.length ? '' : t('The AI found nothing to plan.') };
   }
 
   async steps(title: string, details: string): Promise<string[]> {
@@ -192,10 +193,10 @@ export class Planner {
   }
 
   /** From a sentence to a filled-in form. */
-  async quick(sentence: string): Promise<QuickEntry> {
+  async quick(sentence: string): Promise<Understood> {
     const now = new Date();
     const { value: v } = await this.#ai.run({ purpose: 'triage', system: quickSystem(), user: `Now it is ${now.toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' })} (${local(now.getTime())}).\n\nSentence: ${sentence}`, schema: quickSchema, validate: quickShape });
-    const title = short(v.title) || short(sentence), task = (): QuickEntry => ({ kind: 'task', title, start: '', end: '', allDay: false, location: '', attendees: [], due: real(v.due) ? v.due.slice(0, 10) : real(v.start) ? v.start.slice(0, 10) : null });
+    const title = short(v.title) || short(sentence), task = (): Understood => ({ kind: 'task', title, notes: v.notes.trim().slice(0, 2_000), priority: v.important ? 'high' : 'normal', due: real(v.due) ? v.due.slice(0, 10) : real(v.start) ? v.start.slice(0, 10) : null });
     if (v.kind === 'task' || !real(v.start)) return task();
     const allDay = v.start.length === 10, last = real(v.end) && v.end.length === v.start.length && v.end >= v.start ? v.end : '';
     // A whole day ends on the next one; without an end an appointment takes an hour.
@@ -206,6 +207,6 @@ export class Planner {
       const found = name.length > 1 ? this.#pim.contacts().filter((c) => c.email && ` ${c.name.toLowerCase()} `.includes(` ${name.toLowerCase()} `)) : [];
       return found.length === 1 ? [{ name: found[0]!.name, address: found[0]!.email }] : [];
     });
-    return { kind: 'event', title, start: v.start, end, allDay, location: short(v.location), attendees, due: null };
+    return { kind: 'event', title, start: v.start, end, allDay, location: short(v.location), rrule: RULES[v.repeat], attendees };
   }
 }
