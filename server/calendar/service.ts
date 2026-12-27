@@ -16,6 +16,8 @@ import { startTime, usableRule } from './recur.ts';
 import { addLocal, localDiff, localToUtc, utcToLocal, validTz } from './time.ts';
 
 const DAY = 86_400_000;
+/** How long the list of coming reminders is used. */
+const UPCOMING = 15 * 60_000;
 /** Subscribed calendars: how often they are read, and how much of them is taken. */
 const FEED_EVERY = 3 * 3_600_000, FEED_RETRY = 6 * 3_600_000, FEED_PAST = 400 * DAY, FEED_EVENTS = 5_000, FEED_SERIES = 500;
 const REMOTE_PAST = 60 * DAY, REMOTE_FUTURE = 400 * DAY;
@@ -36,7 +38,12 @@ export class CalendarService {
   /** Replaced in tests. */
   feeds: FeedOptions = {};
   #loading = new Set<number>();
-  constructor(db: Db, mail: MailService, outbox: Outbox, bus: EventBus) { this.#db = db; this.#mail = mail; this.#outbox = outbox; this.#bus = bus; }
+  /** What may need a reminder soon. Looked up again after every change, and now and then because time goes on. */
+  #upcoming: { until: number; events: CalendarOccurrence[] } | null = null;
+  constructor(db: Db, mail: MailService, outbox: Outbox, bus: EventBus) {
+    this.#db = db; this.#mail = mail; this.#outbox = outbox; this.#bus = bus;
+    bus.subscribe((e) => { if (e.type === 'calendar' || e.type === 'accounts') this.#upcoming = null; });
+  }
 
   // ---- reading ----
   /** `own`: only calendars that say something about the user's time, not those others share or publish. */
@@ -89,6 +96,8 @@ export class CalendarService {
     const out: CalendarOccurrence[] = [];
     const skip = new Set(JSON.parse(r.exdates) as string[]);
     const length = localDiff(r.start_local, r.end_local);
+    // Working out the time zone is expensive, so dates that are long over by any clock are passed by. All of this only compares text.
+    const early = new Date(Math.max(from - length - 2 * DAY, 0)).toISOString().slice(0, r.all_day ? 10 : 16);
     let found = false;
     try {
       // UNTIL is given in UTC but compared in wall clock time here.
@@ -101,7 +110,9 @@ export class CalendarService {
         const t = it.next();
         if (!t) break;
         found = true;
+        if (t.year < Number(early.slice(0, 4))) continue;
         const local = r.all_day ? t.toString().slice(0, 10) : t.toString().slice(0, 16);
+        if (local < early) continue;
         const start = this.#toUtc(local, r);
         if (start >= to) break;
         const end = r.all_day ? start + length : this.#toUtc(addLocal(local, length), r);
@@ -615,11 +626,13 @@ export class CalendarService {
   // ---- reminders ----
   checkReminders() {
     const now = Date.now();
-    for (const e of this.list(now - DAY, now + 15 * DAY, true)) {
-      if (e.reminderMinutes === null || e.myStatus === 'declined') continue;
+    if (!this.#upcoming || this.#upcoming.until < now || this.#upcoming.until > now + UPCOMING) {
+      this.#upcoming = { until: now + UPCOMING, events: this.list(now - DAY, now + 15 * DAY, true).filter((e) => e.reminderMinutes !== null && e.myStatus !== 'declined') };
+    }
+    for (const e of this.#upcoming.events) {
       // All-day events are stored as UTC days; remind relative to midnight of the user's day.
       const start = e.allDay ? new Date(`${new Date(e.start).toISOString().slice(0, 10)}T00:00:00`).getTime() : e.start;
-      const due = start - e.reminderMinutes * 60_000;
+      const due = start - e.reminderMinutes! * 60_000;
       if (due > now || start < now - 10 * 60_000) continue;
       if (!this.#db.run('INSERT OR IGNORE INTO reminders_shown VALUES (?, ?)', `${e.eventId}:${e.start}`, now).changes) continue;
       this.#bus.emit({ type: 'notify', kind: 'reminder', title: e.title || t('(No title)'), body: `${this.#when(e.start, e.end, e.allDay, Intl.DateTimeFormat().resolvedOptions().timeZone)}${e.location ? ` · ${e.location}` : ''}` });

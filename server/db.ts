@@ -173,6 +173,20 @@ const MIGRATIONS = [
   `,
 ];
 
+/**
+ * Checked at every start, so new ones need no migration; one that changes needs a new name. Mail rows are large, and whatever has to read them all blocks
+ * the program: lists, counters and the search for a conversation must get by with an index.
+ */
+const INDEXES = `
+  CREATE INDEX IF NOT EXISTS messages_list ON messages (folder_id, date DESC, account_id, thread_id, snoozed_until, seen, flagged, has_attachments, bulk, from_addr, pinned);
+  DROP INDEX IF EXISTS messages_folder;
+  CREATE INDEX IF NOT EXISTS messages_reply ON messages (account_id, in_reply_to) WHERE in_reply_to <> '';
+  CREATE INDEX IF NOT EXISTS messages_snoozed ON messages (snoozed_until) WHERE snoozed_until IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS messages_flagged ON messages (folder_id) WHERE flagged = 1;
+  CREATE INDEX IF NOT EXISTS messages_unsorted ON messages (id) WHERE bulk IS NULL;
+  CREATE INDEX IF NOT EXISTS tasks_message ON tasks (message_id) WHERE message_id IS NOT NULL;
+`;
+
 export type Row = Record<string, any>;
 
 /** Thin convenience layer over node:sqlite. */
@@ -194,11 +208,16 @@ export class Db {
     for (let v = user_version; v < MIGRATIONS.length; v++) {
       this.tx(() => { this.raw.exec(MIGRATIONS[v]!); this.raw.exec(`PRAGMA user_version = ${v + 1}`); });
     }
+    this.raw.exec(INDEXES);
   }
 
   #stmt(sql: string) {
     let s = this.#cache.get(sql);
-    if (!s) this.#cache.set(sql, (s = this.raw.prepare(sql)));
+    if (!s) {
+      // Lists of different lengths make different statements, so the oldest have to go at some point.
+      if (this.#cache.size >= 400) this.#cache.delete(this.#cache.keys().next().value!);
+      this.#cache.set(sql, (s = this.raw.prepare(sql)));
+    }
     return s;
   }
   all(sql: string, ...args: SQLInputValue[]): Row[] { return this.#stmt(sql).all(...args) as Row[]; }
