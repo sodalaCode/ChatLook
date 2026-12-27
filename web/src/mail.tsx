@@ -6,7 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Dr
 import { isRtl, locale, t } from '../../shared/i18n.ts';
 import { splitSignature } from '../../shared/signature.ts';
 import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
-import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when, mainAccount } from './api.ts';
+import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when, mainAccount, openWindow, type Left } from './api.ts';
 import { useApp } from './app.tsx';
 import { Gather } from './gather.tsx';
 import { Digest } from './notes.tsx';
@@ -223,6 +223,20 @@ export function MailPage() {
 }
 
 /** Several messages at once: a pile instead of the one that happened to be open. */
+/** One message in a window of its own. It closes when the message has gone elsewhere. */
+export function MailWindow({ id }: { id: number }) {
+  const ui = useUi();
+  const leave = () => { if (!document.querySelector('.compose')) window.close(); };
+  const act = async (rows: MessageSummary[], action: Action, done?: string) => {
+    if (!LEAVES.includes(action.type)) return void await change(ui, idsOf(rows), action, done);
+    const r = await ui.attempt(api<{ undo: number | null }>('POST', '/messages/actions', { ids: idsOf(rows), action }));
+    if (!r) return;
+    const tell = new BroadcastChannel('left');
+    tell.postMessage({ done: done ?? '', undo: r.undo } satisfies Left); tell.close(); leave();
+  };
+  return <main className="page alone"><section className="read-pane" aria-label={t('Message')}><Reader id={id} act={act} summary={undefined} onBack={leave} actions={(m) => <RowActions full={m} onGone={leave} rows={[{ ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} /></section></main>;
+}
+
 function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void>; onClear: () => void }) {
   return (
     <div className="several">
@@ -421,7 +435,7 @@ const Row = memo(function Row({ r, words, on, marked, folders, categories: all, 
   const status = r.ai?.status;
   return (
     <div id={`m${r.id}`} role="option" aria-selected={on || marked} tabIndex={0} draggable onDragStart={(e) => hand.current.drag(r, e)} className={`row faced${on ? ' on' : ''}${marked ? ' marked' : ''}${r.threadUnread ? ' unread' : ''}`}
-      onClick={onOpen} onKeyDown={(e: KeyEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(e); } }}>
+      onClick={onOpen} onDoubleClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) openWindow(r.id); }} onKeyDown={(e: KeyEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(e); } }}>
       <Avatar name={sent ? r.to[0]?.name ?? '' : r.from.name} address={sent ? r.to[0]?.address ?? '' : r.from.address} />
       <div className="row-main">
       <div className="row-1"><span className="who"><Marked text={who} words={words} />{r.threadCount > 1 && <i>{r.threadCount}</i>}</span>
@@ -438,7 +452,7 @@ const Row = memo(function Row({ r, words, on, marked, folders, categories: all, 
         </div>
       )}
       </div>
-      <div className="row-hover" onClick={(e) => e.stopPropagation()}>
+      <div className="row-hover" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
         <IconButton label={t('Archive')} tabIndex={-1} onClick={() => void act([r], { type: 'archive' }, t('Archived'))}><Archive size={15} /></IconButton>
         <IconButton label={t('Delete')} tabIndex={-1} onClick={() => void act([r], { type: 'delete' }, t('Deleted'))}><Trash2 size={15} /></IconButton>
       </div>

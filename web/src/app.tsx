@@ -2,10 +2,10 @@ import { BookOpen, CalendarDays, CheckSquare, Mail, MessageCircleQuestion, Setti
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
-import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot, useGet } from './api.ts';
+import { api, emptyMail, escapeHtml, listen, mainAccount, parseAddresses, refresh, useBoot, useGet, type Left } from './api.ts';
 import type { ComposeState } from './compose.tsx';
 import { TitleBar } from './frame.tsx';
-import { MailPage } from './mail.tsx';
+import { MailPage, MailWindow } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
 import { Find } from './palette.tsx';
 import { Button, Dialog, Guard, useUi } from './ui.tsx';
@@ -40,6 +40,8 @@ export interface AppState {
 const Context = createContext<AppState>(null as never);
 export const useApp = () => useContext(Context);
 
+/** The message this window belongs to, if it is not the main one. */
+export const alone = (): number | null => Number(/^#\/?message\/(\d+)$/.exec(location.hash)?.[1]) || null;
 function readHash(): { page: Page; detail: string } {
   const [page = '', ...detail] = location.hash.replace(/^#\/?/, '').split('/');
   return { page: PAGES.find(([p]) => p === page)?.[0] ?? 'mail', detail: decodeURIComponent(detail.join('/')) };
@@ -72,7 +74,7 @@ export function App() {
     const read = () => {
       const mailto = /^#\/?compose\?mailto=(.+)$/.exec(location.hash)?.[1];
       if (mailto) {
-        const account = bootRef.current?.accounts[0];
+        const account = bootRef.current?.accounts.length ? mainAccount(bootRef.current) : undefined;
         history.replaceState(null, '', '#/mail');
         try { if (account) openCompose(fromMailto(decodeURIComponent(mailto), emptyMail(account.id, account.signature))); } catch { /* not a valid address */ }
       }
@@ -84,6 +86,7 @@ export function App() {
   }, [loaded, openCompose]);
 
   useEffect(() => listen((n) => {
+    if (alone()) return; // the main window tells it
     const open = n.messageId ? () => { want(n.messageId!); go('mail'); window.focus(); } : undefined;
     if ('Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
       const note = new Notification(n.title, { body: n.body, silent: n.kind === 'ai' });
@@ -97,10 +100,21 @@ export function App() {
   const newer = update?.version ?? null;
   useEffect(() => {
     // Once per version; after that the mark on "Settings" is reminder enough.
-    if (!loaded || !newer || localStorage.getItem('update') === newer) return;
+    if (!loaded || !newer || alone() || localStorage.getItem('update') === newer) return;
     localStorage.setItem('update', newer);
     ui.toast(t('ChatLook {version} is available.', { version: newer }), { ms: 15_000, action: { label: t('View'), run: () => go('settings', 'general') } });
   }, [loaded, newer, go, ui]);
+
+  useEffect(() => {
+    if (alone()) return;
+    const channel = new BroadcastChannel('left');
+    channel.onmessage = (e: MessageEvent<Left>) => {
+      const { done, undo } = e.data, seen = () => refresh('list', 'boot', 'thread', 'today');
+      seen();
+      if (done) ui.toast(done, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(seen) } } : {});
+    };
+    return () => channel.close();
+  }, [ui]);
 
   const theme = boot?.settings.theme ?? 'system';
   const accent = boot?.settings.accent ?? 'plum';
@@ -137,6 +151,12 @@ export function App() {
   const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, check, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, check, wanted, query]);
   if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
   if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Welcome /></div></Context.Provider>;
+  const over = <>
+        {compose && <Guard key={compose.key} onFail={(e) => { setCompose(null); void ui.attempt(Promise.reject(e)); }}><Suspense><Compose state={compose} onClose={() => setCompose(null)} /></Suspense></Guard>}
+        {found && <Dialog title={found.sending ? t('Before you send') : t('What stands out')} onClose={() => found.decide(false)} footer={found.sending ? <><Button onClick={() => found.decide(true)}>{t('Send anyway')}</Button><Button kind="main" onClick={() => found.decide(false)}>{t('Keep editing')}</Button></> : <Button kind="main" onClick={() => found.decide(false)}>{t('OK')}</Button>}>
+          <ul className="problems">{found.problems.map((x) => <li key={x} dir="auto">{x}</li>)}</ul></Dialog>}
+  </>, only = alone();
+  if (only) return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Guard><MailWindow id={only} /></Guard>{over}</div></Context.Provider>;
   return (
     <Context.Provider value={state}>
       <div className="app" key={boot.language}>
@@ -162,9 +182,7 @@ export function App() {
           {route.page === 'knowledge' && <KnowledgePage />}
           {route.page === 'settings' && <SettingsPage />}
         </Suspense></Guard>
-        {compose && <Guard key={compose.key} onFail={(e) => { setCompose(null); void ui.attempt(Promise.reject(e)); }}><Suspense><Compose state={compose} onClose={() => setCompose(null)} /></Suspense></Guard>}
-        {found && <Dialog title={found.sending ? t('Before you send') : t('What stands out')} onClose={() => found.decide(false)} footer={found.sending ? <><Button onClick={() => found.decide(true)}>{t('Send anyway')}</Button><Button kind="main" onClick={() => found.decide(false)}>{t('Keep editing')}</Button></> : <Button kind="main" onClick={() => found.decide(false)}>{t('OK')}</Button>}>
-          <ul className="problems">{found.problems.map((x) => <li key={x} dir="auto">{x}</li>)}</ul></Dialog>}
+        {over}
       </div>
     </Context.Provider>
   );

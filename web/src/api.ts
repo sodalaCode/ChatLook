@@ -137,5 +137,9 @@ export async function change(ui: UiState, ids: number[], action: object, done?: 
   seen();
   return !!r;
 }
+/** A message in a window of its own, one window per message. */
+export const openWindow = (id: number): void => { if (!window.open(`/#/message/${id}`, `message-${id}`, 'popup,width=960,height=760')) location.hash = '#/mail'; };
+/** What a window of its own did before it closed; the main window offers to undo it. */
+export interface Left { done: string; undo: number | null }
 /** Everything the rows of a list stand for. Not more: what a filter or the other half of the inbox hides is not touched, either. */
 export const idsOf = (rows: MessageSummary[]): number[] => [...new Set(rows.flatMap((r) => r.threadIds ?? [r.id]))];
