@@ -63,9 +63,9 @@ export default function CalendarPage() {
         <Button onClick={() => setDay(midnight(new Date()))}>{t('Today')}</Button>
         <div className="pair"><IconButton label={t('Back')} onClick={() => move(-1)}><ChevronLeft size={19} /></IconButton><IconButton label={t('Continue')} onClick={() => move(1)}><ChevronRight size={19} /></IconButton></div>
         <h1>{head}{view !== 'month' && <small>{t('Week {n}', { n: isoWeek(days[0]!) })}</small>}</h1>
-        <div className="segments push" role="group" aria-label={t('View mode')}>{([['day', t('Day')], ['work', t('Work week')], ['week', t('Week')], ['month', t('Month')]] as const).map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
+        <div className="tools push"><div className="segments" role="group" aria-label={t('View mode')}>{([['day', t('Day')], ['work', t('Work week')], ['week', t('Week')], ['month', t('Month')]] as const).map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
         <IconButton label={t('Import ICS file')} onClick={() => file.current?.click()}><Upload size={17} /></IconButton>
-        <a className="icon-btn" href="/api/calendar.ics" download aria-label={t('Export as ICS')} title={t('Export as ICS')}><Download size={17} /></a>
+        <a className="icon-btn" href="/api/calendar.ics" download aria-label={t('Export as ICS')} title={t('Export as ICS')}><Download size={17} /></a></div>
         <input ref={file} type="file" accept=".ics,text/calendar" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const r = await ui.attempt(f.text().then((ics) => api<{ imported: number }>('POST', '/calendar/import', { ics }))); if (r) ui.toast(t('Events imported: {n}', { n: r.imported })); }} />
       </header>
       <div className="legend">
