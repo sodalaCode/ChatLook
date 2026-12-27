@@ -365,7 +365,7 @@ test('a line of the list stands only for what it shows', async () => {
 
 test('an ignored conversation stays ignored after the trash is emptied', () => {
   const db = new Db(':memory:'), store = new MailStore(db);
-  const account = db.run(`INSERT INTO accounts (kind, email, name, config) VALUES ('demo', 'a@x.test', '', '{}')`).id;
+  const account = db.run(`INSERT INTO accounts (kind, auth, email, name, config) VALUES ('demo', '', 'a@x.test', '', '{}')`).id;
   store.updateFolders(account, [{ remoteId: 'in', parentRemoteId: null, name: 'Inbox', path: 'Inbox', role: 'inbox' }]);
   const inbox = store.folderByRole(account, 'inbox')!.id as number;
   const put = (n: number, inReplyTo = '') => store.upsert(account, inbox, { remoteId: `r${n}`, messageId: `<i${n}@x>`, inReplyTo, references: [], from: { name: '', address: 'a@x.test' }, to: [], cc: [], bcc: [], replyTo: [], subject: 'S', date: n, text: 't', html: null, seen: false, flagged: false, answered: false, importance: 'normal', attachments: [], ics: null, headers: {} } as any)!;
