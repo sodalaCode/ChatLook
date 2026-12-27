@@ -398,3 +398,38 @@ test('sorting with the AI only suggests, and only what exists; writing on starts
     const n = t.ai.requests.length; await assert.rejects(t.api('POST', '/continue', { payload: { ...payload, encrypt: true }, before: 'x' })); assert.equal(t.ai.requests.length, n);
   } finally { await t.stop(); }
 });
+
+test('slips with names, Bcc and the AI, replies from another address', async () => {
+  const t = await demo(() => ({ json: { reply: 'Hello', openQuestions: [], sources: [], confidence: 'high', needsReply: true } }));
+  try {
+    const account = (await t.boot()).accounts[0]!, person = (name: string) => ({ name, address: `${name.split(' ')[0]!.toLowerCase()}@a.example` });
+    const payload = { accountId: account.id, mode: 'new', to: [person('Anna Arndt'), person('Bert Berg')], cc: [], bcc: [], subject: 'Hi', html: '<p>Dear Anna Arndt,</p>', attachments: [], relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], importance: 'normal', requestReadReceipt: false };
+    const found = async (more: object) => (await t.api('POST', '/check', { payload: { ...payload, ...more }, ai: false })).problems.join('\n') as string;
+    assert.match(await found({ separately: true }), /names Anna Arndt/); assert.doesNotMatch(await found({}), /names Anna/);
+    assert.match(await found({ html: '<p>Dear {name},</p>' }), /\{name\}/); assert.doesNotMatch(await found({ html: '<p>Dear {name},</p>', separately: true }), /placeholder/);
+    const knows = (await t.api<MessageSummary[]>('GET', '/messages?view=inbox')).find((m) => /^Question/.test(m.subject))!, n = t.ai.requests.length;
+    await t.api('POST', '/ai/compose', { accountId: account.id, prompt: 'Write a greeting', current: '', relatedMessageId: null, recipients: ['new@a.example'], hidden: [knows.from.address] }).catch(() => {});
+    assert.ok(t.ai.requests.length > n); assert.doesNotMatch(JSON.stringify(t.ai.requests.slice(n)), new RegExp(knows.from.address));
+  } finally { await t.stop(); }
+});
+
+test('people who are nearly always written to together', async () => {
+  const t = await demo(() => ({ json: {} }));
+  try {
+    const account = (await t.boot()).accounts[0]!, sent = (await t.boot()).folders.find((f) => f.role === 'sent')!, a = (n: string) => ({ name: n, address: `${n}@t.example` });
+    const put = (n: number, to: object[]) => t.sql(`INSERT INTO messages (account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, seen, flagged, answered, importance, has_attachments, headers) VALUES (?, ?, ?, ?, '', '', ?, '', ?, ?, '[]', '[]', '[]', 'x', ?, '', '', 1, 0, 0, 'normal', 0, '{}')`, account.id, sent.id, `tg${n}`, `<tg${n}@x>`, `tg${n}`, account.email, JSON.stringify(to), Date.now() - n * 1000);
+    [[a('ann'), a('ben')], [a('ann'), a('ben'), a('cid')], [a('ann'), a('ben'), { name: '', address: account.email }], [a('ann')]].forEach((to, n) => put(n, to));
+    const ask = async (...to: string[]) => (await t.api('POST', '/together', { accountId: account.id, to })).map((x: { name: string }) => x.name);
+    assert.deepEqual(await ask('Ann@t.example'), ['ben']); assert.deepEqual(await ask('ann@t.example', 'ben@t.example'), []); assert.deepEqual(await ask('cid@t.example'), []);
+  } finally { await t.stop(); }
+});
+
+test('the most important first', async () => {
+  const t = await demo(() => ({ json: {} }));
+  try {
+    const rank = (m: MessageSummary) => (m.flagged ? 0 : m.answered ? 2 : m.importance === 'high' ? 0 : m.ai && m.ai.status !== 'skipped' ? { high: 0, normal: 1, low: 2 }[m.ai.priority ?? 'normal'] : 1);
+    const list = await t.api<MessageSummary[]>('GET', '/messages?view=inbox&sort=important'), ranks = list.map(rank);
+    assert.equal(list.length, (await t.api<MessageSummary[]>('GET', '/messages?view=inbox')).length);
+    assert.deepEqual(ranks, [...ranks].sort()); assert.ok(new Set(ranks).size > 1);
+  } finally { await t.stop(); }
+});

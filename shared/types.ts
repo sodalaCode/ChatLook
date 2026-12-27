@@ -363,6 +363,7 @@ export interface Settings {
   mcpServers: McpServer[];
   aiAboutMe: string;               // role, company …
   aiStyle: string;                 // tone and rules
+  aiImportant: string;             // what counts as important, in the user's own words
   aiLearnedStyle: string;          // how the user writes, taken from their sent mail
   aiCheckSending: boolean;         // let the AI read every mail once more before it goes out
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider

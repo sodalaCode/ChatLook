@@ -91,7 +91,7 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
   /** The same message once more, as if it had just been written. */
   const again = async () => {
     const files = await ui.attempt(Promise.all(m.attachments.filter((a) => !a.inline).map(async (a) => { const r = await fetch(`/api/attachments/${a.id}`); if (!r.ok) throw new Error(t('The file could not be read.')); return { filename: a.filename, contentType: a.contentType, contentBase64: await readBase64(await r.blob()) }; })));
-    if (files) compose({ ...emptyMail(account.id), to: m.to, cc: m.cc, subject: m.subject, html: textToHtml(m.text), attachments: files } satisfies ComposePayload);
+    if (files) compose({ ...emptyMail(account.id), from: account.aliases.find((a) => a.address.toLowerCase() === m.from.address.toLowerCase())?.address ?? null, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: textToHtml(m.text), attachments: files } satisfies ComposePayload);
   };
   const reading = window.speechSynthesis?.speaking;
   return <>

@@ -27,7 +27,7 @@ export type MessageQuery = {
   folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai' | 'important'; categoryId?: number;
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
   /** One half of the inbox. */
-  part?: 'focused' | 'other'; sort?: 'newest' | 'oldest' | 'from' | 'subject';
+  part?: 'focused' | 'other'; sort?: 'newest' | 'oldest' | 'important' | 'from' | 'subject';
   /** One line per message instead of one per conversation. */
   single?: boolean;
 };
@@ -38,13 +38,18 @@ export type MessageQuery = {
  */
 export const OTHER = `(CASE COALESCE((SELECT s.list FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list IN ('focused', 'other') ORDER BY s.address LIKE '@%' LIMIT 1), '') WHEN 'focused' THEN 0 WHEN 'other' THEN 1
   ELSE CASE WHEN m.flagged THEN 0 ELSE COALESCE((SELECT CASE WHEN ai.priority = 'high' OR ai.status = 'ready' THEN 0 WHEN ai.priority = 'low' THEN 1 END FROM ai WHERE ai.message_id = m.id), m.bulk, 0) END END)`;
-const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
+/** What the AI found out while sorting the mail in, and what is marked anyway. What is answered can wait. The list says the same in `rankOf`. */
+const RANK = `CASE WHEN m.flagged = 1 THEN 0 WHEN m.answered = 1 THEN 2 WHEN m.importance = 'high' THEN 0 ELSE COALESCE((SELECT CASE ai.priority WHEN 'high' THEN 0 WHEN 'low' THEN 2 END FROM ai WHERE ai.message_id = m.id AND ai.status <> 'skipped'), 1) END`;
+const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', important: 'rank, date DESC, id DESC', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
 const TYPES: Record<string, string> = { pdf: '%.pdf', word: '%.doc%|%.odt|%.rtf', table: '%.xls%|%.csv|%.ods', slides: '%.ppt%|%.odp', image: '%.png|%.jp%g|%.gif|%.webp|%.heic|%.svg|%.tif%' };
 
 /** Drafts that are not (yet) in the drafts folder; the others are found there. */
 export const UNSEEN_DRAFT = `NOT EXISTS (SELECT 1 FROM folders f CROSS JOIN messages m ON m.folder_id = f.id AND m.remote_id = d.remote_id WHERE f.account_id = d.account_id AND f.role = 'drafts')`;
 /** What a line in a list needs. Without the text, which would make long lists slow. */
 const SUMMARY = 'id, account_id, folder_id, thread_id, from_name, from_addr, to_json, subject, date, snippet, seen, flagged, answered, has_attachments, importance, snoozed_until, flag_due';
+
+/** The next number that no row ever had. */
+const unused = (table: 'messages' | 'attachments') => `(SELECT MAX(IFNULL((SELECT MAX(id) FROM ${table}), 0), IFNULL((SELECT id FROM used_ids WHERE kind = '${table}'), 0)) + 1)`;
 
 export class MailStore {
   #db: Db;
@@ -132,16 +137,17 @@ export class MailStore {
         id = existing.id;
         this.#db.run(`UPDATE messages SET from_name=?, from_addr=?, to_json=?, cc_json=?, bcc_json=?, reply_to_json=?, subject=?, date=?,
           snippet=?, text=?, html=?, seen=?, flagged=?, answered=?, importance=?, has_attachments=?, ics=?, headers=?, bulk=? WHERE id=?`, ...values, id);
-        this.#db.run('DELETE FROM attachments WHERE message_id = ?', id);
         this.#db.run('DELETE FROM messages_fts WHERE rowid = ?', id);
       } else {
-        id = this.#db.run(`INSERT INTO messages (from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, html,
+        id = this.#db.run(`INSERT INTO messages (id, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, html,
           seen, flagged, answered, importance, has_attachments, ics, headers, bulk, account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id)
-          VALUES (${Array(26).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
+          VALUES (${unused('messages')}, ${Array(26).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
       }
-      for (const a of m.attachments) {
-        this.#db.run('INSERT INTO attachments (message_id, remote_id, filename, content_type, size, inline) VALUES (?, ?, ?, ?, ?, ?)',
-          id, a.remoteId, a.filename, a.contentType, a.size, Number(a.inline));
+      // Files keep their numbers as long as they are the same: a message that waits to be forwarded refers to them.
+      const files = m.attachments.map((a) => [a.remoteId, a.filename, a.contentType, a.size, Number(a.inline)]);
+      if (!existing || JSON.stringify(files) !== JSON.stringify(this.#db.all('SELECT remote_id, filename, content_type, size, inline FROM attachments WHERE message_id = ? ORDER BY id', id).map((a) => Object.values(a)))) {
+        if (existing) this.#db.run('DELETE FROM attachments WHERE message_id = ?', id);
+        for (const a of files) this.#db.run(`INSERT INTO attachments (id, message_id, remote_id, filename, content_type, size, inline) VALUES (${unused('attachments')}, ?, ?, ?, ?, ?, ?)`, id, ...a);
       }
       const people = [...m.to, ...m.cc].map((a) => `${a.name} ${a.address}`).join(' ');
       this.#db.run('INSERT INTO messages_fts (rowid, subject, sender, recipients, body) VALUES (?, ?, ?, ?, ?)', id, m.subject, `${m.from.name} ${m.from.address}`, people, m.text);
@@ -224,7 +230,7 @@ export class MailStore {
     // The numbers of a conversation are collected for the lines that are shown only: in the first step, a long one would be put together once for each of its messages.
     const rows = this.#db.all(`
       WITH hits AS MATERIALIZED (
-        SELECT m.id, m.date, m.account_id, m.thread_id, m.folder_id${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
+        SELECT m.id, m.date, m.account_id, m.thread_id, m.folder_id${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : sort === 'important' ? `, ${RANK} AS rank` : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
           COUNT(*) OVER (PARTITION BY ${group}) AS thread_count,
           SUM(m.seen = 0) OVER (PARTITION BY ${group}) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY ${group}) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}

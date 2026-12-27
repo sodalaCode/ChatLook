@@ -55,7 +55,7 @@ const occurrence = z.object({ scope: z.enum(['occurrence', 'series']), occurrenc
 
 const composeShape = z.object({
   accountId: id, from: line.nullish(), mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
-  subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), separately: z.boolean().optional(), forwardAttachmentIds: z.array(id),
+  subject: line, html: z.string().max(36_000_000 /* 25 MB of pictures */), relatedMessageId: nullableId, includeQuote: z.boolean(), separately: z.boolean().optional(), forwardAttachmentIds: z.array(id),
   attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(), remindDays: z.number().int().min(1).max(365).nullish(),
   sign: z.boolean().optional(), encrypt: z.boolean().optional(),
 });
@@ -84,7 +84,7 @@ const ruleShape = z.object({
 const settingsShape = z.object({
   aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
   claudeTools: z.array(line), mcpServers: z.array(z.object({ id: z.string().regex(/^[a-z0-9]{1,20}$/), label: line, url: line, enabled: z.boolean(), allowedTools: z.array(line) })),
-  aiAboutMe: text, aiStyle: text, aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiBriefAt: z.string().regex(/^(\d{2}:\d{2})?$/), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
+  aiAboutMe: text, aiStyle: text, aiImportant: z.string().max(2_000), aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiBriefAt: z.string().regex(/^(\d{2}:\d{2})?$/), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), accent: z.enum(ACCENTS), mailFont: z.custom<MailFont>((x) => typeof x === 'string' && isMailFont(x)), mailSize: z.number().refine((n) => (MAIL_SIZES as readonly number[]).includes(n)), readingPane: z.enum(['right', 'bottom', 'off']), compactList: z.boolean(), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
   markRead: z.enum(['now', 'delay', 'never']), afterMove: z.enum(['next', 'list']), defaultAccount: nullableId, conversations: z.boolean(), focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
@@ -123,7 +123,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/messages', (req) => mail.store.list({ single: !settings.get().conversations, ...z.object({
     folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai', 'important']).optional(), categoryId: id.optional(),
     filter: z.enum(['unread', 'flagged', 'attachments', 'ai']).optional(), q: line.optional(), before: z.coerce.number().optional(), limit: z.coerce.number().int().min(1).optional(),
-    part: z.enum(['focused', 'other']).optional(), sort: z.enum(['newest', 'oldest', 'from', 'subject']).optional(),
+    part: z.enum(['focused', 'other']).optional(), sort: z.enum(['newest', 'oldest', 'important', 'from', 'subject']).optional(),
   }).parse(req.query) }));
   app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
   app.get('/api/messages/:id/thread', (req) => (settings.get().conversations ? mail.store.thread(params.parse(req.params).id) : [mail.store.row(params.parse(req.params).id)].filter((r) => !!r)).map((r) => mail.store.full(r, calendar.invite(r))));
@@ -433,8 +433,8 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.patch('/api/messages/:id/ai', (req) => { ai.edit(params.parse(req.params).id, z.object({ draft: text }).parse(req.body).draft); return ok; });
   app.delete('/api/messages/:id/ai', (req) => { ai.discard(params.parse(req.params).id); return ok; });
   app.post('/api/ai/compose', (req) => {
-    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(500).default([]), encrypt: z.boolean().default(false) }).parse(req.body);
-    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients, b.encrypt);
+    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(500).default([]), hidden: z.array(line).max(500).default([]), encrypt: z.boolean().default(false) }).parse(req.body);
+    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients, b.encrypt, b.hidden);
   });
   app.post('/api/ai/style', async () => { const aiLearnedStyle = await s.helper.style(); settings.update({ aiLearnedStyle }); bus.emit({ type: 'settings' }); return { style: aiLearnedStyle }; });
   app.get('/api/ask', () => assistant.chats());

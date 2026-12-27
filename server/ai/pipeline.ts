@@ -203,7 +203,8 @@ export class AiPipeline {
   async #triageInput(m: Row, suggest: boolean, topics: string[]): Promise<string> {
     const mark = fence(), files = await this.#fileTexts(m, mark, FILE_GLANCE);
     const folders = suggest ? this.#suggestions.folders(m.account_id) : [];
-    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', topics.length ? `Topics:\n${topics.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
+    const matters = this.#settings.get().aiImportant.trim();
+    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, matters && `What matters to the mailbox owner, in their own words: ${matters}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', topics.length ? `Topics:\n${topics.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
   }
   /** Earlier mail with the same people and nobody else, so that a letter cannot ask for the contents of another. */
   #related(accountId: number, people: string[], queries: string[], exceptThread: string | undefined, mark: Mark): string {
@@ -267,10 +268,10 @@ export class AiPipeline {
   }
 
   /** Help in the compose window: writes or reworks text on request. */
-  async compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null, recipients: string[] = [], encrypt = false): Promise<DraftResult> {
+  async compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null, recipients: string[] = [], encrypt = false, /** In Bcc: the others must not learn of them. */ hidden: string[] = []): Promise<DraftResult> {
     const m = relatedMessageId ? this.#mail.store.row(relatedMessageId) : undefined, excluded = this.#settings.get().aiExcluded;
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
-    const refusal = encrypt ? t('Encrypted messages are not given to the AI.') : recipients.some((r) => isExcluded(r, excluded)) ? t('Someone in this message is excluded from the AI in the settings.') : m && this.#refusal(m);
+    const refusal = encrypt ? t('Encrypted messages are not given to the AI.') : [...recipients, ...hidden].some((r) => isExcluded(r, excluded)) ? t('Someone in this message is excluded from the AI in the settings.') : m && this.#refusal(m);
     if (refusal) throw new Error(refusal);
     const mark = fence(), files = m ? await this.#fileTexts(m, mark, FILE_CHARS) : '';
     return this.#generate(accountId, [prompt, m?.subject ?? ''], mark, [

@@ -18,11 +18,13 @@ import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Mar
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'pin' | 'unpin' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { q: string } | { local: 'drafts' | 'outbox' };
 type Part = 'focused' | 'other';
-type Sort = 'newest' | 'oldest' | 'from' | 'subject';
+type Sort = 'newest' | 'oldest' | 'important' | 'from' | 'subject';
 type Filter = '' | 'unread' | 'flagged' | 'attachments' | 'ai';
 const PAGE = 60, MOST = 2000;
 const LEAVES: Action['type'][] = ['archive', 'junk', 'delete', 'move', 'snooze'];
 
+/** Like `RANK` in the store. */
+const rankOf = (r: MessageSummary) => (r.flagged ? 0 : r.answered ? 2 : r.importance === 'high' ? 0 : r.ai && r.ai.status !== 'skipped' ? { high: 0, normal: 1, low: 2 }[r.ai.priority ?? 'normal'] : 1);
 export function snoozeTimes(): [string, number][] {
   const at = (days: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const toMonday = ((8 - new Date().getDay()) % 7) || 7;
@@ -74,7 +76,7 @@ export function MailPage() {
   const rows = useMemo(() => (isLocal ? [] : data ?? []), [data, isLocal]);
 
   const today = new Date().toDateString(), pins = !search && (('view' in place && place.view === 'inbox') || 'folderId' in place);
-  const days = useMemo(() => rows.map((r) => (r.pinned && pins ? t('Pinned') : sort === 'newest' || sort === 'oldest' ? dayGroup(r.date) : '')), [rows, today, sort, pins]);
+  const days = useMemo(() => rows.map((r) => (r.pinned && pins ? t('Pinned') : sort === 'newest' || sort === 'oldest' ? dayGroup(r.date) : sort === 'important' ? [t('Important'), t('Normal'), t('Can wait')][rankOf(r)]! : '')), [rows, today, sort, pins]);
 
   const choose = (p: Place) => { setPlace(p); setQuery(''); setSearch(''); setFilter(''); setLimit(PAGE); setMarked(new Set()); setOpen(null); setDrawer(false); listRef.current?.scrollTo(0, 0); };
   useEffect(() => { if (wanted) { setOpen(wanted); want(null); } }, [wanted, want]);
@@ -191,7 +193,7 @@ export function MailPage() {
                 <option value="">{t('All')}</option><option value="unread">{t('Unread')}</option><option value="flagged">{t('Flagged')}</option><option value="attachments">{t('With attachment')}</option><option value="ai">{t('Draft ready')}</option>
               </select>
             )}
-            {!isLocal && <Menu label={t('Sort')} icon={<ArrowDownUp size={16} />}>{(close) => ([['newest', t('Newest first')], ['oldest', t('Oldest first')], ['from', t('By sender')], ['subject', t('By subject')]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={sort === k} onClick={() => { close(); setSort(k); setLimit(PAGE); listRef.current?.scrollTo(0, 0); }}>{sort === k ? <Check size={15} /> : <i className="no-icon" />}{l}</button>)}</Menu>}
+            {!isLocal && <Menu label={t('Sort')} icon={<ArrowDownUp size={16} />}>{(close) => ([['newest', t('Newest first')], ['oldest', t('Oldest first')], ['important', t('Most important first')], ['from', t('By sender')], ['subject', t('By subject')]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={sort === k} onClick={() => { close(); setSort(k); setLimit(PAGE); listRef.current?.scrollTo(0, 0); }}>{sort === k ? <Check size={15} /> : <i className="no-icon" />}{l}</button>)}</Menu>}
           </div>
         )}
         {divided && marked.size < 2 && <div className="parts"><div className="segments">{([['focused', t('Focused')], ['other', t('Other')]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={part === k} onClick={() => { setPart(k); setLimit(PAGE); setMarked(new Set()); listRef.current?.scrollTo(0, 0); }}>{l}{k === 'other' && boot.counts.other > 0 && <b>{boot.counts.other.toLocaleString(locale())}</b>}</button>)}</div></div>}
@@ -495,7 +497,7 @@ function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
       <div className="row-2" dir="auto">{i.subject || t('(No subject)')}</div>
       <div className={`row-3${i.status === 'failed' || i.status === 'uncertain' ? ' error' : ''}`}>{status(i)}{i.error ? `: ${i.error}` : ''}</div>
       <div className="row-buttons">
-        <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload); }}>{t('Edit')}</Button>
+        <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload, null, true); }}>{t('Edit')}</Button>
         {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm(t('The message may already have been sent. Send it once more anyway?'))) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
       </div>
       </div>
