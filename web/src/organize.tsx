@@ -7,7 +7,7 @@ import { useApp } from './app.tsx';
 import { languageOf } from './lang.ts';
 import type { Action } from './mail.tsx';
 import { note } from './notes.tsx';
-import { Avatar, Button, Check, Dialog, Field, useUi, type UiState } from './ui.tsx';
+import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState } from './ui.tsx';
 
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
 export type Asked = 'due' | 'snooze' | 'sender' | 'headers' | null;
@@ -99,11 +99,13 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     <hr />
     {ai && item(<Sparkles size={15} />, t('Summarize'), () => note(ui, `/messages/${m.id}/summary`))}
     {ai && item(<Languages size={15} />, t('Translate'), () => note(ui, `/messages/${m.id}/translate`))}
+    <MenuRest>
     {'speechSynthesis' in window && item(reading ? <VolumeX size={15} /> : <Volume2 size={15} />, reading ? t('Stop reading aloud') : t('Read aloud'), () => (reading ? speechSynthesis.cancel() : speak(m)))}
     {item(<Forward size={15} />, t('Forward as attachment'), attached)}
     {m.folderRole === 'sent' && item(<Send size={15} />, t('Send again …'), again)}
     <a href={`/api/messages/${m.id}/source`} download onClick={close}><Download size={15} />{t('Save as file')}</a>
     {item(<FileCode size={15} />, t('Show headers'), () => ask('headers'))}
+    </MenuRest>
   </>;
 }
 

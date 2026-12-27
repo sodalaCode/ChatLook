@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts';
-import { AlertTriangle, X, Paperclip } from 'lucide-react';
+import { AlertTriangle, ChevronDown, X, Paperclip } from 'lucide-react';
 import { Component, createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
@@ -113,6 +113,13 @@ export function Menu({ label, icon, children, text }: { label: string; icon: Rea
       {open && <div className="menu-list">{children(() => { if (byKey.current) ref.current?.querySelector('button')!.focus(); setOpen(false); })}</div>}
     </div>
   );
+}
+/** What is rarely needed waits behind one more click, so that the menu stays short. */
+export function MenuRest({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!open) return; ref.current?.scrollIntoView({ block: 'nearest' }); ref.current?.querySelector<HTMLElement>('button, a')?.focus(); }, [open]);
+  return open ? <div className="menu-rest" ref={ref}>{children}</div> : <button type="button" className="soft" onClick={() => setOpen(true)}><ChevronDown size={15} />{t('More …')}</button>;
 }
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return <div className="empty">{icon}<h3>{title}</h3>{children}</div>;
