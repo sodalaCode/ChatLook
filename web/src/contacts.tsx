@@ -1,4 +1,4 @@
-import { Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, Users } from 'lucide-react';
+import { AlignLeft, Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, UserRound, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Address, AiNote, CalendarOccurrence, Contact, ContactGroup, ContactInput, MessageSummary } from '../../shared/types.ts';
@@ -87,8 +87,8 @@ function GroupDialog({ value, onClose }: { value: Omit<ContactGroup, 'id'> & { i
   const [name, setName] = useState(value.name), [members, setMembers] = useState(value.members);
   return (
     <Dialog title={value.id ? t('Edit group') : t('New group')} onClose={onClose} footer={<Button kind="main" disabled={!name.trim()} onClick={async () => { if (await ui.attempt(api(value.id ? 'PUT' : 'POST', `/groups${value.id ? `/${value.id}` : ''}`, { name: name.trim(), members: members.map(({ name: n, address }) => ({ name: n, address })) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
-      <Field label={t('Name')}><input value={name} autoFocus onChange={(e) => setName(e.target.value)} /></Field>
-      <div className="field"><span>{t('Members')}</span><People label={t('Members')} placeholder={t('Name or email address')} value={members} onChange={setMembers} /></div>
+      <input className="headline" value={name} autoFocus={!name} placeholder={t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setName(e.target.value)} />
+      <div className="with-icon field"><Users size={18} /><People label={t('Members')} placeholder={t('Name or email address')} value={members} onChange={setMembers} /></div>
     </Dialog>
   );
 }
@@ -118,12 +118,17 @@ export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onCl
     const { id, ...input } = edit;
     if (await ui.attempt(api(id ? 'PUT' : 'POST', `/contacts${id ? `/${id}` : ''}`, { accountId: input.accountId, name: input.name, email: input.email, phone: input.phone, company: input.company, jobTitle: input.jobTitle, address: input.address, notes: input.notes, birthday: input.birthday ?? '' }), t('Saved'))) { refresh('contacts'); onSaved?.(); onClose(); }
   };
+  const line = (k: 'email' | 'phone' | 'company' | 'jobTitle' | 'address', label: string, type = 'text') => <input type={type} value={edit[k]} placeholder={label} aria-label={label} dir="auto" onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />;
   return (
     <Dialog title={edit.id ? t('Edit contact') : t('New contact')} onClose={onClose} footer={<Button kind="main" onClick={() => void save()}>{t('Save')}</Button>}>
-        <div className="two">{([['name', t('Name')], ['email', t('Email')], ['phone', t('Phone')], ['company', t('Company')], ['jobTitle', t('Job title')], ['address', t('Postal address')]] as const).map(([k, l], i) => <Field key={k} label={l}><input autoFocus={!i} type={k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></Field>)}</div>
-        <div className="two"><Field label={t('Birthday')}><input type="date" value={edit.birthday?.replace(/^--/, '2000-') ?? ''} onChange={(e) => setEdit({ ...edit, birthday: edit.birthday?.startsWith('--') && e.target.value ? `-${e.target.value.slice(4)}` : e.target.value })} /></Field>
-          {edit.birthday && <Check label={t('Year unknown')} checked={edit.birthday.startsWith('--')} onChange={(no) => setEdit({ ...edit, birthday: no ? `-${edit.birthday!.slice(4)}` : edit.birthday!.replace(/^--/, '2000-') })} />}</div>
-        <Field label={t('Notes')}><textarea rows={4} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
+        <div className="titled">{edit.name || edit.email ? <Avatar name={edit.name} address={edit.email} /> : <span className="avatar nobody" aria-hidden><UserRound size={20} /></span>}<input className="headline" value={edit.name} autoFocus={!edit.name} placeholder={t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
+        <div className="with-icon"><Mail size={18} />{line('email', t('Email'), 'email')}</div>
+        <div className="with-icon"><Phone size={18} />{line('phone', t('Phone'), 'tel')}</div>
+        <div className="with-icon"><Building2 size={18} /><div className="two">{line('company', t('Company'))}{line('jobTitle', t('Job title'))}</div></div>
+        <div className="with-icon"><MapPin size={18} />{line('address', t('Postal address'))}</div>
+        <div className="with-icon"><Cake size={18} /><div className="two"><Field label={t('Birthday')}><input type="date" value={edit.birthday?.replace(/^--/, '2000-') ?? ''} onChange={(e) => setEdit({ ...edit, birthday: edit.birthday?.startsWith('--') && e.target.value ? `-${e.target.value.slice(4)}` : e.target.value })} /></Field>
+          {edit.birthday && <Check label={t('Year unknown')} checked={edit.birthday.startsWith('--')} onChange={(no) => setEdit({ ...edit, birthday: no ? `-${edit.birthday!.slice(4)}` : edit.birthday!.replace(/^--/, '2000-') })} />}</div></div>
+        <div className="with-icon"><AlignLeft size={18} /><textarea rows={3} value={edit.notes} placeholder={t('Notes')} aria-label={t('Notes')} dir="auto" onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></div>
         {!edit.id && books.length > 0 && <Field label={t('Save in')}><select value={edit.accountId ?? ''} onChange={(e) => setEdit({ ...edit, accountId: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Only in ChatLook')}</option>{books.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
     </Dialog>
   );

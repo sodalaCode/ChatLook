@@ -670,7 +670,17 @@ form.seek input:not(:disabled, [hidden]) { padding: 6px 0; background: none; box
 .mentions b:last-child { flex: 1; max-width: none; text-align: start; }
 .alone .reader-head > .only-small:first-child { display: none; } .group small { text-wrap: pretty; }
 .together > span:first-child { width: auto; white-space: nowrap; } .together .buttons { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 0; } .together .btn { padding: 4px 11px; font-weight: 500; }
+:is(.settings, .with-icon) textarea { field-sizing: content; min-height: 60px; max-height: 40vh; resize: none; } .page section.group { gap: 0; }
+.titled { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; } .titled .avatar { width: 46px; height: 46px; font-size: 19px; }
+.with-icon .two > .field + .check { align-self: end; min-height: 38px; }
 .sheet-text table { width: 100%; } .sheet-text td { max-width: 320px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 a.btn { text-decoration: none; }
-:is(.settings, .with-icon) textarea { field-sizing: content; min-height: 60px; max-height: 40vh; resize: none; } .page section.group { gap: 0; }
+.files li > :is(a, button):not(.save) { flex: 0 1 auto; min-width: 0; max-width: none; } .files li > :is(svg, .soft, .save) { flex: none; } .files .soft { white-space: nowrap; }
+@container (max-width: 470px) {
+  .message .files li:has(> svg) { flex: 1 1 100%; flex-wrap: wrap; gap: 1px 8px; } .message .files li > svg ~ :is(a, button):not(.save) { flex: 1 1 calc(100% - 96px); text-align: start; } .message .files li > .soft + .save { margin-inline-start: 22px; } .message .files .save { padding-block: 2px; } .message .files .save + .save { margin-inline-start: 8px; }
+  .dock.slim > .icon-btn { order: 1; } .dock.slim > .btn { order: 2; }
+}
+.sheet-text .number { text-align: end; white-space: nowrap; }
+.avatar.nobody { background: var(--fill); color: var(--soft); } .dock.slim > span { unicode-bidi: plaintext; } [dir=rtl] .dock.slim > span { text-align: right; }
+[dir=rtl] :is(input, textarea)[dir=auto]:placeholder-shown { direction: rtl; }
 @page calendar { size: landscape; margin: 10mm; } @media print { .page.calendar { page: calendar; display: block; height: auto; overflow: visible; border: 0; box-shadow: none; background: #fff; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .calendar :is(.cal-side, .legend, .tools, .pair), .calendar > .page-head > .btn { display: none; } .calendar .month { height: 165mm; overflow: hidden; } .calendar .grid-wrap:has(.grid) { zoom: .54; } .calendar :is(.grid-wrap, .grid-scroll) { display: block; height: auto; overflow: visible; } .calendar .now { display: none; } }

@@ -5,7 +5,7 @@ import { t } from '../../shared/i18n.ts';
 import type { Address, Template } from '../../shared/types.ts';
 import { api, escapeHtml, refresh, useGet } from './api.ts';
 import { EXTENSIONS, RichField } from './editor.tsx';
-import { Button, Dialog, Field, IconButton, useUi } from './ui.tsx';
+import { Button, Dialog, IconButton, useUi } from './ui.tsx';
 
 export const useTemplates = () => useGet<Template[]>('templates', '/templates').data ?? [];
 /** “{name}” stands for the recipient; without one it becomes a gap that has to be filled in. */
@@ -19,7 +19,7 @@ export function TemplateDialog({ value, onClose }: { value: Omit<Template, 'id'>
   const save = async () => { if (await ui.attempt(api(value.id ? 'PUT' : 'POST', `/templates${value.id ? `/${value.id}` : ''}`, { name: name.trim(), html: editor!.getHTML() }), t('Saved'))) { refresh('templates'); onClose(); } };
   return (
     <Dialog title={value.id ? t('Edit template') : t('New template')} wide onClose={onClose} footer={<Button kind="main" disabled={!name.trim() || empty} onClick={() => void save()}>{t('Save')}</Button>}>
-      <Field label={t('Name')}><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t('e.g. directions')} /></Field>
+      <input className="headline" autoFocus={!name} value={name} placeholder={t('e.g. directions')} aria-label={t('Name')} dir="auto" onChange={(e) => setName(e.target.value)} />
       <RichField editor={editor} label={t('Text')} hint={t('{name} is replaced by the name of the recipient. A gap in square brackets, for example [date], reminds you before sending.', { name: '{name}' })} />
     </Dialog>
   );
