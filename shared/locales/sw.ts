@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Hujumuishwa mara nyingi',
   'Everyone gets a message of their own, but the text names {name}.': 'Kila mtu anapata ujumbe wake, lakini maandishi yanamtaja {name}.',
   'The message you are quoting no longer exists.': 'Ujumbe unaonukuu haupo tena.',
+  'Make pictures smaller': 'Punguza ukubwa wa picha',
 };
 export default texts;

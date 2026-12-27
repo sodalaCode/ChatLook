@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Ana yawan haɗawa da',
   'Everyone gets a message of their own, but the text names {name}.': 'Kowa zai sami saƙonsa daban, amma rubutun ya ambaci {name}.',
   'The message you are quoting no longer exists.': 'Saƙon da kake ɗauko magana daga gare shi babu shi kuma.',
+  'Make pictures smaller': 'Rage girman hotuna',
 };
 export default texts;

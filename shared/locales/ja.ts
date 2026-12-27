@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'よく一緒に送る相手',
   'Everyone gets a message of their own, but the text names {name}.': '全員に個別のメッセージが届きますが、本文に {name} の名前があります。',
   'The message you are quoting no longer exists.': '引用しているメッセージはもう存在しません。',
+  'Make pictures smaller': '画像を小さくする',
 };
 export default texts;

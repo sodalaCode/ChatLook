@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'அடிக்கடி சேர்க்கப்படுபவர்',
   'Everyone gets a message of their own, but the text names {name}.': 'ஒவ்வொருவருக்கும் தனிச் செய்தி செல்லும், ஆனால் உரையில் {name} பெயர் உள்ளது.',
   'The message you are quoting no longer exists.': 'நீங்கள் மேற்கோள் காட்டும் செய்தி இனி இல்லை.',
+  'Make pictures smaller': 'படங்களைச் சிறிதாக்கு',
 };
 export default texts;

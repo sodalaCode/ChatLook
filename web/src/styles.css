@@ -681,3 +681,4 @@ a.btn { text-decoration: none; }
   .dock.slim > .icon-btn { order: 1; } .dock.slim > .btn { order: 2; }
 }
 .sheet-text .number { text-align: end; white-space: nowrap; }
+@page calendar { size: landscape; margin: 10mm; } @media print { .page.calendar { page: calendar; display: block; height: auto; overflow: visible; border: 0; box-shadow: none; background: #fff; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .calendar :is(.cal-side, .legend, .tools, .pair), .calendar > .page-head > .btn { display: none; } .calendar .month { height: 165mm; overflow: hidden; } .calendar .grid-wrap:has(.grid) { zoom: .54; } .calendar :is(.grid-wrap, .grid-scroll) { display: block; height: auto; overflow: visible; } .calendar .now { display: none; } }

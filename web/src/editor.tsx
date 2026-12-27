@@ -41,6 +41,19 @@ async function readPicture(f: File): Promise<{ src: string; alt: string; width: 
   const shown = Math.min(1, SHOWN / w);
   return { src, alt: f.name.replace(/\.\w+$/, ''), width: Math.round(w * shown), height: Math.round(h * shown) };
 }
+/** An attached picture at the size of a large screen. The same file if that would save nothing. Place and camera are lost on the way, which few miss. */
+export async function smaller<F extends { filename: string; contentType: string; contentBase64: string }>(f: F): Promise<F> {
+  if (!heavy(f)) return f;
+  const img = document.createElement('img');
+  img.src = `data:${f.contentType};base64,${f.contentBase64}`;
+  await img.decode();
+  const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight)), canvas = Object.assign(document.createElement('canvas'), { width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale) });
+  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const contentBase64 = canvas.toDataURL(f.contentType, 0.85).split(',')[1]!;
+  return contentBase64.length < f.contentBase64.length * 0.9 ? { ...f, contentBase64 } : f;
+}
+/** More than 1 MB, and of a kind that can be written again. */
+export const heavy = (f: { contentType: string; contentBase64: string }) => /^image\/(jpeg|png|webp)$/.test(f.contentType) && f.contentBase64.length > 1_400_000;
 export async function insertPictures(editor: Editor, files: File[], at?: number) {
   const nodes = (await Promise.all(files.map(readPicture))).map((attrs) => ({ type: 'image', attrs }));
   // Behind what is selected, never in its place; and the next word goes behind the picture.

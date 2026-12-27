@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': '經常一併加入',
   'Everyone gets a message of their own, but the text names {name}.': '每個人都會收到單獨的郵件，但內文提到了 {name}。',
   'The message you are quoting no longer exists.': '您引用的郵件已不存在。',
+  'Make pictures smaller': '縮小圖片',
 };
 export default texts;

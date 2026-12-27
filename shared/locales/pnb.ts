@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'اکثر نال ہوندے نیں',
   'Everyone gets a message of their own, but the text names {name}.': 'ہر کسے نوں اپنا وکھرا سنیہا ملدا اے، پر متن وچ {name} دا ناں اے۔',
   'The message you are quoting no longer exists.': 'جیہڑے سنیہے دا تسیں حوالہ دے رہے او، اوہ ہن موجود نہیں۔',
+  'Make pictures smaller': 'تصویراں چھوٹیاں کرو',
 };
 export default texts;

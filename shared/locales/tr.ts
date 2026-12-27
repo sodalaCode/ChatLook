@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Sık eklenenler',
   'Everyone gets a message of their own, but the text names {name}.': 'Herkes kendine ait bir ileti alır, ancak metinde {name} adı geçiyor.',
   'The message you are quoting no longer exists.': 'Alıntıladığınız ileti artık yok.',
+  'Make pictures smaller': 'Resimleri küçült',
 };
 export default texts;

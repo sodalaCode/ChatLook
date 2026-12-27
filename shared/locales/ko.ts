@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': '자주 함께 받는 사람',
   'Everyone gets a message of their own, but the text names {name}.': '모두가 각자 메일을 받지만 본문에 {name} 이름이 있습니다.',
   'The message you are quoting no longer exists.': '인용한 메일이 더 이상 존재하지 않습니다.',
+  'Make pictures smaller': '그림 크기 줄이기',
 };
 export default texts;

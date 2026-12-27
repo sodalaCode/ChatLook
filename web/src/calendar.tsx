@@ -1,4 +1,4 @@
-import { AlignLeft, Bell, CalendarDays, ChevronLeft, ChevronRight, Clock, Copy, Download, Mail, MapPin, Pencil, Plus, Sparkles, Tag, TriangleAlert, Upload, Users, Video } from 'lucide-react';
+import { AlignLeft, Bell, CalendarDays, ChevronLeft, ChevronRight, Clock, Copy, Download, Mail, MapPin, Pencil, Plus, Printer, Sparkles, Tag, TriangleAlert, Upload, Users, Video } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import { meetingLink } from '../../shared/meeting.ts';
@@ -72,6 +72,7 @@ export default function CalendarPage() {
         <div className="pair"><IconButton label={t('Back')} onClick={() => move(-1)}><ChevronLeft size={19} /></IconButton><IconButton label={t('Continue')} onClick={() => move(1)}><ChevronRight size={19} /></IconButton></div>
         <h1>{head}{view !== 'month' && view !== 'agenda' && <small>{t('Week {n}', { n: isoWeek(days[0]!) })}</small>}</h1>
         <div className="tools push"><div className="segments" role="group" aria-label={t('View mode')}>{([['day', t('Day')], ['work', t('Work week')], ['week', t('Week')], ['month', t('Month')], ['agenda', t('Agenda')]] as const).map(([v, l]) => <button key={v} type="button" className={v === 'work' ? 'not-small' : undefined} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
+        <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
         <IconButton label={t('Import ICS file')} onClick={() => file.current?.click()}><Upload size={17} /></IconButton>
         <a className="icon-btn" href="/api/calendar.ics" download aria-label={t('Export as ICS')} title={t('Export as ICS')}><Download size={17} /></a></div>
         <input ref={file} type="file" accept=".ics,text/calendar" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const r = await ui.attempt(f.text().then((ics) => api<{ imported: number }>('POST', '/calendar/import', { ics }))); if (r) ui.toast(t('Events imported: {n}', { n: r.imported })); }} />

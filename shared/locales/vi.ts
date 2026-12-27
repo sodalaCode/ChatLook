@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Thường được thêm cùng',
   'Everyone gets a message of their own, but the text names {name}.': 'Mỗi người nhận một thư riêng, nhưng nội dung có nhắc tên {name}.',
   'The message you are quoting no longer exists.': 'Thư bạn đang trích dẫn không còn tồn tại.',
+  'Make pictures smaller': 'Thu nhỏ hình ảnh',
 };
 export default texts;
