@@ -128,7 +128,7 @@ export function App() {
       if (back) openCompose(back); else ui.toast(t('The message is already on its way.'), { error: true });
     };
     ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
-    refresh('outbox', 'boot', 'drafts');
+    refresh('outbox', 'boot', 'drafts', 'thread');
     return true;
   }, [check, openCompose, ui]);
 

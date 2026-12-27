@@ -268,14 +268,20 @@ function Rules() {
   const { boot } = useApp();
   const ui = useUi();
   const rules = useGet<Rule[]>('rules', '/rules').data ?? [];
-  const [edit, setEdit] = useState<{ at: number; rule: Draft } | null>(null);
-  const [wish, setWish] = useState({ text: '', busy: false, problem: '' });
+  // Without a place it is a new rule, which goes to the end of the list as it is when saving.
+  type Open = { at: number | null; rule: Draft; problem?: string };
+  const [edit, setEdit] = useState<Open | null>(null);
+  // What the AI wrote while another rule was open waits until that one is closed.
+  const [next, setNext] = useState<Open | null>(null);
+  const editing = useRef(false); editing.current = !!edit;
+  const shut = () => { setEdit(next); setNext(null); };
+  const [wish, setWish] = useState({ text: '', busy: false });
   const strip = ({ id: _id, ...r }: Rule): Draft => r;
   const ask = async () => {
     setWish({ ...wish, busy: true });
     const r = await ui.attempt(api<{ rule: Draft; problem: string }>('POST', '/rules/draft', { wish: wish.text.trim() }));
-    setWish({ text: r ? '' : wish.text, busy: false, problem: r?.problem ?? '' });
-    if (r) setEdit({ at: rules.length, rule: r.rule });
+    setWish({ text: r ? '' : wish.text, busy: false });
+    if (r) (editing.current ? setNext : setEdit)({ at: null, rule: r.rule, problem: r.problem });
   };
   const store = async (list: Draft[]) => { const ok = await ui.attempt(api('PUT', '/rules', list)); refresh('rules'); return !!ok; };
   const swap = (i: number, by: number) => { const l = rules.map(strip); [l[i], l[i + by]] = [l[i + by]!, l[i]!]; void store(l); };
@@ -290,10 +296,10 @@ function Rules() {
       <ul className="items group">{rules.map((r, i) => <li key={r.id}><input type="checkbox" aria-label={t('{name} is active', { name: r.name })} checked={r.enabled} onChange={(x) => void store(rules.map((y) => ({ ...strip(y), enabled: y.id === r.id ? x.target.checked : y.enabled })))} /><div><b>{r.name}</b><small>{describe(r)}</small></div>
         <IconButton label={t('Move up')} disabled={!i} onClick={() => swap(i, -1)}><ArrowUp size={16} /></IconButton><IconButton label={t('Move down')} disabled={i === rules.length - 1} onClick={() => swap(i, 1)}><ArrowDown size={16} /></IconButton>
         <Button onClick={() => setEdit({ at: i, rule: strip(r) })}>{t('Edit')}</Button><IconButton label={t('Delete {name}', { name: r.name })} onClick={() => { if (confirm(t('Delete the rule “{name}”?', { name: r.name }))) void store(rules.filter((x) => x.id !== r.id).map(strip)); }}><Trash2 size={16} /></IconButton></li>)}</ul>
-      <div className="buttons"><Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ at: rules.length, rule: { name: '', enabled: true, match: 'all', conditions: [{ field: 'from', value: '' }], actions: [{ type: 'move', value: '' }], stop: false } })}>{t('New rule')}</Button>
+      <div className="buttons"><Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ at: null, rule: { name: '', enabled: true, match: 'all', conditions: [{ field: 'from', value: '' }], actions: [{ type: 'move', value: '' }], stop: false } })}>{t('New rule')}</Button>
         {rules.some((r) => r.enabled) && <Button onClick={async () => { const r = await ui.attempt(api<{ checked: number }>('POST', '/rules/run')); if (r) ui.toast(t('Rules applied to {n} messages', { n: r.checked })); }}>{t('Apply to the inbox now')}</Button>}</div>
-      {e && <Dialog title={t('Rule')} wide onClose={() => { setEdit(null); setWish((w) => ({ ...w, problem: '' })); }} footer={<Button kind="main" disabled={!complete} onClick={async () => { const l = rules.map(strip); l[edit.at] = { ...e, name: e.name.trim() || t('Rule') }; if (await store(l)) { setEdit(null); setWish((w) => ({ ...w, problem: '' })); } }}>{t('Save')}</Button>}>
-        {wish.problem && <p className="notice">{wish.problem}</p>}
+      {e && <Dialog title={t('Rule')} wide onClose={shut} footer={<Button kind="main" disabled={!complete} onClick={async () => { const l = rules.map(strip); l[edit.at ?? l.length] = { ...e, name: e.name.trim() || t('Rule') }; if (await store(l)) shut(); }}>{t('Save')}</Button>}>
+        {edit.problem && <p className="notice">{edit.problem}</p>}
         <Field label={t('Name')}><input autoFocus value={e.name} onChange={(x) => set({ name: x.target.value })} /></Field>
         <h3>{t('If')} <select aria-label={t('Combination')} value={e.match} onChange={(x) => set({ match: x.target.value as Rule['match'] })}><option value="all">{t('all of these match')}</option><option value="any">{t('any of these matches')}</option></select></h3>
         {e.conditions.map((c, i) => { const put = (p: Partial<RuleCondition>) => set({ conditions: e.conditions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select className="not" aria-label={t('Applies or does not apply')} value={c.not ? 'not' : ''} onChange={(x) => put({ not: !!x.target.value })}><option value="">{t('Applies')}</option><option value="not">{t('Does not apply')}</option></select><select aria-label={t('Condition')} value={c.field} onChange={(x) => put({ field: x.target.value as RuleCondition['field'] })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>{!PLAIN.includes(c.field) && <input aria-label={t('Search text')} placeholder={c.field === 'topic' ? t('e.g. complaints about deliveries') : undefined} value={c.value} onChange={(x) => put({ value: x.target.value })} />}<IconButton label={t('Remove condition')} onClick={() => set({ conditions: e.conditions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
@@ -392,6 +398,7 @@ function General() {
       <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+      <Field label={t('Mark opened messages as read')}><select value={boot.settings.markRead} onChange={(e) => void save({ markRead: e.target.value as Settings['markRead'] })}><option value="now">{t('At once')}</option><option value="delay">{t('After a few seconds')}</option><option value="never">{t('Only by hand')}</option></select></Field>
       <Check label={t('Group by conversation')} hint={t('Shows one line per conversation instead of one per message.')} checked={boot.settings.conversations} onChange={(conversations) => void save({ conversations })} />
       <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />

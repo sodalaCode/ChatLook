@@ -20,7 +20,7 @@ export interface AccountConfig {
   ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null; aliases: Address[];
   signatures: Account['signatures']; replySignature: string | null;
 }
-const ATTACHED = 40 * 1024 * 1024;
+const ATTACHED = 25 * 1024 * 1024;
 const EXTRAS: Pick<AccountConfig, 'shared' | 'dav' | 'aliases' | 'signatures' | 'replySignature'> = { shared: false, dav: null, aliases: [], signatures: [], replySignature: null };
 export interface AccountSecret { password?: string; tokens?: OAuthTokens; davPassword?: string }
 export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, Partial<Pick<AccountConfig, keyof typeof EXTRAS>> {
@@ -515,7 +515,8 @@ export class MailService {
   /** Puts a message from a file into a folder on the server; the next synchronization brings it here. */
   async importMail(folderId: number, raw: Buffer): Promise<void> {
     const f = this.store.folderRow(folderId), p = f && this.provider(f.account_id);
-    if (!f || !p?.importMail) throw new Error(t('Messages cannot be imported into this mailbox.'));
+    // Sent mail decides whom the user knows, which a file from elsewhere must not.
+    if (!f || !p?.importMail || f.role === 'sent' || f.role === 'drafts') throw new Error(t('Messages cannot be imported into this mailbox.'));
     const m = await parseMime(raw).catch(() => null);
     if (!m || (!m.from.address && !m.subject && !m.messageId)) throw new Error(t('This file is not an email.'));
     // The first synchronization of a folder leaves out old mail; what is imported must not count as that.

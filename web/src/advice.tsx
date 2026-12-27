@@ -33,18 +33,21 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
   /** Rewrites what is selected; the old text stays until the author accepts the new one. */
   const rewrite = async (how: string | null, target = '') => {
     if (!editor) return;
-    const { from, to } = editor.state.selection, old = editor.state.doc.textBetween(from, to, '\n\n', '\n').trim();
+    const { from, to } = editor.state.selection, old = editor.state.doc.textBetween(from, to, '\n\n', '\n');
+    let more = false; editor.state.doc.nodesBetween(from, to, (n) => { if (/image|table/.test(n.type.name)) more = true; });
+    if (more) return ui.toast(t('Please select only text, without pictures and tables.'), { error: true });
+    if (old.length > 12_000) return ui.toast(t('This passage is too long. Please select a shorter one.'), { error: true });
     setBusy(true); ui.toast(t('The AI is rewriting the text …'), { ms: 2500 });
-    const r = await ui.attempt(api<{ text: string }>('POST', '/rewrite', { payload: read(), text: old, how, language: target }));
+    const r = await ui.attempt(api<{ text: string }>('POST', '/rewrite', { payload: read(), text: old.trim(), how, language: target }));
     setBusy(false);
     if (r) setFresh({ from, to, old, text: r.text });
   };
   const accept = () => {
-    const f = fresh!, still = f.to <= editor!.state.doc.content.size && editor!.state.doc.textBetween(f.from, f.to, '\n\n', '\n').trim() === f.old;
+    const f = fresh!, still = f.to <= editor!.state.doc.content.size && editor!.state.doc.textBetween(f.from, f.to, '\n\n', '\n') === f.old;
     setFresh(null);
     if (!still) return ui.toast(t('This passage has changed in the meantime.'), { error: true });
     // One paragraph stays within its line; several bring their own.
-    editor!.chain().focus().insertContentAt({ from: f.from, to: f.to }, /\n/.test(f.text) ? textToHtml(f.text) : { type: 'text', text: f.text }).run();
+    editor!.chain().focus().insertContentAt({ from: f.from, to: f.to }, /\n/.test(f.text) ? textToHtml(f.text) : { type: 'text', text: /^ */.exec(f.old)![0] + f.text + / *$/.exec(f.old)![0] }).run();
   };
   const some = () => !!editor && !editor.state.selection.empty;
   const take = (h: Advice['hints'][number]) => {
