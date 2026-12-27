@@ -4,6 +4,7 @@ export interface MenuActions {
   compose(): void;
   openDataDir(): void;
   about(): void;
+  checkForUpdates(): void;
   quit(): void;
   closeToTray(): boolean;
   setCloseToTray(on: boolean): void;
@@ -23,6 +24,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
       label: app.name,
       submenu: [
         { label: 'Über ChatLook', click: actions.about },
+        { label: 'Nach Updates suchen …', click: actions.checkForUpdates },
         { type: 'separator' },
         background,
         { type: 'separator' },
@@ -86,7 +88,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
       ],
     },
   );
-  if (!mac) template.push({ label: '&Hilfe', submenu: [{ label: 'Über ChatLook', click: actions.about }] });
+  if (!mac) template.push({ label: '&Hilfe', submenu: [{ label: 'Nach Updates suchen …', click: actions.checkForUpdates }, { label: 'Über ChatLook', click: actions.about }] });
   return Menu.buildFromTemplate(template);
 }
 

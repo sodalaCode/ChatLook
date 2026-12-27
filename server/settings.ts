@@ -2,16 +2,17 @@ import type { McpServer, Settings } from '../shared/types.ts';
 import type { Db } from './db.ts';
 import type { SecretBox } from './secrets.ts';
 
-const DEFAULTS: Omit<Settings, 'hasGoogleClientSecret' | 'mcpServers'> = {
+const DEFAULTS: Omit<Settings, 'hasGoogleClientSecret' | 'hasGithubToken' | 'mcpServers'> = {
   aiEnabled: false, aiAuto: true, aiProvider: 'chatgpt',
   chatgptModel: '', claudeModel: 'opus', claudeTriageModel: 'haiku', claudeTools: [],
   aiAboutMe: '', aiStyle: '', aiExcluded: [], aiCalendarContext: true, aiDailyLimit: 100,
   undoSeconds: 10, syncDays: 90, loadRemoteImages: false, theme: 'system',
   microsoftClientId: process.env.CHATLOOK_MS_CLIENT_ID ?? '', microsoftTenant: 'common',
   googleClientId: process.env.CHATLOOK_GOOGLE_CLIENT_ID ?? '',
+  updateCheck: true,
 };
 
-export type SecretName = 'chatgptSession' | 'googleClientSecret' | `mcp:${string}`;
+export type SecretName = 'chatgptSession' | 'googleClientSecret' | 'githubToken' | `mcp:${string}`;
 
 export class SettingsStore {
   #db: Db;
@@ -33,7 +34,7 @@ export class SettingsStore {
     return {
       ...(s as typeof DEFAULTS),
       mcpServers: servers.map((m) => ({ ...m, hasToken: this.hasSecret(`mcp:${m.id}`) })),
-      hasGoogleClientSecret: this.hasSecret('googleClientSecret'),
+      hasGoogleClientSecret: this.hasSecret('googleClientSecret'), hasGithubToken: this.hasSecret('githubToken'),
     };
   }
   update(patch: Partial<Settings>) {

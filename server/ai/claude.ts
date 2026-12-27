@@ -18,12 +18,17 @@ interface CliEvent {
   message?: { content?: { type: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }[] };
 }
 
-export function findClaude(env = process.env): string | null {
-  const home = homedir(), win = process.platform === 'win32';
+const NPM_BIN = join('node_modules', '@anthropic-ai', 'claude-code', 'bin');
+
+export function findClaude(env = process.env, win = process.platform === 'win32'): string | null {
+  const home = homedir();
   const names = win ? ['claude.exe'] : ['claude'];
   // Apps started from Finder or a desktop launcher do not inherit the shell's PATH.
-  const dirs = [...(env.PATH ?? '').split(delimiter), join(home, '.local', 'bin'), join(home, '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin', join(home, '.npm-global', 'bin')];
-  for (const file of [env.CHATLOOK_CLAUDE_PATH, ...dirs.filter(Boolean).flatMap((d) => names.map((n) => join(d, n)))]) {
+  // On Windows npm puts only a .cmd starter into the PATH, so look for the program behind it as well.
+  const dirs = [...(env.PATH ?? '').split(delimiter), join(home, '.local', 'bin'), join(home, '.claude', 'local'), ...(win
+    ? [env.APPDATA && join(env.APPDATA, 'npm', NPM_BIN), env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'), ...(env.PATH ?? '').split(delimiter).filter(Boolean).map((d) => join(d, NPM_BIN))]
+    : ['/opt/homebrew/bin', '/usr/local/bin', join(home, '.npm-global', 'bin')])];
+  for (const file of [env.CHATLOOK_CLAUDE_PATH, ...dirs.filter((d): d is string => !!d).flatMap((d) => names.map((n) => join(d, n)))]) {
     if (!file) continue;
     try { accessSync(file, win ? constants.F_OK : constants.X_OK); return file; } catch { /* next */ }
   }

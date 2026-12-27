@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { parseFlags, portableDataDir } from '../../electron/paths.ts';
+import { assetName, programFile, removeOldProgram, replaceProgram, whyBlocked } from '../../electron/update.ts';
 import { KEY_FILE, KeyUnreadableError, loadSecretKey, recordedBackend, replaceSecretKey, type KeyVault } from '../../electron/secret-key.ts';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'chatlook-shell-'));
@@ -92,4 +93,34 @@ test('Kommandozeile', () => {
   assert.deepEqual([flags.demo, flags.mailto, flags.hidden], [true, 'MAILTO:a@b.de?subject=x', false]);
   assert.match(flags.smokeTest!, /arbeit.bild\.png$/);
   assert.equal(parseFlags(['https://example.com']).mailto, undefined);
+  assert.equal(parseFlags(['--smoke-update=http://x']).smokeUpdate, undefined); // nur im Selbsttest
+});
+
+test('Update ersetzt die Programmdatei, behält die alte bis zum Start und lässt sie bei Fehlern in Ruhe', async () => {
+  const folder = temp(), program = join(folder, 'Mein ChatLook.exe'), download = join(temp(), 'neu');
+  writeFileSync(program, 'alt');
+  await assert.rejects(replaceProgram(program, download, 'win32')); // Download fehlt
+  assert.deepEqual([readFileSync(program, 'utf8'), readdirSync(folder).length], ['alt', 1]);
+  writeFileSync(download, 'neu', { mode: 0o600 });
+  const platform = process.platform === 'win32' ? 'win32' : 'linux';
+  await replaceProgram(program, download, platform);
+  assert.equal(readFileSync(program, 'utf8'), 'neu');
+  if (platform === 'linux') assert.equal(statSync(program).mode & 0o777, 0o755);
+  assert.equal(readFileSync(`${program}.chatlook-alt`, 'utf8'), 'alt');
+  await replaceProgram(program, download, platform); // ein Rest vom letzten Mal stört nicht
+  await removeOldProgram(program, platform);
+  assert.deepEqual(readdirSync(folder), ['Mein ChatLook.exe']);
+});
+
+test('Welche Datei ein Update ersetzt und wann es nicht geht', () => {
+  const packaged = true, execPath = '/a/ChatLook.app/Contents/MacOS/ChatLook';
+  assert.equal(programFile({ platform: 'darwin', env: {}, execPath, packaged }), '/a/ChatLook.app');
+  assert.equal(programFile({ platform: 'darwin', env: {}, execPath, packaged: false }), undefined);
+  assert.equal(programFile({ platform: 'linux', env: { APPIMAGE: '/a/x' }, execPath: '/tmp/x', packaged }), '/a/x');
+  assert.equal(programFile({ platform: 'win32', env: {}, execPath: 'C:\\x.exe', packaged }), undefined);
+  assert.deepEqual([assetName('win32', 'x64'), assetName('darwin', 'arm64'), assetName('linux', 'x64'), assetName('linux', 'arm64')], ['windows-x64.exe', 'macos-arm64.zip', 'linux-x86_64.AppImage', 'linux-arm64.AppImage']);
+  assert.match(whyBlocked(undefined, 'win32')!, /nicht über die heruntergeladene Datei/);
+  const file = join(temp(), 'x');
+  writeFileSync(file, '');
+  assert.equal(whyBlocked(file, 'linux'), null);
 });

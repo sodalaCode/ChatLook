@@ -17,10 +17,11 @@ import { beginAuth, finishAuth, type OAuthVendor } from './oauth.ts';
 import type { Pim } from './pim.ts';
 import { discoverEwsUrl } from './providers/ews.ts';
 import type { SettingsStore } from './settings.ts';
+import type { Updater } from './update.ts';
 
 export interface Services {
   db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; calendar: CalendarService; pim: Pim;
-  knowledge: Knowledge; ai: AiPipeline; claude: ClaudeEngine; automation: Automation;
+  knowledge: Knowledge; ai: AiPipeline; claude: ClaudeEngine; automation: Automation; updater: Updater;
   demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
@@ -65,6 +66,7 @@ const settingsShape = z.object({
   aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
+  updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
   googleClientSecret: line.nullable(), mcpTokens: z.record(z.string(), line.nullable()),
 }).partial();
 const autoReplyShape = z.object({ enabled: z.boolean(), from: z.number().nullable(), until: z.number().nullable(), text });
@@ -273,7 +275,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
 
   // ---- settings ----
   app.patch('/api/settings', (req): Settings => {
-    const { googleClientSecret, mcpTokens, mcpServers, ...rest } = settingsShape.parse(req.body);
+    const { googleClientSecret, githubToken, mcpTokens, mcpServers, ...rest } = settingsShape.parse(req.body);
     const before = settings.get();
     if (mcpServers) {
       for (const m of mcpServers) {
@@ -286,18 +288,31 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     }
     for (const [k, v] of Object.entries(mcpTokens ?? {})) if (/^[a-z0-9]{1,20}$/.test(k)) settings.setSecret(`mcp:${k}`, v);
     if (googleClientSecret !== undefined) settings.setSecret('googleClientSecret', googleClientSecret);
+    if (githubToken !== undefined) settings.setSecret('githubToken', githubToken);
     settings.update(rest);
     if (['aiEnabled', 'aiAuto', 'aiProvider', 'chatgptModel', 'claudeModel', 'claudeTriageModel'].some((k) => k in rest)) ai.resume();
     bus.emit({ type: 'settings' });
     return settings.get();
   });
 
+  // ---- updates ----
+  app.get('/api/update', () => s.updater.status());
+  app.post('/api/update/check', async () => { await s.updater.check(); return s.updater.status(); });
+  app.post('/api/update/download', () => { void s.updater.download(); return ok; });
+  app.post('/api/update/install', async () => { await s.updater.install(); return s.updater.status(); });
+
   // ---- AI ----
   const provider = z.object({ provider: z.enum(['chatgpt', 'claude']) });
   app.get('/api/ai/status', async () => ({ connections: await ai.connections(), pauseReason: ai.pauseReason }));
   app.post('/api/ai/:provider/login', (req) => {
     if (s.demo) throw new Error('In der Demo ist keine Anmeldung möglich.');
-    ai.engines[provider.parse(req.params).provider].login().then(() => ai.resume(), (e: unknown) => console.error('KI-Anmeldung:', (e as Error).message)).finally(() => bus.emit({ type: 'settings' }));
+    const chosen = provider.parse(req.params).provider;
+    ai.engines[chosen].login().then(async () => {
+      // Whoever signs in wants to use it, unless the other service is already in use.
+      const current = settings.get().aiProvider;
+      if (current !== chosen && (await ai.engines[current].connection()).state !== 'connected') settings.update({ aiProvider: chosen });
+      ai.resume();
+    }).catch((e: unknown) => console.error('KI-Anmeldung:', (e as Error).message)).finally(() => bus.emit({ type: 'settings' }));
     return ok;
   });
   app.post('/api/ai/:provider/logout', async (req) => { await ai.engines[provider.parse(req.params).provider].logout(); bus.emit({ type: 'settings' }); return ok; });

@@ -33,7 +33,7 @@ Unter **Einstellungen › KI**. Bevor du sie einschaltest: Neue Mails, der bishe
 
 **ChatGPT:** „Weiter mit ChatGPT“ öffnet den Browser. Nötig ist ein Plan, der die Nutzung in anderen Apps erlaubt (Go, Plus, Pro oder Business). OpenAI bietet diesen Weg ohne Antrag für quelloffene Apps an, die auf dem eigenen Computer laufen. Wer ChatLook kommerziell anbieten will, braucht eine Freigabe von OpenAI. ([Bedingungen](https://developers.openai.com/siwc/token-sharing-open-source), [Hilfe](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites))
 
-**Claude:** Anthropic erlaubt fremden Apps keine eigene Anmeldung mit einem Claude-Konto. ChatLook benutzt deshalb das unveränderte Programm [Claude Code](https://code.claude.com/docs/en/setup), in dem du dich selbst anmeldest. ChatLook sieht keine Zugangsdaten. ([Bedingungen](https://code.claude.com/docs/en/legal-and-compliance))
+**Claude:** Anthropic erlaubt fremden Apps keine eigene Anmeldung mit einem Claude-Konto. ChatLook benutzt deshalb das unveränderte Programm [Claude Code](https://code.claude.com/docs/en/setup), in dem du dich selbst anmeldest. Fehlt es, zeigt ChatLook unter **Einstellungen → KI** den Installationsbefehl; Administratorrechte sind nicht nötig. ChatLook sieht keine Zugangsdaten. ([Bedingungen](https://code.claude.com/docs/en/legal-and-compliance))
 
 **Wissen:** Eigene GPTs, ChatGPT-Projekte und Claude-Projekte sind für andere Programme nicht erreichbar. Lade die Dokumente stattdessen unter **Wissen** hoch oder verbinde die Quelle als MCP-Server. Gib nur Werkzeuge frei, die lesen: Eine fremde Mail könnte sonst versuchen, über die KI etwas auszulösen.
 
@@ -66,6 +66,8 @@ Am einfachsten mit einem App-Passwort. Für die Google-Anmeldung in der Google C
 
 ChatLook besteht aus einem Server, der nur auf `127.0.0.1` lauscht, und einer Oberfläche mit zufälligem Zugangsschlüssel. Passwörter und Anmeldungen liegen verschlüsselt in der Datenbank. Die Mails selbst liegen dort unverschlüsselt, wie bei Outlook; schütze den Computer mit Festplattenverschlüsselung. HTML-Mails werden bereinigt und ohne Skripte in einem abgeschotteten Rahmen angezeigt, externe Bilder erst auf Wunsch geladen.
 
+Einmal am Tag fragt ChatLook bei GitHub nach einer neuen Version (abschaltbar unter **Einstellungen › Allgemein**). Geladen und eingesetzt wird sie erst auf Klick, siehe [docs/desktop.md](docs/desktop.md#updates).
+
 ## Entwicklung
 
 ```sh
@@ -83,3 +85,9 @@ Für die IMAP-Tests [GreenMail](https://repo1.maven.org/maven2/com/icegreen/gree
 | `server/ai` | Vorsortieren und Entwürfe, ChatGPT, Claude, Wissen, MCP |
 | `web/src` | Oberfläche (React) |
 | `electron`, `scripts/desktop` | Desktop-Verpackung |
+
+## Lizenz
+
+Copyright © 2026 sodalaCode. ChatLook ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE) (`AGPL-3.0-only`): Du darfst es benutzen, ändern und weitergeben. Wer es weitergibt oder geändert als Dienst im Netz anbietet, muss den Quellcode unter derselben Lizenz offenlegen. Es gibt keine Gewährleistung. Für eine Nutzung zu anderen Bedingungen den Rechteinhaber fragen.
+
+Die Lizenztexte der verwendeten Software sammelt `scripts/licenses.ts` bei jedem Bau; im Programm stehen sie unter **Einstellungen › Verwendete Software**.

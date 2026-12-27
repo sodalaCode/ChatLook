@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError } from 'fastify';
 import { ZodError } from 'zod';
+import pkg from '../package.json' with { type: 'json' };
 import { ChatGptEngine } from './ai/chatgpt.ts';
 import { ClaudeEngine } from './ai/claude.ts';
 import type { AiEngine } from './ai/engine.ts';
@@ -22,14 +23,16 @@ import { Pim } from './pim.ts';
 import { registerRoutes } from './routes.ts';
 import { SecretBox } from './secrets.ts';
 import { SettingsStore } from './settings.ts';
+import { Updater, type UpdateOptions } from './update.ts';
 
-export const VERSION = '0.1.0';
+export const VERSION = pkg.version;
 
 export interface StartOptions {
   dataDir: string; port?: number; host?: string; token?: string; secretKey?: Buffer; webDir: string; demo?: boolean;
   openExternal?: (url: string) => void;
   /** Additional page address allowed to call the API (Vite during development). */
   devOrigin?: string;
+  updates?: UpdateOptions;
   /** For tests. */
   chatgpt?: { issuer: string; apiBase: string };
 }
@@ -37,7 +40,7 @@ export interface StartOptions {
 /** Error texts are written for the user; programming errors and system messages are not. */
 const isReadable = (e: Error) => !(e instanceof TypeError || e instanceof RangeError || e instanceof SyntaxError || e instanceof ReferenceError || 'code' in e);
 
-export async function startServer(opts: StartOptions): Promise<{ url: string; port: number; token: string; close(): Promise<void> }> {
+export async function startServer(opts: StartOptions): Promise<{ url: string; port: number; token: string; updater: Updater; close(): Promise<void> }> {
   mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
   const token = opts.token ?? randomBytes(32).toString('base64url');
   const host = opts.host ?? '127.0.0.1';
@@ -58,6 +61,8 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const engines: Record<'chatgpt' | 'claude', AiEngine> = { chatgpt: new ChatGptEngine(settings, { openExternal, ...opts.chatgpt }), claude };
   const ai = new AiPipeline(db, mail, settings, bus, knowledge, engines);
   ai.busy = (from, to) => calendar.busy(from, to);
+
+  const updater = new Updater(VERSION, opts.dataDir, settings, bus, { ...opts.updates, auto: !!opts.updates?.auto && !opts.demo });
 
   mail.onArrival = async (ids, first) => {
     calendar.processIncoming(ids);
@@ -104,7 +109,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: 'Unerwarteter Fehler. Näheres steht im Protokoll.' });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, updater, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
@@ -116,7 +121,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   port = (app.server.address() as AddressInfo).port;
 
   if (opts.demo) fillDemo(db, store, settings);
-  mail.start(); outbox.start(); ai.start();
+  mail.start(); outbox.start(); ai.start(); updater.start();
   const tick = () => {
     try {
       for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: 'Wiedervorlage', body: m.subject || '(Kein Betreff)', messageId: m.id });
@@ -128,12 +133,13 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
 
   let closing: Promise<void> | undefined;
   return {
-    url: `http://127.0.0.1:${port}/`, port, token,
+    url: `http://127.0.0.1:${port}/`, port, token, updater,
     close: () => (closing ??= (async () => {
       clearInterval(timer);
       ai.stop(); claude.close();
       app.server.closeAllConnections();
       await app.close();
+      await updater.stop();
       await outbox.stop();
       await mail.stop();
       db.close();

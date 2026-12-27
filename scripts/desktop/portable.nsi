@@ -71,6 +71,11 @@ Function .onInit
 
   ${StdUtils.GetAllParameters} $params 0
   ${StrContains} $wait "--smoke-test=" "$params"
+  # Ein wartender Starter hält seine eigene Datei fest. Beim Prüfen eines Updates muss er sich deshalb wie im Alltag sofort beenden.
+  ${StrContains} $0 "--smoke-update=" "$params"
+  ${If} $0 != ""
+    StrCpy $wait ""
+  ${EndIf}
 
   # Portabler Modus: Liegt "ChatLook-Daten" neben der Datei, bleibt alles in diesem Ordner.
   StrCpy $root "$LOCALAPPDATA\ChatLook\Programm"

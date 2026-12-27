@@ -13,6 +13,7 @@ import {
 import { buildAppMenu, showContextMenu } from './menu.ts';
 import { isMailto, parseFlags, PORTABLE_FOLDER, portableDataDir } from './paths.ts';
 import { KeyUnreadableError, loadSecretKey, recordedBackend, replaceSecretKey, type LoadedKey } from './secret-key.ts';
+import { assetName, programFile, removeOldProgram, replaceProgram, startAfterExit, whyBlocked } from './update.ts';
 import { StateStore } from './window-state.ts';
 
 const APP_ID = 'de.sodala.chatlook';
@@ -21,7 +22,7 @@ const SMOKE_TIMEOUT = 60_000;
 // dist/desktop/main.cjs → dist/web und build/tray (im Paket wie im Quellverzeichnis)
 const appRoot = join(import.meta.dirname, '../..');
 
-interface RunningServer { url: string; port: number; close(): Promise<void> }
+type RunningServer = Awaited<ReturnType<typeof import('../server/app.ts').startServer>>;
 
 const flags = parseFlags(process.argv.slice(1));
 const smoke = flags.smokeTest;
@@ -35,6 +36,8 @@ let pendingMailto = flags.mailto;
 let pageReady = false;
 let quitting = false;
 let startedAt = Date.now();
+let restart = false;
+const program = programFile({ platform: process.platform, env: process.env, execPath: process.execPath, packaged: app.isPackaged });
 
 // ---------------------------------------------------------------- Fehler
 
@@ -187,6 +190,20 @@ async function launchServer(token: string, secretKey: Buffer): Promise<RunningSe
     dataDir, port, host: '127.0.0.1', token, secretKey, demo: flags.demo,
     webDir: join(appRoot, 'dist/web'),
     openExternal,
+    updates: {
+      auto: app.isPackaged && !smoke,
+      api: flags.smokeUpdate,
+      installer: {
+        asset: assetName(process.platform, process.arch),
+        blocked: () => whyBlocked(program, process.platform),
+        install: async (file) => {
+          await replaceProgram(program!, file, process.platform);
+          log('Update eingesetzt, Neustart');
+          restart = true;
+          setTimeout(() => void quit(), 500); // die Oberfläche bekommt vorher noch ihre Antwort
+        },
+      },
+    },
   });
   state.update({ port: running.port });
   return running;
@@ -291,6 +308,8 @@ function configureSession(): void {
 function createWindow(token: string): BrowserWindow {
   const created = new BrowserWindow({ ...windowOptions(), ...state.initialBounds(), show: false, backgroundColor: '#ffffff' });
   state.track(created);
+  // An die Taskleiste angeheftet startet Windows sonst den entpackten Ordner, den das nächste Update entfernt.
+  if (process.platform === 'win32' && program) created.setAppDetails({ appId: APP_ID, relaunchCommand: `"${program}"`, relaunchDisplayName: 'ChatLook', appIconPath: program, appIconIndex: 0 });
   if (state.value.maximized && !smoke) created.maximize();
   created.once('ready-to-show', () => {
     if (!flags.hidden || !tray) created.show();
@@ -298,6 +317,7 @@ function createWindow(token: string): BrowserWindow {
   created.webContents.on('did-finish-load', () => {
     pageReady = true;
     if (pendingMailto) compose(pendingMailto);
+    if (program) removeOldProgram(program, process.platform).catch((error) => log('Vorige Fassung nicht entfernt:', error));
   });
   created.webContents.on('render-process-gone', (_event, details) => {
     log(`Oberfläche abgestürzt: ${details.reason} (${details.exitCode})`);
@@ -388,6 +408,12 @@ function createTray(): void {
   }
 }
 
+function checkForUpdates(): void {
+  void server?.updater.check();
+  window?.webContents.executeJavaScript("location.hash = '#/einstellungen/allgemein'; undefined").catch((error) => log('Seite nicht geöffnet:', error));
+  showWindow();
+}
+
 function about(): void {
   const sandboxed = !app.commandLine.hasSwitch('no-sandbox');
   void dialog.showMessageBox({
@@ -395,6 +421,7 @@ function about(): void {
     title: 'Über ChatLook',
     message: `ChatLook ${app.getVersion()}`,
     detail: [
+      'Copyright © 2026 sodalaCode. Freie Software unter der GNU AGPL, Version 3, ohne jede Gewährleistung.',
       `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}, Node.js ${process.versions.node}`,
       `Datenordner: ${dataDir}${portable ? ' (portabler Modus)' : ''}`,
       `Chromium-Sandbox: ${sandboxed ? 'aktiv' : 'auf diesem System nicht verfügbar (siehe docs/desktop.md)'}`,
@@ -424,7 +451,10 @@ async function quit(code = 0): Promise<void> {
   }
   await closeServer();
   tray?.destroy();
-  if (smoke && !flags.dataDir) {
+  if (restart && program) {
+    app.releaseSingleInstanceLock();
+    startAfterExit(program, process.argv.slice(1).filter((arg) => /^--(demo$|(data-dir|smoke-test)=)/.test(arg)), process.platform);
+  } else if (smoke && !flags.dataDir) {
     // Nur das selbst angelegte temporäre Verzeichnis; Chromium hält unter Windows evtl. noch Dateien offen.
     try {
       rmSync(flags.demo ? join(dataDir, '..') : dataDir, { recursive: true, force: true });
@@ -489,6 +519,14 @@ function watchSmoke(target: BrowserWindow, facts: Record<string, unknown>): void
     const { width, height } = image.getSize();
     writeFileSync(smoke!, image.toPNG());
     clearTimeout(timer);
+    if (flags.smokeUpdate) {
+      const { updater } = server!;
+      await updater.check();
+      await updater.download();
+      await updater.install(); // beendet dieses Programm und startet die neue Datei
+      if (!restart) finishSmoke({ ok: false, error: 'Update nicht eingesetzt', update: updater.status(), ...facts });
+      return;
+    }
     finishSmoke({
       ok: status === 200 && width > 0, status, title: target.getTitle(), textLength: text.length, screenshot: smoke, width, height,
       capture, consoleErrors, startMs: Date.now() - startedAt, ...facts,
@@ -504,7 +542,7 @@ async function smokeFacts(key: LoadedKey, extraCertificates: number): Promise<Re
   db.close();
   return {
     version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, sqlite, fts5: true,
-    platform: process.platform, arch: process.arch, uid: process.getuid?.(), packaged: app.isPackaged, demo: flags.demo,
+    program, platform: process.platform, arch: process.arch, uid: process.getuid?.(), packaged: app.isPackaged, demo: flags.demo,
     sandbox: !app.commandLine.hasSwitch('no-sandbox'), keyStorage: key.storage, keyCreated: key.created, extraCertificates,
   };
 }
@@ -544,6 +582,7 @@ async function main(): Promise<void> {
     compose: () => compose(),
     openDataDir: () => void shell.openPath(dataDir),
     about,
+    checkForUpdates,
     quit: () => void quit(),
     closeToTray: () => state.value.closeToTray,
     setCloseToTray: (closeToTray) => state.update({ closeToTray }),

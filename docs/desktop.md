@@ -68,6 +68,16 @@ Schließt man das Fenster, läuft ChatLook im Infobereich (macOS: im Dock) weite
 
 Beim ersten Start lädt Chromium unter Windows und Linux die Wörterbücher für die Rechtschreibprüfung (Deutsch, Englisch) von einem Google-Server. Dabei werden keine Inhalte übertragen; ist der Server gesperrt, fehlt nur die Prüfung.
 
+## Updates
+
+ChatLook fragt einmal am Tag bei GitHub nach dem neuesten Release und zeigt einen Hinweis, wenn es einen gibt. Übertragen wird dabei nur die Anfrage selbst. Geladen wird erst nach einem Klick auf **Update laden** unter **Einstellungen → Allgemein**, eingesetzt erst mit **Neu starten und aktualisieren**. Die tägliche Suche lässt sich dort abschalten; von Hand geht sie auch über das Menü **Nach Updates suchen …**.
+
+- ChatLook prüft Größe und SHA-256-Prüfsumme, die GitHub zur Datei nennt, und ersetzt dann die eigene Programmdatei. Administratorrechte sind nicht nötig. Die Prüfsumme schützt vor beschädigten Downloads, nicht vor einem gekaperten GitHub-Konto; dagegen hilft nur eine Signatur.
+- Der Dateiname bleibt gleich, damit Verknüpfungen weiter stimmen. Wer die Versionsnummer im Namen nicht möchte, nennt die Datei zum Beispiel `ChatLook.exe`.
+- Die vorige Fassung liegt als `….chatlook-alt` daneben, bis die neue einmal gestartet ist. Startet die neue nicht, die Endung entfernen und die alte weiterbenutzen.
+- Ist der Ordner schreibgeschützt, führt ein Link zum Download auf GitHub.
+- Solange das Repository privat ist, zeigt GitHub die Releases nur mit Zugriffsschlüssel: auf GitHub unter **Settings → Developer settings → Fine-grained tokens** einen Schlüssel nur für dieses Repository mit **Contents: Read-only** anlegen und in ChatLook eintragen. Er wird verschlüsselt gespeichert.
+
 ## Wo liegen die Daten?
 
 | System | Ordner |
@@ -121,6 +131,7 @@ npm run dist:linux       # AppImage für x64 und ARM64
 npm run dist:win         # .exe für x64 und ARM64, auch unter Linux und ohne Wine
 npm run dist:mac         # .zip für beide Mac-Architekturen, auch unter Linux
 node scripts/desktop/smoke.mjs --demo    # verpackte App dieses Systems starten und prüfen
+node scripts/desktop/update-test.mjs     # Update der verpackten App gegen ein nachgebautes GitHub
 node --test scripts/desktop/shell.test.ts
 ```
 
@@ -152,4 +163,8 @@ Ein Doppelklick ganz ohne Warnung ist unter Windows und macOS nur mit Zertifikat
 
 Öffentliche Windows-Zertifikate gibt es seit 2023 nur noch auf Hardware oder als Cloud-Dienst. Für Azure Artifact Signing (früher Trusted Signing) gehört stattdessen `win.azureSignOptions` in die `electron-builder.yml`.
 
-Ein Tag `v…` baut alle Fassungen, startet jede auf ihrem System und hängt sie mit Prüfsummen an ein GitHub-Release.
+## Veröffentlichen
+
+1. Version mit `npm version <neu> --no-git-tag-version` erhöhen, `docs/release.md` anpassen.
+2. Auf GitHub unter **Actions → Desktop → Run workflow** den Haken bei „Release-Entwurf …“ setzen. GitHub baut alle Fassungen, startet sie auf Windows, macOS und Linux und legt nur bei Erfolg einen Entwurf mit allen Dateien und Prüfsummen an.
+3. Den Entwurf unter **Releases** öffnen und veröffentlichen. Dabei entsteht der Tag, und ChatLook bietet die neue Version als Update an. Entwürfe und Vorabversionen bietet es nicht an.

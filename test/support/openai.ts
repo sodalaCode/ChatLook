@@ -8,7 +8,7 @@ type Answer = { json: unknown } | { call: { name: string; args: unknown } } | { 
 /** Stand-in for auth.openai.com and api.openai.com, following the published sign-in flow. */
 export async function fakeOpenAi(answer: (body: any, round: number) => Answer) {
   const authorize: URLSearchParams[] = [];
-  let planScope = true;
+  let planScope = true, refusal: Record<string, string> | null = null;
   const requests: any[] = [], tokens: URLSearchParams[] = [];
   const codes = new Map<string, { challenge: string; nonce: string; redirect: string }>();
   let access = 0, valid = '';
@@ -21,6 +21,7 @@ export async function fakeOpenAi(answer: (body: any, round: number) => Answer) {
       const q = url.searchParams; authorize.push(q);
       codes.set('c1', { challenge: q.get('code_challenge')!, nonce: q.get('nonce')!, redirect: q.get('redirect_uri')! });
       const to = new URL(q.get('redirect_uri')!);
+      if (refusal) { to.search = new URLSearchParams({ ...refusal, state: q.get('state')! }).toString(); return void res.writeHead(302, { location: to.href }).end(); }
       to.search = new URLSearchParams({ code: 'c1', state: q.get('state')!, client_id: 'app_issued' }).toString();
       return void res.writeHead(302, { location: to.href }).end();
     }
@@ -51,5 +52,5 @@ export async function fakeOpenAi(answer: (body: any, round: number) => Answer) {
   })());
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, requests, tokens, authorize, decline: (v: boolean) => { planScope = !v; }, invalidate: () => { valid = 'widerrufen'; }, close: () => { server.closeAllConnections(); server.close(); } };
+  return { base, requests, tokens, authorize, decline: (v: boolean) => { planScope = !v; }, refuse: (r: Record<string, string> | null) => { refusal = r; }, invalidate: () => { valid = 'widerrufen'; }, close: () => { server.closeAllConnections(); server.close(); } };
 }
