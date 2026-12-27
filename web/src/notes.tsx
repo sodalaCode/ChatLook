@@ -69,7 +69,7 @@ export function Notes({ m, thread, short }: { m: MessageFull; thread: MessageFul
   </>;
 }
 
-const READABLE = /\.(pdf|docx|xlsx|pptx|txt|md|csv|html?|eml|json|xml)$/i;
+export const READABLE = /\.(pdf|docx|xlsx|pptx|txt|md|csv|html?|eml|json|xml)$/i;
 /** Button next to an attachment. */
 export function FileSummary({ file }: { file: AttachmentInfo }) {
   const { boot } = useApp();

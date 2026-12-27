@@ -673,3 +673,5 @@ form.seek input:not(:disabled, [hidden]) { padding: 6px 0; background: none; box
 :is(.settings, .with-icon) textarea { field-sizing: content; min-height: 60px; max-height: 40vh; resize: none; } .page section.group { gap: 0; }
 .titled { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; } .titled .avatar { width: 46px; height: 46px; font-size: 19px; }
 .with-icon .two > .field + .check { align-self: end; min-height: 38px; }
+.sheet-text table { width: 100%; } .sheet-text td { max-width: 320px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+a.btn { text-decoration: none; }

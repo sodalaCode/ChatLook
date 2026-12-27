@@ -50,6 +50,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/messages/:id/question', (req) => s.reading.question(params.parse(req.params).id, z.object({ question: line.pipe(z.string().trim().min(1)) }).parse(req.body).question));
   app.post('/api/messages/:id/check', (req) => s.reading.check(params.parse(req.params).id));
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
+  app.get('/api/attachments/:id/text', (req) => s.reading.preview(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
   const chosen = z.array(id).min(1).max(500);

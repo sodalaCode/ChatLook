@@ -293,4 +293,10 @@ test('IMAP: importing messages, exporting a folder, reading an attached message'
   assert.equal(inner.subject, 'Inside'); assert.equal(inner.from.address, 'kim@else.test');
   const page = await anna.raw('GET', `/api/attachments/${at.id}/mail/body`), html = await page.text();
   assert.match(page.headers.get('content-security-policy')!, /default-src 'none'/); assert.ok(html.includes('<p>Hi') && !html.includes('script>'));
+
+  // What stands in a file can be looked at without the AI and without another program.
+  await send('With a list', { attachments: [{ filename: 'list.csv', contentType: 'text/csv', content: 'Table;40\nChair;160' }, { filename: 'raw.bin', contentType: 'application/octet-stream', content: 'x' }] });
+  const [csv, bin] = (await anna.api<MessageFull>('GET', `/messages/${(await find(anna, 'inbox', /With a list/)).id}`)).attachments;
+  assert.deepEqual(await anna.api('GET', `/attachments/${csv!.id}/text`), { text: 'Table;40\nChair;160', more: false });
+  await assert.rejects(anna.api('GET', `/attachments/${bin!.id}/text`), /No text could be read/);
 });

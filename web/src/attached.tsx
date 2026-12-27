@@ -17,3 +17,15 @@ export default function AttachedDialog({ file, onClose }: { file: AttachmentInfo
       {m.html ? <iframe className="html-body sheet" title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/attachments/${file.id}/mail/body`} style={{ height }} onLoad={(e) => setHeight(Math.min((e.currentTarget.contentDocument?.body.scrollHeight ?? 160) + 6, 30_000))} /> : <div className="text-body" dir="auto">{m.text}</div>}</>}
   </Dialog>;
 }
+
+const SEEN = 500;
+/** What stands in a document, a table or slides. How it looks is up to the program it was made with. */
+export function TextDialog({ file, onClose }: { file: AttachmentInfo; onClose: () => void }) {
+  const { data, error } = useGet<{ text: string; more: boolean }>('text', `/attachments/${file.id}/text`);
+  const rows = /\.xlsx$/i.test(file.filename) && data ? data.text.split('\n').map((x) => x.split(' | ')) : null;
+  return <Dialog title={file.filename || t('Attachment')} wide onClose={onClose} footer={<a className="btn main" href={`/api/attachments/${file.id}`} download={file.filename}>{t('Save')}</a>}>
+    {error ? <p className="notice">{error.message}</p> : !data ? <Bones lines={6} /> : <>
+      <p className="soft">{data.more || (rows?.length ?? 0) > SEEN ? t('Only the beginning of the text, without layout and pictures.') : t('Only the text, without layout and pictures.')}</p>
+      {rows ? <div className="table-scroll sheet-text"><table><tbody>{rows.slice(0, SEEN).map((r, i) => <tr key={i}>{r.slice(0, 40).map((c, j) => <td key={j} dir="auto">{c}</td>)}</tr>)}</tbody></table></div> : <div className="text-body" dir="auto">{data.text}</div>}</>}
+  </Dialog>;
+}
