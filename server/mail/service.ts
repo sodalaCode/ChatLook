@@ -1,8 +1,9 @@
 import { t } from '../../shared/i18n.ts';
-import type { Account, AccountKind, AuthKind, AutoReply, FolderRole } from '../../shared/types.ts';
-import type { Db, Row } from '../db.ts';
+import type { Account, AccountKind, Address, AuthKind, AutoReply, DavConfig, FolderRole } from '../../shared/types.ts';
+import { marks, type Db, type Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { createTokenSource, type OAuthClient, type OAuthTokens } from '../oauth.ts';
+import { CalDav, createCardDav } from '../providers/dav.ts';
 import { createDemoProvider } from '../providers/demo.ts';
 import { createEwsProvider } from '../providers/ews.ts';
 import { createGraphProvider } from '../providers/graph.ts';
@@ -10,15 +11,16 @@ import { createImapProvider } from '../providers/imap.ts';
 import { AuthError, type Provider } from '../providers/types.ts';
 import type { SecretBox } from '../secrets.ts';
 import type { SettingsStore } from '../settings.ts';
-import type { MailStore } from './store.ts';
+import { parseSearch, type MailStore } from './store.ts';
 
 export interface AccountConfig {
   imapHost: string; imapPort: number; imapSecure: boolean;
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
-  ewsUrl: string; username: string;
+  ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null; aliases: Address[];
 }
-export interface AccountSecret { password?: string; tokens?: OAuthTokens }
-export interface AccountInput extends AccountConfig {
+const EXTRAS: Pick<AccountConfig, 'shared' | 'dav' | 'aliases'> = { shared: false, dav: null, aliases: [] };
+export interface AccountSecret { password?: string; tokens?: OAuthTokens; davPassword?: string }
+export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, Partial<Pick<AccountConfig, keyof typeof EXTRAS>> {
   kind: AccountKind; auth: AuthKind; email: string; name: string; signature: string;
 }
 export type MessageAction =
@@ -27,7 +29,7 @@ export type MessageAction =
   | { type: 'category' | 'uncategory'; categoryId: number };
 
 interface Runtime {
-  provider: Provider; state: Account['state']; error: string | null;
+  provider: Provider; state: Account['state']; error: string | null; davError?: string | null;
   stopWatch?: () => void; timer?: NodeJS.Timeout; debounce?: NodeJS.Timeout;
   running: Promise<void> | null; again: false | 'inbox' | 'all';
 }
@@ -35,6 +37,7 @@ interface Runtime {
 const NONE = { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false };
 const FULL_SYNC_MS = 3 * 60_000;
 const ORDER: FolderRole[] = ['inbox', 'sent', 'drafts', 'archive'];
+const SERVER_SEARCH = { perFolder: 50, total: 200, ms: 45_000 };
 const FIRST_RUN_AI = { days: 2, max: 15 };
 
 export class MailService {
@@ -43,6 +46,8 @@ export class MailService {
   #live = new Map<number, Runtime>();
   /** Unread mail that just arrived in an inbox; `first` marks the initial import. */
   onArrival: (messageIds: number[], first: boolean) => Promise<void> = async () => {};
+  /** Mail the user sent, on whatever device. Not called for the initial import. */
+  onSent: (messageIds: number[]) => void = () => {};
   /** Called after each full sync so that calendar, contacts and tasks can follow. */
   onFullSync: (accountId: number) => Promise<void> = async () => {};
 
@@ -60,22 +65,24 @@ export class MailService {
     const live = this.#live.get(r.id);
     return {
       id: r.id, kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature,
-      ...(JSON.parse(r.config) as AccountConfig),
+      ...EXTRAS, ...(JSON.parse(r.config) as AccountConfig), davError: live?.davError ?? null,
       state: live?.state ?? 'offline', error: live?.error ?? null, capabilities: live?.provider.capabilities ?? NONE,
     };
   }
   accounts(): Account[] { return this.#db.all('SELECT * FROM accounts ORDER BY id').map((r) => this.#toAccount(r)); }
   account(id: number): Account { return this.#toAccount(this.#row(id)); }
+  /** Whether an address belongs to the user, including further addresses of the account. */
+  isOwn(id: number, address: string): boolean { const a = this.account(id), x = address.toLowerCase(); return x === a.email.toLowerCase() || a.aliases.some((y) => y.address.toLowerCase() === x); }
   provider(id: number): Provider {
     const live = this.#live.get(id);
     if (!live) throw new Error(t('The account is not connected.'));
     return live.provider;
   }
 
-  oauthClient(vendor: 'microsoft' | 'google'): OAuthClient {
+  oauthClient(vendor: 'microsoft' | 'google', shared = false): OAuthClient {
     const s = this.#settings.get();
     const client: OAuthClient = vendor === 'microsoft'
-      ? { vendor, clientId: s.microsoftClientId, tenant: s.microsoftTenant || 'common' }
+      ? { vendor, clientId: s.microsoftClientId, tenant: s.microsoftTenant || 'common', shared }
       : { vendor, clientId: s.googleClientId, clientSecret: this.#settings.secret('googleClientSecret') ?? undefined };
     if (!client.clientId) throw new Error(t('The client ID for signing in with {vendor} is still missing (Settings › Accounts).', { vendor: vendor === 'microsoft' ? 'Microsoft' : 'Google' }));
     return client;
@@ -83,32 +90,42 @@ export class MailService {
 
   #build(input: AccountInput, secret: AccountSecret, onTokens: (t: OAuthTokens) => void): Provider {
     const getToken = secret.tokens && (input.auth === 'microsoft' || input.auth === 'google')
-      ? createTokenSource(this.oauthClient(input.auth), secret.tokens, onTokens) : undefined;
+      ? createTokenSource(this.oauthClient(input.auth, input.shared), secret.tokens, onTokens) : undefined;
     const username = input.username || input.email;
     switch (input.kind) {
       case 'demo': return createDemoProvider();
       case 'graph':
         if (!getToken) throw new AuthError(t('Please sign in with Microsoft.'));
-        return createGraphProvider({ email: input.email, getToken });
-      case 'ews': return createEwsProvider({ url: input.ewsUrl, username, password: secret.password ?? '', email: input.email });
-      case 'imap': return createImapProvider({
+        return createGraphProvider({ email: input.email, shared: input.shared, getToken });
+      case 'ews': return createEwsProvider({ url: input.ewsUrl, username, password: secret.password ?? '', email: input.email, shared: input.shared });
+      case 'imap': return this.#withDav(input, secret, createImapProvider({
         email: input.email, username, password: secret.password, getToken,
         imap: { host: input.imapHost, port: input.imapPort, secure: input.imapSecure },
         smtp: { host: input.smtpHost, port: input.smtpPort, secure: input.smtpSecure },
-      });
+      }));
     }
+  }
+  #withDav(input: AccountInput, secret: AccountSecret, provider: Provider): Provider {
+    if (!input.dav) return provider;
+    const { calendarUrl, contactsUrl, username } = input.dav;
+    const o = { username: username || input.username || input.email, password: secret.davPassword ?? secret.password ?? '', email: input.email };
+    if (calendarUrl) provider.caldav = new CalDav({ ...o, url: calendarUrl });
+    if (contactsUrl) { provider.contacts = createCardDav({ ...o, url: contactsUrl }); provider.capabilities.contacts = true; }
+    return provider;
   }
 
   /** Verifies the connection before anything is stored. */
   async save(id: number | null, input: AccountInput, secret: AccountSecret | null): Promise<Account> {
-    const effective = secret ?? (id ? this.#secret(this.#row(id)) : {});
+    const old = id ? this.#row(id) : null, stored = old ? this.#secret(old) : {};
+    const effective: AccountSecret = secret ? { ...secret, davPassword: secret.davPassword ?? stored.davPassword } : stored;
     let fresh = effective;
-    const probe = this.#build(input, effective, (tokens) => { fresh = { tokens }; });
+    const probe = this.#build(input, effective, (tokens) => { fresh = { ...effective, tokens }; });
     try { await probe.test(); } finally { await probe.close().catch(() => {}); }
     const { kind, auth, email, name, signature, ...rest } = input;
+    const before = { ...EXTRAS, ...(old ? JSON.parse(old.config) as AccountConfig : {}) };
     const config: AccountConfig = {
       imapHost: rest.imapHost, imapPort: rest.imapPort, imapSecure: rest.imapSecure, smtpHost: rest.smtpHost,
-      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username,
+      smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username, shared: rest.shared ?? before.shared, dav: rest.dav === undefined ? before.dav : rest.dav, aliases: rest.aliases ?? before.aliases,
     };
     const values = [kind, auth, email, name, signature, JSON.stringify(config), this.#box.seal(fresh)];
     if (id) this.#db.run('UPDATE accounts SET kind=?, auth=?, email=?, name=?, signature=?, config=?, secret=? WHERE id=?', ...values, id);
@@ -118,8 +135,41 @@ export class MailService {
     return this.account(id);
   }
   /** Name and signature do not need a new connection test. */
-  updateProfile(id: number, name: string, signature: string) {
-    this.#db.run('UPDATE accounts SET name = ?, signature = ? WHERE id = ?', name, signature, id);
+  updateProfile(id: number, name: string, signature: string, aliases: Address[]) {
+    const config: AccountConfig = { ...EXTRAS, ...(JSON.parse(this.#row(id).config) as AccountConfig), aliases };
+    this.#db.run('UPDATE accounts SET name = ?, signature = ?, config = ? WHERE id = ?', name, signature, JSON.stringify(config), id);
+    this.#bus.emit({ type: 'accounts' });
+  }
+  /** Another mailbox the user may open with the sign-in of an existing Exchange account. */
+  addShared(id: number, email: string, name: string): Promise<Account> {
+    const r = this.#row(id), config = JSON.parse(r.config) as AccountConfig;
+    return this.save(null, { ...config, kind: r.kind, auth: r.auth, email, name, signature: '', username: config.username || r.email, shared: true, aliases: [] }, this.#secret(r));
+  }
+  /** Connects or disconnects the calendar and address book of an IMAP account. Without a password the stored one stays in use. */
+  async saveDav(id: number, dav: DavConfig | null, password: string | null) {
+    const r = this.#row(id), account = this.account(id), stored = this.#secret(r);
+    if (r.kind !== 'imap') throw new Error(t('This account already has a calendar and contacts on its server.'));
+    const secret: AccountSecret = { ...stored, davPassword: password ?? (dav?.username && dav.username !== account.dav?.username ? undefined : stored.davPassword) };
+    if (dav) {
+      const probe = this.#withDav({ ...account, dav }, secret, { capabilities: { ...NONE } } as Provider);
+      await probe.caldav?.calendars();
+      await probe.contacts?.list();
+    } else delete secret.davPassword;
+    const config: AccountConfig = { ...EXTRAS, ...(JSON.parse(r.config) as AccountConfig), dav };
+    this.#db.tx(() => {
+      this.#db.run('UPDATE accounts SET config = ?, secret = ? WHERE id = ?', JSON.stringify(config), this.#box.seal(secret), id);
+      if (dav?.calendarUrl !== account.dav?.calendarUrl) this.#db.run('DELETE FROM calendars WHERE account_id = ?', id);
+      if (dav?.contactsUrl !== account.dav?.contactsUrl) this.#db.run('DELETE FROM contacts WHERE account_id = ?', id);
+    });
+    await this.#disconnect(id);
+    this.#connect(id);
+    for (const type of ['calendar', 'contacts', 'accounts'] as const) this.#bus.emit({ type });
+  }
+  /** Trouble with the calendar or contacts does not affect the mail, so it is shown separately. */
+  setDavError(id: number, error: string | null) {
+    const live = this.#live.get(id);
+    if (!live || (live.davError ?? null) === error) return;
+    live.davError = error;
     this.#bus.emit({ type: 'accounts' });
   }
   async remove(id: number) {
@@ -151,7 +201,7 @@ export class MailService {
     let provider: Provider;
     try {
       provider = this.#build(
-        { kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature, ...(JSON.parse(r.config) as AccountConfig) }, secret,
+        { kind: r.kind, auth: r.auth, email: r.email, name: r.name, signature: r.signature, ...EXTRAS, ...(JSON.parse(r.config) as AccountConfig) }, secret,
         (tokens) => this.#db.run('UPDATE accounts SET secret = ? WHERE id = ?', this.#box.seal({ ...secret, tokens }), id));
     } catch (e) {
       provider = createDemoProvider(); // inert stand-in until the configuration is fixed
@@ -218,7 +268,7 @@ export class MailService {
 
   async #syncFolder(accountId: number, provider: Provider, f: Row) {
     const first = !f.synced_at;
-    const arrived: number[] = [];
+    const arrived: number[] = [], sent: number[] = [];
     let firstRunAi = 0;
     const since = Date.now() - this.#settings.get().syncDays * 86_400_000;
     for await (const batch of provider.sync(f.remote_id, { syncState: f.sync_state, since, known: () => this.store.knownRemoteIds(f.id) })) {
@@ -232,6 +282,7 @@ export class MailService {
         for (const m of batch.upserts ?? []) {
           const isNew = this.store.upsert(accountId, f.id, m);
           changed++;
+          if (isNew && !first && f.role === 'sent') sent.push(isNew);
           if (isNew && f.role === 'inbox' && !m.seen && !m.isDraft) {
             if (!first) fresh.push(isNew);
             else if (m.date > Date.now() - FIRST_RUN_AI.days * 86_400_000 && firstRunAi < FIRST_RUN_AI.max) { firstRunAi++; fresh.push(isNew); }
@@ -245,6 +296,38 @@ export class MailService {
     this.#db.run('UPDATE folders SET synced_at = ? WHERE id = ?', Date.now(), f.id);
     // Only now: rules may move mail, which needs the mailbox the sync was holding.
     if (arrived.length) await this.onArrival(arrived, false);
+    if (sent.length) this.onSent(sent);
+  }
+
+  // ---- searching on the server ----
+  /** Looks for mail that is not on this computer and stores what it finds, so that it can be opened like any other. */
+  async searchServer(q: string, folderId: number | null = null): Promise<{ ids: number[]; complete: boolean }> {
+    const terms = parseSearch(q), ids: number[] = [], stopAt = Date.now() + SERVER_SEARCH.ms;
+    if (!terms.words.length && terms.before === undefined && terms.after === undefined) throw new Error(t('Please enter a search term or a period.'));
+    let complete = true;
+    const errors: string[] = [];
+    await Promise.all(this.#db.all('SELECT id FROM accounts').map(async ({ id: accountId }) => {
+      const search = this.#live.get(accountId)?.provider.search;
+      if (!search) return;
+      const rank = (r: Row) => { const i = ORDER.indexOf(r.role); return i < 0 ? 99 : i; };
+      const folders = this.#db.all('SELECT * FROM folders WHERE account_id = ?', accountId)
+        .filter((f) => (folderId ? f.id === folderId : !['trash', 'junk', 'drafts', 'outbox'].includes(f.role))).sort((a, b) => rank(a) - rank(b));
+      const next = async (): Promise<void> => {
+        const f = folders.shift();
+        if (!f) return;
+        if (Date.now() > stopAt || ids.length >= SERVER_SEARCH.total) { complete = false; return; }
+        try {
+          const found = await search(f.remote_id, terms, this.store.knownRemoteIds(f.id), SERVER_SEARCH.perFolder);
+          if (found.length >= SERVER_SEARCH.perFolder) complete = false;
+          if (this.#db.get('SELECT 1 FROM folders WHERE id = ?', f.id)) this.#db.tx(() => { for (const m of found) { const id = this.store.upsert(accountId, f.id, m); if (id) ids.push(id); } });
+        } catch (e) { errors.push((e as Error).message); complete = false; }
+        return next();
+      };
+      await Promise.all([next(), next(), next()]);
+    }));
+    if (!ids.length && errors.length) throw new Error(t('Searching the server failed: {error}', { error: errors[0]! }));
+    if (ids.length) this.#bus.emit({ type: 'mail' });
+    return { ids: ids.sort((a, b) => this.store.row(b)!.date - this.store.row(a)!.date), complete };
   }
 
   // ---- actions ----
@@ -265,6 +348,8 @@ export class MailService {
       await provider.setFlags(folder.remote_id, remote, { [column]: on });
       this.#db.tx(() => rows.forEach((r) => this.#db.run(`UPDATE messages SET ${column} = ? WHERE id = ?`, Number(on), r.id)));
     };
+    // Whoever deletes or files a draft does not want to find its local copy again.
+    if (folder.role === 'drafts' && ['delete', 'archive', 'junk', 'move'].includes(action.type)) this.#db.run(`DELETE FROM drafts WHERE account_id = ? AND remote_id IN (${marks(remote)})`, folder.account_id, ...remote);
     switch (action.type) {
       case 'read': return flag('seen', true);
       case 'unread': return flag('seen', false);
@@ -347,6 +432,8 @@ export class MailService {
     if (!a) throw new Error(t('The attachment no longer exists.'));
     return { filename: a.filename, contentType: a.content_type, content: await this.provider(a.account_id).getAttachment(a.fid, a.mid, a.remote_id) };
   }
+
+  source(m: Row): Promise<Buffer> { return this.provider(m.account_id).source(this.store.folderRow(m.folder_id)!.remote_id, m.remote_id); }
 
   // ---- automatic replies ----
   async getAutoReply(id: number): Promise<AutoReply> {

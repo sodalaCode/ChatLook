@@ -21,7 +21,9 @@ interface GraphEvent {
 const FIELDS = 'id,iCalUId,subject,location,body,start,end,isAllDay,originalStartTimeZone,recurrence,type,seriesMasterId,isReminderOn,'
   + 'reminderMinutesBeforeStart,showAs,isOnlineMeeting,organizer,isOrganizer,responseStatus,attendees';
 const UTC = 'outlook.timezone="UTC"';
-const eventPath = (id: string) => `/me/events/${seg(id)}`;
+/** Events in calendars other people share are only found through their calendar. */
+const calendarPath = (calendar?: string) => (calendar ? `/me/calendars/${seg(calendar)}` : '/me');
+const eventPath = (id: string, calendar?: string) => `${calendarPath(calendar)}/events/${seg(id)}`;
 
 const STATUS: Record<string, AttendeeStatus> = { accepted: 'accepted', organizer: 'accepted', tentativelyaccepted: 'tentative', declined: 'declined' };
 const status = (response: string | undefined): AttendeeStatus => STATUS[response?.toLowerCase() ?? ''] ?? 'needs-action';
@@ -87,12 +89,12 @@ function bodyFor(description: string, current: GraphEvent | null) {
 }
 
 export function createCalendar(client: GraphClient): NonNullable<Provider['calendar']> {
-  const load = (id: string) => client.get<GraphEvent>(`${eventPath(id)}${query({ $select: FIELDS })}`, { prefer: [UTC] });
+  const load = (id: string, calendar?: string) => client.get<GraphEvent>(`${eventPath(id, calendar)}${query({ $select: FIELDS })}`, { prefer: [UTC] });
 
-  async function mastersOf(events: GraphEvent[]): Promise<Map<string, GraphEvent>> {
+  async function mastersOf(events: GraphEvent[], calendar?: string): Promise<Map<string, GraphEvent>> {
     const ids = [...new Set(events.map((e) => e.seriesMasterId).filter((id): id is string => !!id))];
     const select = query({ $select: 'id,iCalUId,start,end,isAllDay,originalStartTimeZone,recurrence' });
-    const answers = await client.batch<GraphEvent>(ids.map((id) => ({ method: 'GET', path: eventPath(id) + select, prefer: [UTC] })));
+    const answers = await client.batch<GraphEvent>(ids.map((id) => ({ method: 'GET', path: eventPath(id, calendar) + select, prefer: [UTC] })));
     const masters = new Map<string, GraphEvent>();
     answers.forEach((answer, i) => {
       if (answer.ok) masters.set(ids[i]!, answer.body);
@@ -102,9 +104,9 @@ export function createCalendar(client: GraphClient): NonNullable<Provider['calen
   }
 
   /** The event a change applies to: the series master for scope "series", else the event itself. */
-  async function target(remoteId: string, scope: EventScope): Promise<{ event: GraphEvent; clicked: GraphEvent }> {
-    const clicked = await load(remoteId);
-    return { clicked, event: scope === 'series' && clicked.seriesMasterId ? await load(clicked.seriesMasterId) : clicked };
+  async function target(remoteId: string, scope: EventScope, calendar?: string): Promise<{ event: GraphEvent; clicked: GraphEvent }> {
+    const clicked = await load(remoteId, calendar);
+    return { clicked, event: scope === 'series' && clicked.seriesMasterId ? await load(clicked.seriesMasterId, calendar) : clicked };
   }
 
   /**
@@ -152,15 +154,20 @@ export function createCalendar(client: GraphClient): NonNullable<Provider['calen
   }
 
   return {
-    async list(from, to) {
-      const path = `/me/calendarView${query({ startDateTime: new Date(from).toISOString(), endDateTime: new Date(to).toISOString(), $select: FIELDS, $top: 200 })}`;
+    async calendars() {
+      const list = await client.all<{ id: string; name?: string; hexColor?: string; canEdit?: boolean; isDefaultCalendar?: boolean }>(`/me/calendars${query({ $select: 'id,name,hexColor,canEdit,isDefaultCalendar', $top: 100 })}`);
+      return list.map((c) => ({ remoteId: c.id, name: c.name ?? '', color: /^#[0-9a-f]{6}$/i.test(c.hexColor ?? '') ? c.hexColor! : '', writable: c.canEdit !== false, primary: !!c.isDefaultCalendar }));
+    },
+
+    async list(from, to, calendar) {
+      const path = `${calendarPath(calendar)}/calendarView${query({ startDateTime: new Date(from).toISOString(), endDateTime: new Date(to).toISOString(), $select: FIELDS, $top: 200 })}`;
       const events = await client.all<GraphEvent>(path, { prefer: [UTC] });
-      const masters = await mastersOf(events);
+      const masters = await mastersOf(events, calendar);
       return events.map((e) => toRemote(e, e.seriesMasterId ? masters.get(e.seriesMasterId) : undefined));
     },
 
-    async create(input) {
-      await client.send('POST', '/me/events', {
+    async create(input, calendar) {
+      await client.send('POST', `${calendarPath(calendar)}/events`, {
         json: {
           subject: input.title, body: bodyFor(input.description, null), location: { displayName: input.location },
           isAllDay: input.allDay, start: graphTime(input.start, input.tz), end: graphTime(input.end, input.tz),
@@ -171,21 +178,37 @@ export function createCalendar(client: GraphClient): NonNullable<Provider['calen
       });
     },
 
-    async update(remoteId, input, scope) {
-      const { event, clicked } = await target(remoteId, scope);
+    async update(remoteId, input, scope, calendar) {
+      const { event, clicked } = await target(remoteId, scope, calendar);
       const patch = changes(scope === 'series' ? onMaster(input, event, clicked) : input, event, scope);
       // Not repeated after an unclear outcome: attendees might get the update twice.
-      if (Object.keys(patch).length) await client.send('PATCH', eventPath(event.id), { json: patch, idempotent: false });
+      if (Object.keys(patch).length) await client.send('PATCH', eventPath(event.id, calendar), { json: patch, idempotent: false });
     },
 
-    async remove(remoteId, scope) {
+    async remove(remoteId, scope, calendar) {
       try {
-        const { event } = await target(remoteId, scope);
-        if (event.isOrganizer !== false && event.attendees?.length) await client.send('POST', `${eventPath(event.id)}/cancel`, { json: {} });
-        else await client.send('DELETE', eventPath(event.id));
+        const { event } = await target(remoteId, scope, calendar);
+        if (event.isOrganizer !== false && event.attendees?.length) await client.send('POST', `${eventPath(event.id, calendar)}/cancel`, { json: {} });
+        else await client.send('DELETE', eventPath(event.id, calendar));
       } catch (error) {
         if (!(error instanceof GraphError) || error.status !== 404) throw error; // already gone
       }
+    },
+
+    async freeBusy(addresses, from, to) {
+      const time = (ms: number) => ({ dateTime: new Date(ms).toISOString().slice(0, 19), timeZone: 'UTC' });
+      const out: ({ start: number; end: number }[] | null)[] = [];
+      for (let i = 0; i < addresses.length; i += 20) {
+        const schedules = addresses.slice(i, i + 20);
+        const answer = await client.send('POST', '/me/calendar/getSchedule', { json: { schedules, startTime: time(from), endTime: time(to), availabilityViewInterval: 30 }, prefer: [UTC], idempotent: true });
+        const found = new Map<string, any>((answer?.value ?? []).map((s: any) => [String(s.scheduleId).toLowerCase(), s]));
+        for (const a of schedules) {
+          const s = found.get(a.toLowerCase());
+          out.push(!s || s.error || !s.scheduleItems ? null
+            : s.scheduleItems.filter((x: any) => !['free', 'workingElsewhere'].includes(x.status)).map((x: any) => ({ start: instant(x.start), end: instant(x.end) })));
+        }
+      }
+      return out;
     },
 
     async respond(inviteId, answer, comment) {

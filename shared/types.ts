@@ -30,10 +30,18 @@ export interface Account {
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
   ewsUrl: string;
   username: string;
+  /** A mailbox of someone else, opened with the user's own sign-in (`username`). */
+  shared: boolean;
+  /** Further addresses that belong to this mailbox and may be used as the sender. */
+  aliases: Address[];
+  /** Calendar and address book next to an IMAP mailbox. */
+  dav: DavConfig | null; davError: string | null;
   state: 'connecting' | 'online' | 'offline' | 'auth-error';
   error: string | null;
   capabilities: Capabilities;
 }
+
+export interface DavConfig { calendarUrl: string; contactsUrl: string; username: string }
 
 /** Suggested connection settings for an address. */
 export interface AccountDefaults {
@@ -97,11 +105,39 @@ export interface InviteInfo {
   location: string; organizer: Address | null; recurring: boolean; myStatus: AttendeeStatus | null;
 }
 
+/** Something the user can add with one click. Until then it has no effect. */
+export type Suggestion = { id: number; messageId: number } & (
+  | { kind: 'event'; title: string; start: string; end: string | null; location: string } // wall clock; a day only: all-day
+  | { kind: 'task'; title: string; due: string | null }
+  | { kind: 'contact'; name: string; email: string; phone: string; company: string; jobTitle: string; address: string }
+  | { kind: 'folder'; folderId: number; path: string });
+
+/** An open matter from a message the user sent. */
+export interface FollowUp { id: number; kind: 'waiting' | 'promise'; text: string; person: string; subject: string; sentAt: number; due: number | null; messageId: number | null }
+
 export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threadUnread' | 'ai'> {
   cc: Address[]; bcc: Address[]; replyTo: Address[]; folderRole: FolderRole; folderName: string;
   html: string | null; text: string; hasRemoteImages: boolean;
-  attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null;
+  attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null; suggestions: Suggestion[];
+  /** Signs that the sender may not be who they seem to be. */
+  warnings: string[];
+  /** How to leave the mailing list: with one click, by a mail that ChatLook sends, or on a web page. */
+  unsubscribe: { kind: 'click' | 'mail' | 'web'; target: string } | null;
+  /** sealed: the text is only readable after decrypting or unpacking. */
+  smime: 'signed' | 'sealed' | null;
 }
+
+/** What S/MIME says about a mail; checked when it is opened. */
+export interface SmimeInfo {
+  encrypted: boolean;
+  signature: { state: 'valid' | 'unknown' | 'other' | 'changed'; name: string; email: string; issuer: string; reason: string } | null;
+  /** Exactly what was signed or encrypted; for encrypted mail it is never stored. */
+  content: { text: string; html: boolean; hasRemoteImages: boolean; attachments: { index: number; filename: string; contentType: string; size: number }[] };
+}
+export interface CertificateInfo { id: number; own: boolean; name: string; emails: string[]; issuer: string; until: number; trusted: boolean; encrypts: boolean }
+
+/** A piece of text for messages that are written again and again. */
+export interface Template { id: number; name: string; html: string }
 
 export type ComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
 
@@ -109,6 +145,8 @@ export interface OutgoingAttachment { filename: string; contentType: string; con
 
 export interface ComposePayload {
   accountId: number;
+  /** One of the further addresses of the account; otherwise its main address. */
+  from?: string | null;
   mode: ComposeMode;
   to: Address[]; cc: Address[]; bcc: Address[];
   subject: string;
@@ -120,9 +158,25 @@ export interface ComposePayload {
   attachments: OutgoingAttachment[];
   importance: 'high' | 'normal' | 'low';
   requestReadReceipt: boolean;
+  /** Remind the user if nobody has answered after this many days. */
+  remindDays?: number | null;
+  /** S/MIME */
+  sign?: boolean; encrypt?: boolean;
 }
 
 export interface LocalDraft { id: number; updatedAt: number; payload: ComposePayload }
+
+/** A mail the AI refers to in an answer. */
+export interface MailRef { id: number; from: string; subject: string; date: number; gone?: boolean }
+/** One question to the mailbox and its answer. The text marks its sources as [M12]. */
+export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; model: string | null; createdAt: number }
+export interface ChatInfo { id: number; title: string; updatedAt: number }
+
+export interface Brief { text: string; refs: MailRef[]; createdAt: number }
+export interface Today {
+  events: CalendarOccurrence[]; important: MessageSummary[]; drafts: MessageSummary[]; followUps: FollowUp[]; tasks: Task[];
+  suggestions: (Suggestion & { from: string; subject: string })[]; brief: Brief | null;
+}
 
 export interface OutboxItem {
   id: number; sendAt: number; status: 'queued' | 'sending' | 'failed' | 'uncertain';
@@ -132,9 +186,13 @@ export interface OutboxItem {
 export type AttendeeStatus = 'accepted' | 'tentative' | 'declined' | 'needs-action';
 export interface Attendee { name: string; address: string; status: AttendeeStatus }
 
+export interface Calendar { id: number; accountId: number | null; name: string; color: string; writable: boolean; main: boolean; visible: boolean }
+/** Whether people have time, and when all of them do. `busy: null`: not known. */
+export interface Availability { people: { address: string; busy: boolean | null }[]; slots: { start: number; end: number }[] }
+
 /** One concrete occurrence, ready to be placed on the calendar grid. */
 export interface CalendarOccurrence {
-  key: string; eventId: number; accountId: number | null;
+  key: string; eventId: number; accountId: number | null; calendarId: number | null;
   title: string; location: string; description: string;
   start: number; end: number; // epoch ms; all-day: UTC midnights, end exclusive
   allDay: boolean; recurring: boolean; rrule: string | null; tz: string;
@@ -144,6 +202,8 @@ export interface CalendarOccurrence {
 
 export interface EventInput {
   accountId: number | null; // null: local calendar
+  /** Without it: the main calendar of the account. */
+  calendarId?: number | null;
   title: string; location: string; description: string;
   /** Wall clock in `tz`: "2026-12-27T10:00". All-day: "2026-12-27", end exclusive. */
   start: string; end: string; tz: string; allDay: boolean;
@@ -217,9 +277,15 @@ export interface Settings {
   mcpServers: McpServer[];
   aiAboutMe: string;               // role, company …
   aiStyle: string;                 // tone and rules
+  aiLearnedStyle: string;          // how the user writes, taken from their sent mail
+  aiCheckSending: boolean;         // let the AI read every mail once more before it goes out
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
+  aiAttachments: boolean;          // hand over the text of attachments
+  aiSuggestions: boolean;          // look for appointments, tasks and contacts in new mail
+  aiFollowUps: boolean;            // read sent mail for open questions and promises
   aiDailyLimit: number;
+  smimeSign: boolean;              // sign whenever there is a certificate for the sender
   undoSeconds: number;
   syncDays: number;
   loadRemoteImages: boolean;
@@ -241,7 +307,7 @@ export interface UpdateStatus {
 }
 
 export interface Bootstrap {
-  accounts: Account[]; folders: Folder[]; categories: Category[]; settings: Settings;
+  accounts: Account[]; folders: Folder[]; categories: Category[]; calendars: Calendar[]; settings: Settings;
   counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number };
   demo: boolean; version: string;
   /** What 'system' stands for is up to the server, so that both sides speak the same language. */
@@ -251,7 +317,7 @@ export interface Bootstrap {
 export type ServerEvent =
   | { type: 'mail' } | { type: 'accounts' } | { type: 'outbox' } | { type: 'calendar' }
   | { type: 'contacts' } | { type: 'tasks' } | { type: 'settings' } | { type: 'update' }
-  | { type: 'ai'; messageId: number }
+  | { type: 'followups' } | { type: 'ai'; messageId: number }
   | { type: 'notify'; kind: 'mail' | 'reminder' | 'snooze' | 'error' | 'ai'; title: string; body: string; messageId?: number };
 
 /** What the desktop program offers the page as `window.desktop`; missing in the browser. */

@@ -15,10 +15,10 @@ export function monthDays(d: Date): Date[] {
   return Array.from({ length: Math.round((last.getTime() - first.getTime()) / DAY) + 7 }, (_, i) => addDays(first, i));
 }
 
-interface Props { days: Date[]; day: Date; shown: (e: CalendarOccurrence) => boolean; color: (e: CalendarOccurrence) => string; onDay: (d: Date) => void; onOpen: (e: CalendarOccurrence) => void; onNew: () => void }
+interface Props { days: Date[]; day: Date; color: (e: CalendarOccurrence) => string; onDay: (d: Date) => void; onOpen: (e: CalendarOccurrence) => void; onNew: () => void }
 
 /** Beside the calendar on wide windows: a month to jump around in, and what comes next. */
-export function CalendarSide({ days, day, shown, color, onDay, onOpen, onNew }: Props) {
+export function CalendarSide({ days, day, color, onDay, onOpen, onNew }: Props) {
   const [month, setMonth] = useState(day);
   useEffect(() => setMonth(day), [day]);
   const [, tick] = useState(0);
@@ -27,7 +27,7 @@ export function CalendarSide({ days, day, shown, color, onDay, onOpen, onNew }: 
   const inMonth = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${cells[0]!.getTime() - DAY}&to=${addDays(cells.at(-1)!, 2).getTime()}`).data ?? [];
   const today = midnight(new Date());
   const ahead = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${today.getTime() - DAY}&to=${addDays(today, AHEAD).getTime()}`).data;
-  const open = (e: CalendarOccurrence) => shown(e) && e.myStatus !== 'declined';
+  const open = (e: CalendarOccurrence) => e.myStatus !== 'declined';
 
   const busy = new Set<string>();
   for (const e of inMonth.filter(open)) for (const d of cells) if (startOf(e) < addDays(d, 1) && endOf(e) > d) busy.add(isoDay(d));

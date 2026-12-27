@@ -67,3 +67,25 @@ export async function discover(email: string): Promise<AccountDefaults> {
   if (i?.[0]?.name && s?.[0]?.name) return { email, ...NONE, kind: 'imap', auth: 'password', imapHost: i[0].name, imapPort: i[0].port, smtpHost: s[0].name, smtpPort: s[0].port, hint: '', label: '' };
   return { email, ...imap(`imap.${domain}`, `smtp.${domain}`, 465, msg('The servers are a guess. Please check them against the details of your provider, or choose “Exchange” if the mailbox is on an Exchange server.')), guessed: true };
 }
+
+const DAV_HOSTS: [RegExp, string, string][] = [
+  [/(^|\.)gmx\.(net|de|com)$/, 'https://caldav.gmx.net/', 'https://carddav.gmx.net/'],
+  [/(^|\.)web\.de$/, 'https://caldav.web.de/', 'https://carddav.web.de/'],
+  [/(^|\.)mail\.me\.com$/, 'https://caldav.icloud.com/', 'https://contacts.icloud.com/'],
+  [/(^|\.)mailbox\.org$/, 'https://dav.mailbox.org/', 'https://dav.mailbox.org/'],
+  [/(^|\.)posteo\.de$/, 'https://posteo.de:8443/', 'https://posteo.de:8443/'],
+  [/(^|\.)fastmail\.com$/, 'https://caldav.fastmail.com/', 'https://carddav.fastmail.com/'],
+  [/(^|\.)yahoo\.com$/, 'https://caldav.calendar.yahoo.com/', 'https://carddav.address.yahoo.com/'],
+];
+/** Where the calendar and address book of an IMAP account probably are. Only a suggestion: the user sees it before a password is sent. */
+export async function discoverDav(email: string, imapHost: string): Promise<{ calendarUrl: string; contactsUrl: string }> {
+  const known = DAV_HOSTS.find(([re]) => re.test(imapHost.toLowerCase()));
+  if (known) return { calendarUrl: known[1], contactsUrl: known[2] };
+  const domain = email.split('@')[1] ?? '';
+  const at = async (service: string) => {
+    const [r] = await limit(resolveSrv(`_${service}._tcp.${domain}`), 4_000) ?? [];
+    return r && /^[a-z0-9.-]+$/i.test(r.name) ? `https://${r.name}${r.port === 443 ? '' : `:${r.port}`}/` : '';
+  };
+  const [calendarUrl, contactsUrl] = await Promise.all([at('caldavs'), at('carddavs')]);
+  return { calendarUrl, contactsUrl };
+}

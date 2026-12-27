@@ -1,4 +1,5 @@
 import { t } from '../../shared/i18n.ts';
+import { DEMO_FILES } from './demo-files.ts';
 import type { Provider } from './types.ts';
 
 /** Offline mailbox for the demo: every change stays in the local database, nothing is ever sent. */
@@ -18,7 +19,8 @@ export function createDemoProvider(): Provider {
     async setFlags() {},
     async move(_f, ids) { return new Map(ids.map((id) => [id, id])); },
     async remove() {},
-    async getAttachment() { return Buffer.from('Sample content of the demo attachment.\n'); },
+    async source() { throw new Error(t('Not available in the demo.')); },
+    async getAttachment(_f, message) { return DEMO_FILES[message]?.() ?? Buffer.from('Sample content of the demo attachment.\n'); },
     async send() {}, async saveDraft() { return null; },
   };
 }

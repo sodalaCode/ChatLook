@@ -79,12 +79,21 @@ export function messagesOf(body: XmlNode): ResponseMessage[] {
 export class EwsClient {
   readonly http: EwsHttp;
   readonly email: string;
+  readonly #shared: boolean;
   readonly tuning: Tuning;
 
-  constructor(options: Omit<HttpOptions, 'timeoutMs'> & { email: string }, tuning: Tuning = DEFAULT_TUNING) {
+  constructor(options: Omit<HttpOptions, 'timeoutMs'> & { email: string; shared?: boolean }, tuning: Tuning = DEFAULT_TUNING) {
     this.http = new EwsHttp({ ...options, timeoutMs: tuning.timeoutMs });
     this.email = options.email;
+    this.#shared = !!options.shared;
     this.tuning = tuning;
+  }
+
+  /** Names such as "inbox" mean the user's own mailbox unless another one is given. Text in a request is escaped, so this only meets elements. */
+  #inMailbox(xml: string): string {
+    if (!this.#shared) return xml;
+    const mailbox = el('t:Mailbox', null, el('t:EmailAddress', null, this.email)).xml;
+    return xml.replace(/<t:DistinguishedFolderId Id="([a-z]+)"\/>/g, (_, id: string) => `<t:DistinguishedFolderId Id="${id}">${mailbox}</t:DistinguishedFolderId>`);
   }
 
   /** Sends a request and returns the element inside soap:Body. */
@@ -107,7 +116,7 @@ export class EwsClient {
   }
 
   async #exchange<T extends ResponseMessage[] | null>(xml: Xml, o: CallOptions, read: (body: XmlNode) => T) {
-    const body = envelope(xml, o.timeZone);
+    const body = this.#inMailbox(envelope(xml, o.timeZone));
     for (let attempt = 0; ; attempt++) {
       let failure: EwsError;
       try {
@@ -139,7 +148,7 @@ export class EwsClient {
     const decoder = new TextDecoder();
     let buffer = '';
     const res = await this.http.request({
-      ...o, body: envelope(xml), idempotent: true, timeoutMs: this.tuning.streamIdleMs,
+      ...o, body: this.#inMailbox(envelope(xml)), idempotent: true, timeoutMs: this.tuning.streamIdleMs,
       onData: (chunk) => {
         buffer += decoder.decode(chunk, { stream: true });
         for (;;) {

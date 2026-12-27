@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, CheckSquare, Mail, Settings as Cog, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CheckSquare, Mail, MessageCircleQuestion, Settings as Cog, Sun, Users } from 'lucide-react';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
@@ -8,17 +8,19 @@ import { TitleBar } from './frame.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
 import { Find } from './palette.tsx';
-import { useUi } from './ui.tsx';
+import { Button, Dialog, useUi } from './ui.tsx';
 
 const editor = () => import('./compose.tsx');
 const Compose = lazy(() => editor().then((m) => ({ default: m.Compose })));
+const TodayPage = lazy(() => import('./today.tsx'));
+const AskPage = lazy(() => import('./ask.tsx'));
 const CalendarPage = lazy(() => import('./calendar.tsx'));
 const ContactsPage = lazy(() => import('./contacts.tsx'));
 const TasksPage = lazy(() => import('./tasks.tsx'));
 const KnowledgePage = lazy(() => import('./knowledge.tsx'));
 const SettingsPage = lazy(() => import('./settings.tsx'));
 
-const PAGES = [['mail', msg('Mail'), Mail], ['calendar', msg('Calendar'), CalendarDays], ['contacts', msg('Contacts'), Users], ['tasks', msg('Tasks'), CheckSquare], ['knowledge', msg('Knowledge'), BookOpen], ['settings', msg('Settings'), Cog]] as const;
+const PAGES = [['mail', msg('Mail'), Mail], ['today', msg('Today'), Sun], ['ask', msg('Ask'), MessageCircleQuestion], ['calendar', msg('Calendar'), CalendarDays], ['contacts', msg('Contacts'), Users], ['tasks', msg('Tasks'), CheckSquare], ['knowledge', msg('Knowledge'), BookOpen], ['settings', msg('Settings'), Cog]] as const;
 type Page = (typeof PAGES)[number][0];
 
 export interface AppState {
@@ -26,7 +28,10 @@ export interface AppState {
   go: (page: Page, detail?: string) => void;
   detail: string;
   compose: (payload: ComposePayload, draftId?: number | null) => void;
+  /** Looks for slips, asks if there are any, and hands the mail over. False: it stays where it is. */
   send: (payload: ComposePayload, options?: { sendAt?: number | null; draftId?: number | null }) => Promise<boolean>;
+  /** Shows what stands out in a mail. With `sending` the user decides whether it goes out nevertheless. */
+  check: (payload: ComposePayload, sending: boolean) => Promise<boolean>;
   /** Message to open, e.g. after a click on a notification. */
   wanted: number | null; want: (id: number | null) => void;
   /** Mail search in the title bar. */
@@ -102,7 +107,18 @@ export function App() {
   const unread = boot?.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0) ?? 0;
   useEffect(() => { document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
 
+  const [found, setFound] = useState<{ problems: string[]; sending: boolean; decide: (go: boolean) => void } | null>(null);
+  const check = useCallback<AppState['check']>(async (payload, sending) => {
+    const s = bootRef.current!.settings, ai = !sending || (s.aiEnabled && s.aiCheckSending);
+    if (!sending || ai) ui.toast(t('Reading the message once more …'), { ms: 2500 });
+    const r = await ui.attempt(api<{ problems: string[]; error: string | null }>('POST', '/check', { payload, ai }));
+    if (!r) return false;
+    if (r.error && !sending) ui.toast(r.error, { error: true });
+    if (!r.problems.length) { if (!sending && !r.error) ui.toast(t('Nothing stands out.')); return true; }
+    return new Promise((ok) => setFound({ problems: r.problems, sending, decide: (yes) => { setFound(null); ok(yes); } }));
+  }, [ui]);
   const send = useCallback<AppState['send']>(async (payload, { sendAt = null, draftId = null } = {}) => {
+    if (!await check(payload, true)) return false;
     const r = await ui.attempt(api<{ id: number }>('POST', '/send', { payload, sendAt, draftId }));
     if (!r) return false;
     const seconds = bootRef.current?.settings.undoSeconds ?? 0;
@@ -113,9 +129,9 @@ export function App() {
     ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
     refresh('outbox', 'boot', 'drafts');
     return true;
-  }, [openCompose, ui]);
+  }, [check, openCompose, ui]);
 
-  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, wanted, query]);
+  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, check, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, check, wanted, query]);
   if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
   if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Welcome /></div></Context.Provider>;
   return (
@@ -135,6 +151,8 @@ export function App() {
         </nav>
         <Suspense fallback={<main className="page" />}>
           {route.page === 'mail' && <MailPage />}
+          {route.page === 'today' && <TodayPage />}
+          {route.page === 'ask' && <AskPage />}
           {route.page === 'calendar' && <CalendarPage />}
           {route.page === 'contacts' && <ContactsPage />}
           {route.page === 'tasks' && <TasksPage />}
@@ -142,6 +160,8 @@ export function App() {
           {route.page === 'settings' && <SettingsPage />}
         </Suspense>
         {compose && <Suspense><Compose key={compose.key} state={compose} onClose={() => setCompose(null)} /></Suspense>}
+        {found && <Dialog title={found.sending ? t('Before you send') : t('What stands out')} onClose={() => found.decide(false)} footer={found.sending ? <><Button onClick={() => found.decide(true)}>{t('Send anyway')}</Button><Button kind="main" onClick={() => found.decide(false)}>{t('Keep editing')}</Button></> : <Button kind="main" onClick={() => found.decide(false)}>{t('OK')}</Button>}>
+          <ul className="problems">{found.problems.map((x) => <li key={x} dir="auto">{x}</li>)}</ul></Dialog>}
       </div>
     </Context.Provider>
   );

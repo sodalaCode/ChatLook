@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { Bootstrap } from '../../shared/types.ts';
 import { startServer, type StartOptions } from '../../server/app.ts';
 
@@ -15,7 +16,9 @@ export async function app(opts: Partial<StartOptions> = {}) {
     if (!r.ok) throw new Error((JSON.parse(text) as { error: string }).error);
     return JSON.parse(text) as T;
   };
-  return { ...s, dataDir, raw, api, boot: () => api<Bootstrap>('GET', '/bootstrap'), stop: async () => { await s.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  /** A look into the database from outside, or a change that no route offers. */
+  const sql = (text: string, ...values: SQLInputValue[]): any[] => { const db = new DatabaseSync(join(dataDir, 'chatlook.db'), { timeout: 5_000 }); try { return db.prepare(text).all(...values); } finally { db.close(); } };
+  return { ...s, sql, dataDir, raw, api, boot: () => api<Bootstrap>('GET', '/bootstrap'), stop: async () => { await s.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 
 /** Repeats until the check returns something truthy. */

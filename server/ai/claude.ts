@@ -1,14 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { accessSync, constants, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { t } from '../../shared/i18n.ts';
 import type { AiConnection, AiSource, ConnectorTool } from '../../shared/types.ts';
 import type { SettingsStore } from '../settings.ts';
+import { serveTools } from './toolserver.ts';
 import { AiError, parseAnswer, type AiEngine, type AiRequest, type AiResult } from './engine.ts';
 
 // Claude is reached through the unmodified Claude Code program on the user's computer. The user signs in
 // there with their own Claude subscription, in Anthropic's own flow. ChatLook never sees or stores a token.
+/** Name under which Claude sees ChatLook's own tools. */
+const OWN = 'mailbox';
 const RUN_TIMEOUT = 5 * 60_000;
 const MODELS = [{ id: 'opus', name: 'Claude Opus' }, { id: 'sonnet', name: 'Claude Sonnet' }, { id: 'haiku', name: 'Claude Haiku' }, { id: 'fable', name: 'Claude Fable' }];
 
@@ -37,7 +41,7 @@ export function findClaude(env = process.env, win = process.platform === 'win32'
 }
 
 export class ClaudeEngine implements AiEngine {
-  #settings: SettingsStore; #cwd: string;
+  #settings: SettingsStore; #cwd: string; #dir: string;
   #login: ChildProcess | null = null;
   #running = new Set<ChildProcess>();
   #loginError: string | null = null;
@@ -45,6 +49,7 @@ export class ClaudeEngine implements AiEngine {
   constructor(settings: SettingsStore, dataDir: string) {
     this.#settings = settings;
     // An empty folder of our own: no project files, no CLAUDE.md, no project settings.
+    this.#dir = dataDir;
     this.#cwd = join(dataDir, 'claude');
     mkdirSync(this.#cwd, { recursive: true });
   }
@@ -53,6 +58,8 @@ export class ClaudeEngine implements AiEngine {
     const env = { ...process.env };
     // Use the sign-in, never a stray API key that would be billed separately.
     for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'ELECTRON_RUN_AS_NODE']) delete env[k];
+    // Our own tools are served on this computer and must not go through a company proxy.
+    for (const k of ['NO_PROXY', 'no_proxy']) env[k] = [env[k], '127.0.0.1'].filter(Boolean).join(',');
     env['ENABLE_TOOL_SEARCH'] = 'false';
     env['CLAUDE_CODE_MCP_STARTUP_WAIT_MS'] = '20000';
     return env;
@@ -132,15 +139,19 @@ export class ClaudeEngine implements AiEngine {
     const model = req.purpose === 'triage' ? s.claudeTriageModel : s.claudeModel;
     const servers = req.purpose === 'draft' ? s.mcpServers.filter((m) => m.enabled && m.allowedTools.length) : [];
     const connectors = req.purpose === 'draft' ? s.claudeTools : [];
-    const config = { mcpServers: Object.fromEntries(servers.map((m) => {
+    const own = req.tools?.length ? await serveTools(req.tools) : null;
+    const config = { mcpServers: { ...Object.fromEntries(servers.map((m) => {
       const token = this.#settings.secret(`mcp:${m.id}`);
       return [`cl_${m.id}`, { type: 'http', url: m.url, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) }];
-    })) };
-    const allowed = [...connectors, ...servers.flatMap((m) => m.allowedTools.map((t) => `mcp__cl_${m.id}__${t}`))];
+    })), ...(own ? { [OWN]: { type: 'http', url: own.url, headers: { Authorization: `Bearer ${own.token}` } } } : {}) } };
+    const allowed = [...connectors, ...servers.flatMap((m) => m.allowedTools.map((t) => `mcp__cl_${m.id}__${t}`)), ...(own ? req.tools!.map((t) => `mcp__${OWN}__${t.name}`) : [])];
+    // In a file, because command lines can be read by every user of the computer.
+    const file = servers.length || own ? join(this.#dir, `mcp-${randomUUID()}.json`) : null;
+    if (file) writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
     const child = this.#spawn(this.#args(model, [
       '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema), '--effort', req.purpose === 'triage' ? 'low' : 'medium',
       ...(connectors.length ? [] : ['--strict-mcp-config']),
-      ...(servers.length ? ['--mcp-config', JSON.stringify(config)] : []),
+      ...(file ? ['--mcp-config', file] : []),
       ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
     ]));
     child.stdin?.end(req.user); // the mail goes through stdin, so it never shows up in the process list
@@ -151,7 +162,7 @@ export class ClaudeEngine implements AiEngine {
         for (const block of ev.message?.content ?? []) {
           if (block.type === 'tool_use' && block.name?.startsWith('mcp__')) calls.set(block.id!, block.name);
           const tool = block.type === 'tool_result' && !block.is_error ? calls.get(block.tool_use_id!) : undefined;
-          if (tool) {
+          if (tool && !tool.startsWith(`mcp__${OWN}__`)) {
             const server = servers.find((m) => tool.startsWith(`mcp__cl_${m.id}__`));
             sources.push({ kind: 'mcp', title: server?.label ?? tool.split('__')[1]!.replace(/^claude_ai_/, '').replace(/_/g, ' '), snippet: resultText(block.content).slice(0, 400), score: null });
           }
@@ -161,12 +172,12 @@ export class ClaudeEngine implements AiEngine {
         const value = ev.structured_output !== undefined ? parseAnswer(JSON.stringify(ev.structured_output), req.validate) : parseAnswer(ev.result ?? '', req.validate);
         const u = ev.usage;
         return {
-          value, sources, model: Object.keys(ev.modelUsage ?? {})[0] ?? model,
+          value, sources: [...sources, ...own?.sources ?? []], model: Object.keys(ev.modelUsage ?? {})[0] ?? model,
           tokensIn: (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0), tokensOut: u?.output_tokens ?? 0,
         };
       }
       throw new AiError('retry', t('Claude Code stopped unexpectedly.'));
-    } finally { child.kill(); }
+    } finally { child.kill(); own?.close(); if (file) rmSync(file, { force: true }); }
   }
 }
 

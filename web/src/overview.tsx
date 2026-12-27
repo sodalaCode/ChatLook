@@ -36,7 +36,7 @@ export function Overview({ onOpen, onDrafts }: { onOpen: (id: number) => void; o
   };
   return (
     <div className="overview">
-      <h1>{new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
+      <h1><button type="button" title={t('Today')} onClick={() => go('today')}>{new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}<ChevronRight size={22} /></button></h1>
       {ready.length > 0 && (
         <Block className="ready" icon={<PenLine size={16} />} title={boot.counts.aiReady === 1 ? t('One reply draft is ready') : t('{n} reply drafts are ready', { n: boot.counts.aiReady })} onOpen={onDrafts}>
           {ready.map((m) => (
@@ -65,7 +65,7 @@ export function Overview({ onOpen, onDrafts }: { onOpen: (id: number) => void; o
   );
 }
 
-/** Short list under a heading that leads to the full one. */
-export function Block({ icon, title, onOpen, className = '', children }: { icon: ReactNode; title: string; onOpen: () => void; className?: string; children: ReactNode }) {
-  return <section className={`block ${className}`}><h2><button type="button" onClick={onOpen}>{icon}{title}<ChevronRight size={15} /></button></h2><ul>{children}</ul></section>;
+/** Short list under a heading that leads to the full one, if there is one. */
+export function Block({ icon, title, onOpen, className = '', children }: { icon: ReactNode; title: string; onOpen?: () => void; className?: string; children: ReactNode }) {
+  return <section className={`block ${className}`}><h2>{onOpen ? <button type="button" onClick={onOpen}>{icon}{title}<ChevronRight size={15} /></button> : <span>{icon}{title}</span>}</h2><ul>{children}</ul></section>;
 }

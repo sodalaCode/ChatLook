@@ -1,12 +1,13 @@
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Bold, ChevronDown, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, MoreHorizontal, Paperclip, Quote, Sparkles, Strikethrough, Trash2, Underline, X } from 'lucide-react';
+import { Bold, ChevronDown, Italic, Link2, List, ListOrdered, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal, Paperclip, Quote, ShieldCheck, Sparkles, SpellCheck, Strikethrough, NotepadText, Trash2, Underline, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { MessageView } from './reader.tsx';
+import { MessageView, REMIND } from './reader.tsx';
+import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
 import { Avatar, Button, Check, Dialog, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
 
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
@@ -16,7 +17,7 @@ const startsLarge = (p: ComposePayload) => innerWidth >= 1000 && (localStorage.g
 const MAX_BYTES = 25 * 1024 * 1024;
 
 export function Compose({ state, onClose }: { state: ComposeState; onClose: () => void }) {
-  const { boot, send, wanted, query } = useApp();
+  const { boot, send, check, go, wanted, query } = useApp();
   const ui = useUi();
   const [p, setP] = useState(state.payload);
   const [copies, setCopies] = useState(state.payload.cc.length + state.payload.bcc.length > 0);
@@ -25,6 +26,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
   const [over, setOver] = useState(false);
+  const [keep, setKeep] = useState<string | null>(null);
+  const templates = useTemplates();
   const draftId = useRef(state.draftId), touched = useRef(false), closed = useRef(false), saving = useRef<Promise<unknown>>(Promise.resolve());
   const files = useRef<HTMLInputElement>(null);
   // The large view covers the page, so it steps aside as soon as someone wants to see something there.
@@ -35,6 +38,17 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = true; setSaved(false); setP((x) => ({ ...x, ...patch })); }, []);
   const source = useGet<MessageFull>('source', p.relatedMessageId ? `/messages/${p.relatedMessageId}` : null).data;
 
+  // S/MIME is only offered to those who have a certificate for the sender.
+  const account = boot.accounts.find((a) => a.id === p.accountId)!, sender = p.from ?? account.email, everyone = [...p.to, ...p.cc].map((a) => a.address);
+  const [ready, setReady] = useState<{ own: boolean; missing: string[] } | null>(null);
+  const names = everyone.join('\n');
+  useEffect(() => {
+    let current = true;
+    void api<{ own: boolean; missing: string[] }>('POST', '/certificates/ready', { sender, recipients: names ? names.split('\n') : [] }).then((r) => { if (current) setReady(r); }, () => {});
+    return () => { current = false; };
+  }, [sender, names]);
+  const sign = p.sign ?? (boot.settings.smimeSign && !!ready?.own);
+
   const editor = useEditor({
     extensions: [StarterKit.configure({ link: { openOnClick: false, defaultProtocol: 'https' } })], content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
     textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' } },
@@ -44,13 +58,13 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const latest = useRef(p);
   latest.current = p;
   // Every change is kept; a crash or a closed window loses nothing.
-  const save = useCallback((payload: ComposePayload) => {
-    saving.current = saving.current.then(async () => { if (closed.current) return; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload }); draftId.current = r.id; if (latest.current === payload) { touched.current = false; setSaved(true); } }).catch(() => {});
+  const save = useCallback((payload: ComposePayload, done = false) => {
+    saving.current = saving.current.then(async () => { if (closed.current) return; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload, done }); draftId.current = r.id; if (latest.current === payload) { touched.current = false; setSaved(true); } }).catch(() => {});
     return saving.current;
   }, []);
   useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p), 1200); return () => clearTimeout(timer); }, [p, save]);
   // Another message takes the place of this one.
-  useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current).then(() => refresh('drafts', 'boot')); }, [save]);
+  useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot')); }, [save]);
 
   const attach = async (list: Iterable<File>) => {
     const added = await ui.attempt(Promise.all([...list].map(async (f) => ({ filename: f.name, contentType: f.type || 'application/octet-stream', contentBase64: await readBase64(f) }))));
@@ -61,21 +75,17 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   };
 
   const submit = async (sendAt: number | null = null) => {
-    const everyone = [...p.to, ...p.cc, ...p.bcc], bad = everyone.find((a) => !validAddress(a.address));
+    const all = [...p.to, ...p.cc, ...p.bcc], bad = all.find((a) => !validAddress(a.address));
     if (bad) return ui.toast(t('“{address}” is not a valid address.', { address: bad.address }), { error: true });
-    if (!everyone.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
-    const text = editor?.getText() ?? '';
-    if (!p.subject.trim() && !confirm(t('Send without a subject?'))) return;
-    if (/\b(attached|attachment|enclosed|anbei|angehängt|im Anhang|als Anlage|adjunt[oa]s?|ci-joints?|pi[èe]ces? jointes?|in allegato|allegat[oaie])\b/i.test(text) && !p.attachments.length && !p.forwardAttachmentIds.length && !confirm(t('The text mentions an attachment, but nothing is attached. Send anyway?'))) return;
-    const gap = /\[[^\]\n]{2,120}\]/.exec(text);
-    if (gap && !confirm(t('The text still contains a placeholder: {gap}. Send anyway?', { gap: gap[0] }))) return;
+    if (!all.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
+    if (p.encrypt && ready && (!ready.own || ready.missing.length)) return ui.toast(ready.own ? t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing[0]! }) : t('There is no valid certificate for {address}. You can add one in the settings.', { address: sender }), { error: true });
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back
-    if (await send({ ...p, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
+    if (await send({ ...p, sign, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
     else { closed.current = false; setBusy(false); }
   };
-  const close = async () => { if (touched.current) await save(p); closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved under “Drafts”')); };
+  const close = async () => { if (touched.current || draftId.current) await save(touched.current ? { ...p, html: editor?.getHTML() ?? p.html } : p, true); closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved as a draft')); };
   const discard = async () => {
     if (touched.current || draftId.current) { if (!confirm(t('Discard this message?'))) return; }
     await saving.current; closed.current = true;
@@ -86,7 +96,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (!editor || !ai.prompt.trim()) return;
     setAi({ ...ai, busy: true, note: '' });
     const signature = boot.accounts.find((a) => a.id === p.accountId)?.signature ?? '';
-    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId }));
+    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc].map((a) => a.address) }));
     if (r) { editor.commands.setContent(textToHtml(r.reply) + signature, { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: r.openQuestions.length ? t('Still open: {questions}', { questions: r.openQuestions.join(' ') }) : t('Inserted. Ctrl+Z brings back the previous text.') }); }
     else setAi((x) => ({ ...x, busy: false }));
   };
@@ -101,12 +111,14 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
       onDrop={(e) => { setOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); void attach(e.dataTransfer.files); } }}>
       <header><h2>{title}</h2>{saved && <small role="status">{t('Saved')}</small>}<span className="push" /><span className="not-small"><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={resize}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></header>
       <div className="compose-fields">
-        {boot.accounts.length > 1 && <label className="line"><span>{t('From')}</span><select value={p.accountId} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
-          const next = Number(e.target.value), before = boot.accounts.find((a) => a.id === p.accountId)?.signature, after = boot.accounts.find((a) => a.id === next)?.signature ?? '';
+        {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
+          const [id, from] = e.target.value.split(' '), next = Number(id);
+          if (next === p.accountId) return change({ from: from || null });
+          const before = boot.accounts.find((a) => a.id === p.accountId)?.signature, after = boot.accounts.find((a) => a.id === next)?.signature ?? '';
           const html = editor?.getHTML() ?? p.html;
           if (before && editor && html.endsWith(before)) editor.commands.setContent(html.slice(0, -before.length) + after);
-          change({ accountId: next });
-        }}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.name ? `${a.name} <${a.email}>` : a.email}</option>)}</select></label>}
+          change({ accountId: next, from: from || null });
+        }}>{boot.accounts.flatMap((a) => [{ name: a.name, address: a.email, from: '' }, ...a.aliases.map((x) => ({ name: x.name || a.name, address: x.address, from: x.address }))].map((x) => <option key={`${a.id} ${x.from}`} value={`${a.id} ${x.from}`}>{x.name ? `${x.name} <${x.address}>` : x.address}</option>))}</select></label>}
         <div className="line"><span id="to">{t('To')}</span><People label={t('To')} value={p.to} onChange={(to) => change({ to })} autoFocus={!p.to.length} />{!copies && <button type="button" className="text-btn" onClick={() => setCopies(true)}>{t('Cc/Bcc')}</button>}</div>
         {copies && <><div className="line"><span>Cc</span><People label="Cc" value={p.cc} onChange={(cc) => change({ cc })} /></div><div className="line"><span>{t('Bcc')}</span><People label={t('Bcc')} value={p.bcc} onChange={(bcc) => change({ bcc })} /></div></>}
         <label className="line title"><input value={p.subject} placeholder={t('Subject')} aria-label={t('Subject')} dir="auto" onChange={(e) => change({ subject: e.target.value })} /></label>
@@ -122,20 +134,30 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
       {ai.open && <form className="wishes" onSubmit={(e) => { e.preventDefault(); void askAi(); }}><Sparkles size={17} className={ai.busy ? 'thinking' : ''} />
         <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder={t('e.g. Ask politely to move the meeting to next week')} aria-label={t('Instruction for the AI')} />
         <Button type="submit" disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? t('Writing …') : t('Write')}</Button>{ai.note && <small>{ai.note}</small>}</form>}
+      {p.encrypt && ready && ready.missing.length > 0 && <p className="notice"><Lock size={16} /><span>{t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing.join(', ') })}</span></p>}
       <footer>
         <div className="send"><Button kind="main" disabled={busy} title={t('Ctrl+Enter')} onClick={() => void submit()}>{t('Send')}</Button>
           <Menu label={t('Send later')} icon={<ChevronDown size={16} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu></div>
         <IconButton label={t('Attach file')} onClick={() => files.current?.click()}><Paperclip size={17} /></IconButton>
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
+        <Menu label={t('Insert template')} icon={<NotepadText size={17} />}>{(done) => <>
+          {templates.map((x) => <button key={x.id} type="button" onClick={() => { done(); editor?.chain().focus().insertContent(fillIn(x.html, p.to)).run(); }}><bdi>{x.name}</bdi></button>)}
+          <button type="button" className="soft" disabled={!editor || editor.isEmpty} onClick={() => { done(); const html = editor!.getHTML(); setKeep(account.signature && html.endsWith(account.signature) ? html.slice(0, -account.signature.length) : html); }}>{t('Save this text as a template')}</button>
+          {templates.length > 0 && <button type="button" className="soft" onClick={() => { done(); void close(); go('settings', 'templates'); }}>{t('Manage templates')}</button>}</>}</Menu>
+        {boot.settings.aiEnabled && <IconButton label={t('Check before sending')} onClick={() => void check({ ...p, html: editor?.getHTML() ?? p.html }, false)}><SpellCheck size={17} /></IconButton>}
+        {(ready?.own || p.encrypt) && <><IconButton label={t('Sign')} on={sign} onClick={() => change({ sign: !sign })}><ShieldCheck size={17} /></IconButton>
+          <IconButton label={p.encrypt ? t('Encrypted. The subject stays readable.') : t('Encrypt')} on={!!p.encrypt} onClick={() => change({ encrypt: !p.encrypt })}>{p.encrypt ? <Lock size={17} /> : <LockOpen size={17} />}</IconButton></>}
         <Menu label={t('Options')} icon={<MoreHorizontal size={17} />}>{() => <div className="menu-form">
           <Check label={t('High importance')} checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
           <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
+          <Field label={t('Remind me if nobody answers')}><select value={p.remindDays ?? ''} onChange={(e) => change({ remindDays: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Never')}</option>{REMIND.map(([days, l]) => <option key={days} value={days}>{t(l)}</option>)}</select></Field>
         </div>}</Menu>
         {editor && <Toolbar editor={editor} />}
         <span className="push"><IconButton label={t('Discard')} onClick={() => void discard()}><Trash2 size={17} /></IconButton></span>
       </footer>
       {over && <div className="drop-hint"><Paperclip size={30} strokeWidth={1.5} />{t('Attach file')}</div>}
+      {keep !== null && <TemplateDialog value={{ id: null, name: '', html: keep }} onClose={() => setKeep(null)} />}
     </section>
   </>);
 }

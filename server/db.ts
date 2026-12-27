@@ -98,6 +98,51 @@ const MIGRATIONS = [
   CREATE VIRTUAL TABLE chunks_fts USING fts5 (name, text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
   CREATE TRIGGER chunks_fts_delete AFTER DELETE ON chunks BEGIN DELETE FROM chunks_fts WHERE rowid = old.id; END;
   `,
+  // 0.2: attachments and the whole mailbox for the AI, drafts on the server
+  `
+  ALTER TABLE messages ADD COLUMN no_ai INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE attachment_texts (attachment_id INTEGER PRIMARY KEY REFERENCES attachments ON DELETE CASCADE, text TEXT NOT NULL, error TEXT);
+  ALTER TABLE drafts ADD COLUMN message_id TEXT;
+  ALTER TABLE drafts ADD COLUMN remote_id TEXT;
+  ALTER TABLE drafts ADD COLUMN pushed_at INTEGER;
+  ALTER TABLE drafts ADD COLUMN remote_hash TEXT;
+  CREATE TABLE chat_turns (
+    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+    refs TEXT NOT NULL DEFAULT '[]', model TEXT, created_at INTEGER NOT NULL
+  );
+  CREATE INDEX chat_turns_chat ON chat_turns (chat_id, id);
+  `,
+  // 0.3: suggestions, follow-ups, the day at a glance, several calendars, templates, S/MIME
+  `
+  CREATE TABLE suggestions (
+    id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, kind TEXT NOT NULL,
+    data TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL
+  );
+  CREATE INDEX suggestions_message ON suggestions (message_id);
+  CREATE TABLE followups (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE, rfc_id TEXT NOT NULL, kind TEXT NOT NULL,
+    text TEXT NOT NULL, person TEXT NOT NULL, subject TEXT NOT NULL, sent_at INTEGER NOT NULL, due INTEGER,
+    state TEXT NOT NULL DEFAULT 'open', reminded INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX followups_state ON followups (state, due);
+  CREATE TABLE calendars (
+    id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts ON DELETE CASCADE, remote_id TEXT, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '',
+    writable INTEGER NOT NULL DEFAULT 1, main INTEGER NOT NULL DEFAULT 0, visible INTEGER NOT NULL DEFAULT 1, sync_state TEXT, UNIQUE (account_id, remote_id)
+  );
+  INSERT INTO calendars (id, name, main) VALUES (1, '', 1);
+  ALTER TABLE events ADD COLUMN calendar_id INTEGER REFERENCES calendars ON DELETE CASCADE;
+  UPDATE events SET calendar_id = 1 WHERE account_id IS NULL;
+  CREATE INDEX events_calendar ON events (calendar_id);
+  CREATE TABLE dav_objects (
+    calendar_id INTEGER NOT NULL REFERENCES calendars ON DELETE CASCADE, href TEXT NOT NULL, uid TEXT NOT NULL, etag TEXT NOT NULL, ics TEXT NOT NULL,
+    PRIMARY KEY (calendar_id, href)
+  );
+  CREATE TABLE templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL, html TEXT NOT NULL);
+  CREATE TABLE identities (id INTEGER PRIMARY KEY, pem TEXT NOT NULL, chain TEXT NOT NULL, secret TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE);
+  CREATE TABLE certificates (id INTEGER PRIMARY KEY, pem TEXT NOT NULL, trusted INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL UNIQUE);
+  ALTER TABLE ai ADD COLUMN warning TEXT;
+  CREATE TABLE briefs (day TEXT PRIMARY KEY, text TEXT NOT NULL, refs TEXT NOT NULL, created_at INTEGER NOT NULL);
+  `,
 ];
 
 export type Row = Record<string, any>;

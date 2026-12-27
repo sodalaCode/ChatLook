@@ -1,15 +1,17 @@
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, Sparkles, Tag, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, Sparkles, Tag, NotepadText, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
-import { AccountWizard, AutoReplyForm, LanguageSelect } from './accounts.tsx';
-import { api, folderTree, refresh, useGet, when } from './api.ts';
+import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } from './accounts.tsx';
+import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { CertificateList } from './smime.tsx';
+import { Templates } from './templates.tsx';
 import { Avatar, Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
-const TABS = [['accounts', msg('Accounts'), Mail], ['ai', msg('AI'), Sparkles], ['rules', msg('Rules'), ListFilter], ['categories', msg('Categories'), Tag], ['general', msg('General'), SlidersHorizontal]] as const;
+const TABS = [['accounts', msg('Accounts'), Mail], ['ai', msg('AI'), Sparkles], ['rules', msg('Rules'), ListFilter], ['templates', msg('Templates'), NotepadText], ['categories', msg('Categories'), Tag], ['general', msg('General'), SlidersHorizontal]] as const;
 type Patch = Omit<Partial<Settings>, 'mcpServers'> & { mcpServers?: Omit<McpServer, 'hasToken'>[]; googleClientSecret?: string | null; githubToken?: string | null; mcpTokens?: Record<string, string | null> };
 
 export default function SettingsPage() {
@@ -23,7 +25,7 @@ export default function SettingsPage() {
       <nav ref={nav} aria-label={t('Sections of the settings')}><h1>{t('Settings')}</h1>{TABS.map(([k, l, Icon]) => <a key={k} href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}><Icon size={17} />{t(l)}</a>)}</nav>
       <div className="settings-body" key={tab}>
       <h2 className="title">{t(title)}</h2>
-      {tab === 'accounts' && <Accounts />}{tab === 'ai' && <Ai />}{tab === 'rules' && <Rules />}{tab === 'categories' && <Categories />}{tab === 'general' && <General />}
+      {tab === 'accounts' && <Accounts />}{tab === 'ai' && <Ai />}{tab === 'rules' && <Rules />}{tab === 'templates' && <Templates />}{tab === 'categories' && <Categories />}{tab === 'general' && <General />}
       <p className="soft version">ChatLook {boot.version}{boot.demo && ', Demo'} · © 2026 sodalaCode · {t('Free software')}: <a href="/license.txt" target="_blank">GNU AGPL 3</a> · <a href={`https://github.com/sodalaCode/ChatLook/tree/v${boot.version}`} target="_blank" rel="noreferrer">{t('Source code')}</a> · <a href="/third-party-licenses.txt" target="_blank">{t('Third-party software')}</a></p>
       </div>
     </main>
@@ -47,17 +49,23 @@ function Accounts() {
   const { boot } = useApp();
   const ui = useUi();
   const save = useSave();
-  const [dialog, setDialog] = useState<{ kind: 'new' | 'edit' | 'profile' | 'away'; account?: Account } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'new' | 'edit' | 'profile' | 'away' | 'dav' | 'shared'; account?: Account } | null>(null);
   const s = boot.settings, close = () => setDialog(null);
   return (
     <>
       <ul className="items group">{boot.accounts.map((a) => (
-        <li key={a.id}><span className="face"><Avatar name={a.name} address={a.email} /><span className={`dot ${a.state}`} /></span><div><b>{a.email}</b><small>{{ imap: 'IMAP', graph: 'Microsoft 365', ews: 'Exchange', demo: 'Demo' }[a.kind]}{a.error && `: ${a.error}`}</small></div>
+        <li key={a.id}><span className="face"><Avatar name={a.name} address={a.email} /><span className={`dot ${a.state}`} /></span><div><b>{a.email}</b><small>{{ imap: 'IMAP', graph: 'Microsoft 365', ews: 'Exchange', demo: 'Demo' }[a.kind]}{a.shared && `, ${t('shared mailbox')}`}{a.error && `: ${a.error}`}</small>{a.davError && <small>{t('Calendar and contacts')}: {a.davError}</small>}</div>
           <Button onClick={() => setDialog({ kind: 'profile', account: a })}>{t('Name and signature')}</Button><Button onClick={() => setDialog({ kind: 'away', account: a })}>{t('Automatic replies')}</Button>
           {a.kind !== 'demo' && <Button onClick={() => setDialog({ kind: 'edit', account: a })}>{a.state === 'auth-error' ? t('Sign in again') : t('Connection')}</Button>}
+          {a.kind === 'imap' && <Button onClick={() => setDialog({ kind: 'dav', account: a })}>{t('Calendar and contacts')}</Button>}
+          {(a.kind === 'graph' || a.kind === 'ews') && !a.shared && <Button onClick={() => setDialog({ kind: 'shared', account: a })}>{t('Add shared mailbox')}</Button>}
           <IconButton label={t('Remove {name}', { name: a.email })} onClick={async () => { if (confirm(t('Remove {email} from ChatLook? Everything stays on the server.', { email: a.email })) && await ui.attempt(api('DELETE', `/accounts/${a.id}`), t('Account removed'))) refresh('boot', 'list'); }}><Trash2 size={16} /></IconButton></li>
       ))}</ul>
       <Button kind="main" icon={<Plus size={16} />} disabled={boot.demo} onClick={() => setDialog({ kind: 'new' })}>{t('Add account')}</Button>
+      <details className="more-settings group"><summary>{t('Signing and encrypting (S/MIME)')}</summary>
+        <CertificateList />
+        <Check label={t('Sign every message if possible')} checked={s.smimeSign} onChange={(smimeSign) => void save({ smimeSign })} />
+      </details>
       <details className="more-settings group"><summary>{t('App registration for Microsoft and Google')}</summary>
         <p>{t('Microsoft 365, Outlook.com and signing in with Google require every app to be registered there. This is needed only once; the README describes the steps.')}</p>
         <Field label={t('Microsoft: application (client) ID')}><Saved value={s.microsoftClientId} onSave={(microsoftClientId) => void save({ microsoftClientId: microsoftClientId.trim() })} /></Field>
@@ -68,6 +76,8 @@ function Accounts() {
       {dialog?.kind === 'new' && <Dialog title={t('Add account')} onClose={close}><AccountWizard onDone={close} /></Dialog>}
       {dialog?.kind === 'edit' && <Dialog title={t('Connection')} onClose={close}><AccountWizard account={dialog.account!} onDone={close} /></Dialog>}
       {dialog?.kind === 'profile' && <Profile account={dialog.account!} onClose={close} />}
+      {dialog?.kind === 'dav' && <DavForm account={dialog.account!} onClose={close} />}
+      {dialog?.kind === 'shared' && <SharedMailbox account={dialog.account!} onClose={close} />}
       {dialog?.kind === 'away' && <AutoReplyForm account={dialog.account!} onClose={close} />}
     </>
   );
@@ -75,11 +85,13 @@ function Accounts() {
 function Profile({ account, onClose }: { account: Account; onClose: () => void }) {
   const ui = useUi();
   const [name, setName] = useState(account.name);
+  const [aliases, setAliases] = useState(account.aliases.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join('\n'));
   const editor = useEditor({ extensions: [StarterKit], content: account.signature, editorProps: { attributes: { class: 'prose boxed', 'aria-label': t('Signature') } } });
   return (
-    <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: editor?.isEmpty ? '' : editor?.getHTML() ?? '' }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
+    <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: editor?.isEmpty ? '' : editor?.getHTML() ?? '', aliases: parseAddresses(aliases.replace(/\n/g, ',')) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
       <Field label={t('Name')}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <div className="field"><span>{t('Signature')}</span><EditorContent editor={editor} /></div>
+      <Field label={t('Further addresses')} hint={t('One per line, e.g. sales@example.com. They have to belong to this mailbox; otherwise the server refuses to send from them.')}><textarea rows={3} dir="ltr" value={aliases} onChange={(e) => setAliases(e.target.value)} /></Field>
     </Dialog>
   );
 }
@@ -105,7 +117,13 @@ function Ai() {
       <section><h2>{t('How the AI writes')}</h2><div className="group">
         <Field label={t('About you')} hint={t('Role, company, responsibilities')}><Saved area={3} value={s.aiAboutMe} onSave={(aiAboutMe) => void save({ aiAboutMe })} /></Field>
         <Field label={t('Style and rules')} hint={t('e.g. “Always address customers formally. No promises about prices.”')}><Saved area={3} value={s.aiStyle} onSave={(aiStyle) => void save({ aiStyle })} /></Field>
-        <Check label={t('Consider free times in the calendar')} hint={t('Only busy times are shared, no titles.')} checked={s.aiCalendarContext} onChange={(aiCalendarContext) => void save({ aiCalendarContext })} /></div>
+        <LearnedStyle />
+        <Check label={t('Consider free times in the calendar')} hint={t('Only busy times are shared, no titles.')} checked={s.aiCalendarContext} onChange={(aiCalendarContext) => void save({ aiCalendarContext })} />
+        <Check label={t('Read attachments')} hint={t('Text from PDF, Word, Excel and PowerPoint files goes to the AI together with the message. Scanned pages cannot be read.')} checked={s.aiAttachments} onChange={(aiAttachments) => void save({ aiAttachments })} />
+        <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
+        <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
+        <Check label={t('Read messages once more before sending')} hint={t('The AI looks for a wrong recipient, a missing attachment and unanswered questions. This takes a few seconds for every message.')} checked={s.aiCheckSending} onChange={(aiCheckSending) => void save({ aiCheckSending })} />
+        </div>
       </section>
       <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
@@ -118,6 +136,19 @@ function Ai() {
       </section>
     </>
   );
+}
+function LearnedStyle() {
+  const { boot } = useApp();
+  const ui = useUi();
+  const save = useSave();
+  const [busy, setBusy] = useState(false);
+  const s = boot.settings;
+  const learn = async () => { setBusy(true); await ui.attempt(api('POST', '/ai/style'), t('Your style has been learned. Please read it over.')); setBusy(false); refresh('boot'); };
+  return <div className="learned">
+    {s.aiLearnedStyle && <Field label={t('How you write')} hint={t('Learned from your sent messages. You can change it or empty the field.')}><Saved area={7} value={s.aiLearnedStyle} onSave={(aiLearnedStyle) => void save({ aiLearnedStyle: aiLearnedStyle.trim() })} /></Field>}
+    <Button disabled={busy || !s.aiEnabled || boot.demo} onClick={() => void learn()}>{busy ? t('Reading your sent messages …') : s.aiLearnedStyle ? t('Learn again') : t('Learn my style from sent messages')}</Button>
+    {!s.aiLearnedStyle && <small className="soft">{t('About 30 sent messages go to the AI once for this. For a reply it also sees your last messages to the same person.')}</small>}
+  </div>;
 }
 const WINDOWS = navigator.userAgent.includes('Windows');
 const INSTALL_CLAUDE = WINDOWS ? 'irm https://claude.ai/install.ps1 | iex' : 'curl -fsSL https://claude.ai/install.sh | bash';
@@ -223,7 +254,14 @@ function Rules() {
   const ui = useUi();
   const rules = useGet<Rule[]>('rules', '/rules').data ?? [];
   const [edit, setEdit] = useState<{ at: number; rule: Draft } | null>(null);
+  const [wish, setWish] = useState({ text: '', busy: false, problem: '' });
   const strip = ({ id: _id, ...r }: Rule): Draft => r;
+  const ask = async () => {
+    setWish({ ...wish, busy: true });
+    const r = await ui.attempt(api<{ rule: Draft; problem: string }>('POST', '/rules/draft', { wish: wish.text.trim() }));
+    setWish({ text: r ? '' : wish.text, busy: false, problem: r?.problem ?? '' });
+    if (r) setEdit({ at: rules.length, rule: r.rule });
+  };
   const store = async (list: Draft[]) => { const ok = await ui.attempt(api('PUT', '/rules', list)); refresh('rules'); return !!ok; };
   const swap = (i: number, by: number) => { const l = rules.map(strip); [l[i], l[i + by]] = [l[i + by]!, l[i]!]; void store(l); };
   const describe = (r: Rule) => `${r.conditions.map((c) => `${t(FIELDS.find(([k]) => k === c.field)![1])}${c.field === 'attachment' ? '' : ` ${t('“{text}”', { text: c.value })}`}`).join(r.match === 'all' ? ` ${t('and')} ` : ` ${t('or')} `)}: ${r.actions.map((a) => `${t(ACTIONS.find(([k]) => k === a.type)![1])}${a.value ? ` (${a.value})` : ''}`).join(', ')}`;
@@ -232,12 +270,14 @@ function Rules() {
   return (
     <>
       {rules.length ? <p className="lead soft">{t('Rules run from top to bottom over every new message in the inbox.')}</p> : <div className="empty-card"><ListFilter size={30} strokeWidth={1.5} /><p>{t('Rules run from top to bottom over every new message in the inbox.')}</p></div>}
+      {boot.settings.aiEnabled && <form className="wishes" onSubmit={(x) => { x.preventDefault(); void ask(); }}><input value={wish.text} disabled={wish.busy} onChange={(x) => setWish({ ...wish, text: x.target.value })} aria-label={t('Describe a rule')} placeholder={t('e.g. Move invoices from the hosting company to “Invoices” and mark them as read')} /><Button type="submit" disabled={wish.busy || wish.text.trim().length < 3}>{wish.busy ? t('Working …') : t('Create rule')}</Button></form>}
       <ul className="items group">{rules.map((r, i) => <li key={r.id}><input type="checkbox" aria-label={t('{name} is active', { name: r.name })} checked={r.enabled} onChange={(x) => void store(rules.map((y) => ({ ...strip(y), enabled: y.id === r.id ? x.target.checked : y.enabled })))} /><div><b>{r.name}</b><small>{describe(r)}</small></div>
         <IconButton label={t('Move up')} disabled={!i} onClick={() => swap(i, -1)}><ArrowUp size={16} /></IconButton><IconButton label={t('Move down')} disabled={i === rules.length - 1} onClick={() => swap(i, 1)}><ArrowDown size={16} /></IconButton>
         <Button onClick={() => setEdit({ at: i, rule: strip(r) })}>{t('Edit')}</Button><IconButton label={t('Delete {name}', { name: r.name })} onClick={() => { if (confirm(t('Delete the rule “{name}”?', { name: r.name }))) void store(rules.filter((x) => x.id !== r.id).map(strip)); }}><Trash2 size={16} /></IconButton></li>)}</ul>
       <div className="buttons"><Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ at: rules.length, rule: { name: '', enabled: true, match: 'all', conditions: [{ field: 'from', value: '' }], actions: [{ type: 'move', value: '' }], stop: false } })}>{t('New rule')}</Button>
         {rules.some((r) => r.enabled) && <Button onClick={async () => { const r = await ui.attempt(api<{ checked: number }>('POST', '/rules/run')); if (r) ui.toast(t('Rules applied to {n} messages', { n: r.checked })); }}>{t('Apply to the inbox now')}</Button>}</div>
-      {e && <Dialog title={t('Rule')} wide onClose={() => setEdit(null)} footer={<Button kind="main" disabled={!complete} onClick={async () => { const l = rules.map(strip); l[edit.at] = { ...e, name: e.name.trim() || t('Rule') }; if (await store(l)) setEdit(null); }}>{t('Save')}</Button>}>
+      {e && <Dialog title={t('Rule')} wide onClose={() => { setEdit(null); setWish((w) => ({ ...w, problem: '' })); }} footer={<Button kind="main" disabled={!complete} onClick={async () => { const l = rules.map(strip); l[edit.at] = { ...e, name: e.name.trim() || t('Rule') }; if (await store(l)) { setEdit(null); setWish((w) => ({ ...w, problem: '' })); } }}>{t('Save')}</Button>}>
+        {wish.problem && <p className="notice">{wish.problem}</p>}
         <Field label={t('Name')}><input autoFocus value={e.name} onChange={(x) => set({ name: x.target.value })} /></Field>
         <h3>{t('If')} <select aria-label={t('Combination')} value={e.match} onChange={(x) => set({ match: x.target.value as Rule['match'] })}><option value="all">{t('all of these match')}</option><option value="any">{t('any of these matches')}</option></select></h3>
         {e.conditions.map((c, i) => { const put = (p: Partial<RuleCondition>) => set({ conditions: e.conditions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select aria-label={t('Condition')} value={c.field} onChange={(x) => put({ field: x.target.value as RuleCondition['field'] })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>{c.field !== 'attachment' && <input aria-label={t('Search text')} value={c.value} onChange={(x) => put({ value: x.target.value })} />}<IconButton label={t('Remove condition')} onClick={() => set({ conditions: e.conditions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
@@ -248,9 +288,18 @@ function Rules() {
           {a.type === 'category' && <select aria-label={t('Category')} value={a.value} onChange={(x) => put({ value: x.target.value })}><option value="">{t('Choose category')}</option>{boot.categories.map((c) => <option key={c.id}>{c.name}</option>)}</select>}
           <IconButton label={t('Remove action')} onClick={() => set({ actions: e.actions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
         <Button onClick={() => set({ actions: [...e.actions, { type: 'markRead', value: '' }] })}>{t('Add action')}</Button>
-        <Check label={t('Do not apply any further rules after this one')} checked={e.stop} onChange={(stop) => set({ stop })} /></Dialog>}
+        <Check label={t('Do not apply any further rules after this one')} checked={e.stop} onChange={(stop) => set({ stop })} />
+        {complete && <RulePreview rule={e} />}</Dialog>}
     </>
   );
+}
+
+/** What the rule would catch right now, so that a mistake shows before it does harm. */
+function RulePreview({ rule }: { rule: Draft }) {
+  const [r, setR] = useState<{ total: number; found: number; examples: string[] } | null>(null);
+  const key = JSON.stringify(rule);
+  useEffect(() => { const timer = setTimeout(() => void api<{ total: number; found: number; examples: string[] }>('POST', '/rules/preview', JSON.parse(key)).then(setR, () => {}), 400); return () => clearTimeout(timer); }, [key]);
+  return r && <div className="rule-hits"><p>{t('Applies to {found} of {total} messages in the inbox.', { found: r.found, total: r.total })}</p>{r.examples.length > 0 && <ul>{r.examples.map((x, i) => <li key={i} dir="auto">{x}</li>)}</ul>}</div>;
 }
 
 // ---- categories, general ----

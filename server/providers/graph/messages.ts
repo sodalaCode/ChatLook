@@ -1,7 +1,7 @@
 import { t } from '../../../shared/i18n.ts';
 import type { Address, FolderRole } from '../../../shared/types.ts';
-import { parseMime } from '../../mail/mime.ts';
-import type { FlagUpdate, RemoteAttachment, RemoteFolder, RemoteMessage, SyncBatch, SyncContext } from '../types.ts';
+import { KEPT_HEADERS, parseMime } from '../../mail/mime.ts';
+import type { FlagUpdate, RemoteAttachment, RemoteFolder, RemoteMessage, SearchTerms, SyncBatch, SyncContext } from '../types.ts';
 import { failure, GraphError, query, seg, type BatchRequest, type GraphClient } from './client.ts';
 import { htmlToText } from './text.ts';
 
@@ -32,7 +32,6 @@ const EXTRAS = `singleValueExtendedProperties($filter=${[LAST_VERB, IN_REPLY_TO,
 const LIGHT = 'id,isRead,flag,categories';
 const FULL = `${LIGHT},internetMessageId,subject,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,sentDateTime,createdDateTime,`
   + 'body,isDraft,importance,hasAttachments,internetMessageHeaders';
-const KEPT_HEADERS = new Set(['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'return-path']);
 const HTML_BODY = 'outlook.body-content-type="html"';
 const PAGE = { prefer: [HTML_BODY, 'odata.maxpagesize=50'] };
 
@@ -129,7 +128,7 @@ function toRemote(m: GraphMessage, html: string | null, text: string, attachment
   let references = extra(m, REFERENCES); let inReplyTo = extra(m, IN_REPLY_TO);
   for (const { name, value } of m.internetMessageHeaders ?? []) {
     const key = name.toLowerCase();
-    if (KEPT_HEADERS.has(key)) headers[key] ??= value.replace(/\r?\n\s+/g, ' ').trim();
+    if (KEPT_HEADERS.includes(key)) headers[key] ??= value.replace(/\r?\n\s+/g, ' ').trim();
     else if (key === 'references') references = value;
     else if (key === 'in-reply-to') inReplyTo = value;
   }
@@ -247,6 +246,33 @@ export function createMessageReader(client: GraphClient, email: string) {
     return toRemote(m, html, text, list.map((a, i) => attachmentInfo(a, inline.has(a.id), i)), ics);
   }
 
+  async function withContents(list: GraphMessage[]): Promise<RemoteMessage[]> {
+    const files = await attachmentsOf(list.filter((m) => m.hasAttachments || /cid:/i.test(m.body?.content ?? '')).map((m) => m.id));
+    return Promise.all(list.map((m) => withContent(m, files.get(m.id) ?? [])));
+  }
+
+  /** $search cannot be combined with $filter; it sorts by date itself. Dates are checked again here, because the index knows only days. */
+  async function search(folderId: string, t: SearchTerms, known: Set<string>, limit: number): Promise<RemoteMessage[]> {
+    const name = { from: 'from', to: 'to', subject: 'subject', body: 'body' } as const, day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const words = t.words.map((w) => `${w.field ? `${name[w.field]}:` : ''}${w.text.replace(/["\\]/g, ' ').trim().replace(/^(.*\s.*)$/, '($1)')}`);
+    const how = words.length || t.attachments ? {
+      $search: `"${[...words, ...(t.attachments ? ['hasAttachments:true'] : []), ...(t.after !== undefined ? [`received>=${day(t.after)}`] : []),
+        ...(t.before !== undefined ? [`received<=${day(t.before)}`] : [])].join(' AND ')}"`,
+    } : { $filter: `receivedDateTime ge ${new Date(t.after ?? 0).toISOString()} and receivedDateTime lt ${new Date(t.before ?? Date.now() + 86_400_000).toISOString()}`, $orderby: 'receivedDateTime desc' };
+    const found: string[] = [];
+    let next: string | undefined = `/me/mailFolders/${seg(folderId)}/messages${query({ $select: `${LIGHT},receivedDateTime`, $top: 100, ...how })}`;
+    for (let pages = 0; next && found.length < limit && pages < 10; pages++) {
+      const page: { value?: GraphMessage[]; '@odata.nextLink'?: string } = await client.get(next);
+      for (const m of page.value ?? []) {
+        const at = Date.parse(m.receivedDateTime ?? '');
+        if (!known.has(m.id) && at >= (t.after ?? 0) && at < (t.before ?? Infinity) && (t.seen === undefined || !!m.isRead === t.seen) && (!t.flagged || m.flag?.flagStatus === 'flagged')) found.push(m.id);
+      }
+      next = page['@odata.nextLink'];
+    }
+    const loaded = await fetchMany(found.slice(0, limit), FULL);
+    return withContents([...loaded.values()].filter((m) => m !== null));
+  }
+
   async function toBatch(page: GraphMessage[], known: Set<string>, since: number): Promise<SyncBatch> {
     const items = new Map<string, GraphMessage>();
     for (const m of page) {
@@ -273,10 +299,7 @@ export function createMessageReader(client: GraphClient, email: string) {
       ready.set(id, source);
     }
 
-    const wanted = [...ready.values()].filter((m) => m.hasAttachments || /cid:/i.test(m.body?.content ?? '')).map((m) => m.id);
-    const lists = await attachmentsOf(wanted);
-    const upserts = await Promise.all([...items.keys()].filter((id) => ready.has(id))
-      .map((id) => withContent(ready.get(id)!, lists.get(id) ?? [])));
+    const upserts = await withContents([...items.keys()].filter((id) => ready.has(id)).map((id) => ready.get(id)!));
     return { ...(upserts.length && { upserts }), ...(flags.length && { flags }), ...(deletes.length && { deletes }) };
   }
 
@@ -287,7 +310,7 @@ export function createMessageReader(client: GraphClient, email: string) {
     };
   }
 
-  return async function* sync(folderId: string, ctx: SyncContext): AsyncGenerator<SyncBatch> {
+  async function* sync(folderId: string, ctx: SyncContext): AsyncGenerator<SyncBatch> {
     const messages = `/me/mailFolders/${seg(folderId)}/messages`;
     const since = new Date(ctx.since).toISOString();
     const start = (): SyncState => ({
@@ -343,7 +366,8 @@ export function createMessageReader(client: GraphClient, email: string) {
       reset = false;
       if (done) return;
     }
-  };
+  }
+  return { sync, search };
 }
 
 // ---------- changes ----------
@@ -384,6 +408,7 @@ export async function remove(client: GraphClient, ids: string[]): Promise<void> 
   await forEach(client, rest, (id) => ({ method: 'DELETE', path: message(id) }));
 }
 
+export const getSource = (client: GraphClient, messageId: string): Promise<Buffer> => client.bytes(`${message(messageId)}/$value`);
 export async function getAttachment(client: GraphClient, messageId: string, attachmentId: string): Promise<Buffer> {
   try {
     return await client.bytes(`${message(messageId)}/attachments/${seg(attachmentId)}/$value`);

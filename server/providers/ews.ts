@@ -10,16 +10,16 @@ import { watch } from './ews/watch.ts';
 
 export { discoverEwsUrl } from './ews/autodiscover.ts';
 
-export interface EwsOptions { url: string; username: string; password: string; email: string; allowInsecureTls?: boolean }
+export interface EwsOptions { url: string; username: string; password: string; email: string; /** `email` is a mailbox the user may open, not the user's own. */ shared?: boolean; allowInsecureTls?: boolean }
 
 export function createEwsProvider(opts: EwsOptions, tuning: Partial<Tuning> = {}): Provider {
   const client = new EwsClient({
-    url: opts.url, username: opts.username, password: opts.password, email: opts.email, insecureTls: opts.allowInsecureTls,
+    url: opts.url, username: opts.username, password: opts.password, email: opts.email, shared: opts.shared, insecureTls: opts.allowInsecureTls,
   }, { ...DEFAULT_TUNING, ...tuning });
   const folders = new EwsFolders(client);
   const mail = new EwsMail(client);
   return {
-    capabilities: { calendar: true, contacts: true, tasks: true, autoReply: true, categories: true },
+    capabilities: { calendar: true, contacts: !opts.shared, tasks: !opts.shared, autoReply: !opts.shared, categories: true },
     test: () => folders.test(),
     close: async () => client.http.close(),
     watch: (onChange, onState) => watch(client, onChange, onState),
@@ -30,17 +30,17 @@ export function createEwsProvider(opts: EwsOptions, tuning: Partial<Tuning> = {}
     deleteFolder: (id) => folders.remove(id),
 
     sync: (folder, ctx) => mail.sync(folder, ctx),
+    search: (folder, terms, known, limit) => mail.search(folder, terms, known, limit),
     setFlags: (_folder, ids, flags) => mail.setFlags(ids, flags),
     setCategories: (_folder, id, categories) => mail.setCategories(id, categories),
     move: (_folder, ids, target) => mail.move(ids, target),
     remove: (_folder, ids) => mail.remove(ids),
+    source: (_folder, message) => mail.source(message),
     getAttachment: (_folder, message, attachment) => mail.getAttachment(message, attachment),
     send: (message) => mail.send(message),
     saveDraft: (folder, message, previous) => mail.saveDraft(folder, message, previous),
 
-    autoReply: new EwsAutoReply(client),
     calendar: new EwsCalendar(client),
-    contacts: new EwsContacts(client),
-    tasks: new EwsTasks(client),
+    ...(!opts.shared && { autoReply: new EwsAutoReply(client), contacts: new EwsContacts(client), tasks: new EwsTasks(client) }),
   };
 }

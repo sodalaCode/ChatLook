@@ -1,9 +1,9 @@
 // Messages: synchronization, reading, flags, moving and sending.
 import { t } from '../../../shared/i18n.ts';
 import type { Address } from '../../../shared/types.ts';
-import { attachmentFromMime, buildMime, parseMime, type ParsedContent } from '../../mail/mime.ts';
+import { KEPT_HEADERS, attachmentFromMime, buildMime, parseMime, type ParsedContent } from '../../mail/mime.ts';
 import {
-  AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type RemoteMessage, type SyncBatch, type SyncContext,
+  AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type RemoteMessage, type SearchTerms, type SyncBatch, type SyncContext,
 } from '../types.ts';
 import { EwsError, isTransient, TransportError } from './errors.ts';
 import { htmlToText } from './html.ts';
@@ -77,7 +77,6 @@ function toMessage(item: XmlNode, state: State, content: ParsedContent): RemoteM
   };
 }
 
-const KEPT_HEADERS = new Set(['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted', 'x-auto-response-suppress', 'return-path']);
 
 /** Content assembled from properties instead of MIME. */
 function contentFromProps(item: XmlNode): ParsedContent {
@@ -86,7 +85,7 @@ function contentFromProps(item: XmlNode): ParsedContent {
   const headers: Record<string, string> = {};
   for (const h of find(item, 'InternetMessageHeaders')?.children ?? []) {
     const name = (h.attrs.HeaderName ?? '').toLowerCase();
-    if (KEPT_HEADERS.has(name)) headers[name] = h.text;
+    if (KEPT_HEADERS.includes(name)) headers[name] ??= h.text;
   }
   return {
     messageId: textAt(item, 'InternetMessageId'), inReplyTo: textAt(item, 'InReplyTo'),
@@ -228,6 +227,33 @@ export class EwsMail {
     }
   }
 
+  /** The query language knows dates only in the format of the mailbox's own region, so those are checked here. */
+  async search(folder: string, t: SearchTerms, known: Set<string>, limit: number): Promise<RemoteMessage[]> {
+    const name = { from: 'from', to: 'to', subject: 'subject', body: 'body' } as const;
+    const words = t.words.map((w) => `${w.field ? `${name[w.field]}:` : ''}"${w.text.replace(/["\\]/g, ' ').trim()}"`);
+    if (t.attachments) words.push('hasattachment:true');
+    const states: State[] = [];
+    for (let offset = 0; states.length < limit && offset < 2_000;) {
+      const root = find(await this.#client.one(el('m:FindItem', { Traversal: 'Shallow' },
+        itemShape({ props: STATE_PROPS }),
+        el('m:IndexedPageItemView', { MaxEntriesReturned: FIND_PAGE, Offset: offset, BasePoint: 'Beginning' }),
+        // A filter and a query exclude each other.
+        words.length ? null : el('m:Restriction', null, el('t:IsGreaterThanOrEqualTo', null, field('item:DateTimeReceived'),
+          el('t:FieldURIOrConstant', null, el('t:Constant', { Value: formatDate(t.after ?? 0) })))),
+        el('m:SortOrder', null, el('t:FieldOrder', { Order: 'Descending' }, field('item:DateTimeReceived'))),
+        el('m:ParentFolderIds', null, folderId(folder)),
+        words.length ? el('m:QueryString', null, words.join(' AND ')) : null), { idempotent: true }), 'RootFolder');
+      const items = (find(root, 'Items')?.children ?? []).map(readState);
+      states.push(...items.filter((s) => s.isMail && !known.has(s.id) && s.received < (t.before ?? Infinity) && s.received >= (t.after ?? 0)
+        && (t.seen === undefined || s.seen === t.seen) && (!t.flagged || s.flagged)));
+      if (!items.length || root?.attrs.IncludesLastItemInRange !== 'false' || items.at(-1)!.received < (t.after ?? 0)) break;
+      offset = Number(root.attrs.IndexedPagingOffset) || offset + items.length;
+    }
+    const out: RemoteMessage[] = [];
+    for await (const b of this.#deliver(states.slice(0, limit), new Set())) out.push(...b.upserts ?? []);
+    return out;
+  }
+
   async #changes(folder: string, syncState: string, max: number) {
     // Always the same minimal shape, because a sync state belongs to the shape it was created with.
     const node = await this.#client.one(el('m:SyncFolderItems', null,
@@ -366,8 +392,10 @@ export class EwsMail {
       const data = textAt(file, 'Content') || (file?.children.map((c) => textAt(c, 'MimeContent')).find(Boolean) ?? '');
       return Buffer.from(data, 'base64');
     }
-    const item = itemOf(await this.#client.one(getItem([itemId(message)], { mime: true }), { idempotent: true }));
-    return attachmentFromMime(Buffer.from(textAt(item, 'MimeContent'), 'base64'), Number(attachment));
+    return attachmentFromMime(await this.source(message), Number(attachment));
+  }
+  async source(message: string): Promise<Buffer> {
+    return Buffer.from(textAt(itemOf(await this.#client.one(getItem([itemId(message)], { mime: true }), { idempotent: true })), 'MimeContent'), 'base64');
   }
 
   // --- sending ---

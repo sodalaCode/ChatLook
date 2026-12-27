@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type {
-  Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary,
+  Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary, Suggestion,
 } from '../../shared/types.ts';
 import { marks, type Db, type Row } from '../db.ts';
-import type { FlagUpdate, RemoteFolder, RemoteMessage } from '../providers/types.ts';
+import type { FlagUpdate, RemoteFolder, RemoteMessage, SearchTerms } from '../providers/types.ts';
 import { cleanHtml, hasRemoteImages } from './html.ts';
+import { unsubscribeWay, warnings } from './warnings.ts';
 
 const PALETTE = ['#c2410c', '#b45309', '#4d7c0f', '#0f766e', '#0369a1', '#4338ca', '#7e22ce', '#be185d'];
 const MESSAGE_ID = /<[^<>\s]+>/g;
@@ -17,10 +18,15 @@ export function aiFromRow(r: Row): AiInfo {
   };
 }
 
+const suggestion = (r: Row) => ({ id: r.id, messageId: r.message_id, kind: r.kind, ...JSON.parse(r.data) }) as Suggestion;
+
 export type MessageQuery = {
-  folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai'; categoryId?: number;
+  folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai' | 'important'; categoryId?: number;
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
 };
+
+/** Drafts that are not (yet) in the drafts folder; the others are found there. */
+export const UNSEEN_DRAFT = 'NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = d.account_id AND m.remote_id = d.remote_id)';
 
 export class MailStore {
   #db: Db;
@@ -164,6 +170,8 @@ export class MailStore {
     if (q.view === 'inbox') add(`f.role = 'inbox'`);
     if (q.view === 'flagged') add(`m.flagged = 1 AND f.role IS NOT 'trash'`);
     if (q.view === 'ai') add(`EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.status = 'ready') AND f.role IS NOT 'trash'`);
+    if (q.view === 'important') add(`f.role = 'inbox' AND m.answered = 0 AND m.date > ? AND (m.flagged = 1 OR (m.importance = 'high' AND m.seen = 0)
+      OR EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.priority = 'high' AND ai.status NOT IN ('discarded', 'skipped')))`, Date.now() - 14 * 86_400_000);
     if (q.view === 'snoozed') add('m.snoozed_until IS NOT NULL'); else if (!q.q) add('m.snoozed_until IS NULL');
     if (q.categoryId) add('EXISTS (SELECT 1 FROM message_categories mc WHERE mc.message_id = m.id AND mc.category_id = ?)', q.categoryId);
     if (q.filter === 'unread') add('m.seen = 0');
@@ -188,6 +196,21 @@ export class MailStore {
     });
   }
 
+  /** Whether a mail carries an S/MIME signature, or its text only becomes readable by unpacking or decrypting it. */
+  smime(r: Row): 'signed' | 'sealed' | null {
+    if (!r.has_attachments && !this.#db.get('SELECT 1 FROM attachments WHERE message_id = ?', r.id)) return null;
+    const files = this.#db.all(`SELECT lower(filename) AS name, lower(content_type) AS type FROM attachments WHERE message_id = ?`, r.id), is = (x: RegExp) => files.some((f) => x.test(`${f.name} ${f.type}`));
+    return is(/\.p7m\b|pkcs7-mime/) ? (String(r.text).trim() ? 'signed' : 'sealed') : is(/\.p7s\b|pkcs7-signature/) ? 'signed' : null;
+  }
+  /** Whether the user knows an address: it is in the contacts, or they have written to it. */
+  knows(address: string): boolean {
+    return !!this.#db.get('SELECT 1 FROM contacts WHERE email = ? COLLATE NOCASE', address) || !!this.#db.get(`SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id AND f.role = 'sent', json_each(m.to_json) x WHERE json_extract(x.value, '$.address') = ? COLLATE NOCASE LIMIT 1`, address);
+  }
+  /** Addresses the user has written to or keeps in the contacts. */
+  known(): Address[] {
+    return this.#db.all(`SELECT name, email AS address FROM contacts WHERE email <> '' UNION SELECT json_extract(x.value, '$.name'), lower(json_extract(x.value, '$.address')) FROM messages m JOIN folders f ON f.id = m.folder_id AND f.role = 'sent', json_each(m.to_json) x LIMIT 5000`)
+      .map((r) => ({ name: r.name ?? '', address: String(r.address) }));
+  }
   full(r: Row, invite: InviteInfo | null): MessageFull {
     const folder = this.folderRow(r.folder_id)!;
     return {
@@ -196,8 +219,13 @@ export class MailStore {
       html: r.html ? cleanHtml(r.html) : null, hasRemoteImages: r.html ? hasRemoteImages(r.html) : false,
       attachments: this.#db.all('SELECT * FROM attachments WHERE message_id = ? ORDER BY id', r.id)
         .map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, inline: !!a.inline })),
-      invite, ai: this.ai(r.id),
+      invite, ai: this.ai(r.id), suggestions: this.#db.all(`SELECT * FROM suggestions WHERE message_id = ? AND state = 'open' ORDER BY id`, r.id).map(suggestion),
+      warnings: warnings(r, folder.role, this, this.#db), unsubscribe: folder.role === 'junk' ? null : unsubscribeWay(r), smime: this.smime(r),
     };
+  }
+  openSuggestions(max: number): (Suggestion & { from: string; subject: string })[] {
+    return this.#db.all(`SELECT s.*, m.from_name, m.from_addr, m.subject FROM suggestions s JOIN messages m ON m.id = s.message_id JOIN folders f ON f.id = m.folder_id
+      WHERE s.state = 'open' AND s.kind IN ('event', 'task') AND f.role = 'inbox' ORDER BY m.date DESC, s.id LIMIT ?`, max).map((r) => ({ ...suggestion(r), from: r.from_name || r.from_addr, subject: r.subject }));
   }
 
   /** The conversation a message belongs to; trash and junk only show up if the message itself is in there. */
@@ -219,7 +247,7 @@ export class MailStore {
       flagged: n(`SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE flagged = 1 AND f.role IS NOT 'trash'`),
       snoozed: n('SELECT COUNT(*) n FROM messages WHERE snoozed_until IS NOT NULL'),
       aiReady: n(`SELECT COUNT(*) n FROM ai JOIN messages m ON m.id = ai.message_id JOIN folders f ON f.id = m.folder_id WHERE ai.status = 'ready' AND f.role IS NOT 'trash'`),
-      outbox: n('SELECT COUNT(*) n FROM outbox'), drafts: n('SELECT COUNT(*) n FROM drafts'),
+      outbox: n('SELECT COUNT(*) n FROM outbox'), drafts: n(`SELECT COUNT(*) n FROM drafts d WHERE ${UNSEEN_DRAFT}`),
     };
   }
 
@@ -242,26 +270,36 @@ export class MailStore {
 }
 
 const ftsQuote = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const COLUMN = { from: 'sender', to: 'recipients', subject: 'subject', body: 'body' } as const;
+const FIELD: Record<string, keyof typeof COLUMN> = { von: 'from', from: 'from', an: 'to', to: 'to', betreff: 'subject', subject: 'subject', text: 'body' };
 
 /** Supports from: to: subject: text: has:attachment is:unread|read|flagged before:2026-01-31 after:2026-01-01 "exact phrase", and the German names of these. */
-export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
-  const out: { sql: string; args: (string | number)[] }[] = [];
-  const fts: string[] = [];
-  const columns: Record<string, string> = { von: 'sender', from: 'sender', an: 'recipients', to: 'recipients', betreff: 'subject', subject: 'subject', text: 'body' };
+export function parseSearch(input: string): SearchTerms {
+  const out: SearchTerms = { words: [] };
   for (const [, key = '', quoted, bare] of input.matchAll(/(?:(\p{L}+):)?(?:"([^"]*)"|(\S+))/gu)) {
     const k = key.toLowerCase(), value = quoted ?? bare ?? '';
     const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`).getTime() : NaN;
-    if (['hat', 'has'].includes(k) && /^(anlage|anhang|attachment)/i.test(value)) out.push({ sql: 'm.has_attachments = 1', args: [] });
-    else if (['ist', 'is'].includes(k) && /^(un)?(gelesen|read)$/i.test(value)) out.push({ sql: 'm.seen = ?', args: [/^un/i.test(value) ? 0 : 1] });
-    else if (['ist', 'is'].includes(k) && /^(markiert|flagged)$/i.test(value)) out.push({ sql: 'm.flagged = 1', args: [] });
-    else if (['vor', 'before'].includes(k) && !Number.isNaN(day)) out.push({ sql: 'm.date < ?', args: [day] });
-    else if (['nach', 'after'].includes(k) && !Number.isNaN(day)) out.push({ sql: 'm.date >= ?', args: [day] });
+    if (['hat', 'has'].includes(k) && /^(anlage|anhang|attachment)/i.test(value)) out.attachments = true;
+    else if (['ist', 'is'].includes(k) && /^(un)?(gelesen|read)$/i.test(value)) out.seen = !/^un/i.test(value);
+    else if (['ist', 'is'].includes(k) && /^(markiert|flagged)$/i.test(value)) out.flagged = true;
+    else if (['vor', 'before'].includes(k) && !Number.isNaN(day)) out.before = day;
+    else if (['nach', 'after'].includes(k) && !Number.isNaN(day)) out.after = day;
     else {
-      const text = columns[k] || !key ? value : `${key}:${value}`;
-      if (!/[\p{L}\p{N}]/u.test(text)) continue;
-      fts.push(`${columns[k] ? `${columns[k]} : ` : ''}${ftsQuote(text)}${quoted === undefined ? '*' : ''}`);
+      const field = Object.hasOwn(FIELD, k) ? FIELD[k]! : null, text = field || !key ? value : `${key}:${value}`;
+      if (/[\p{L}\p{N}]/u.test(text)) out.words.push({ field, text, exact: quoted !== undefined });
     }
   }
+  return out;
+}
+
+export function searchClauses(input: string): { sql: string; args: (string | number)[] }[] {
+  const t = parseSearch(input), out: { sql: string; args: (string | number)[] }[] = [];
+  if (t.attachments) out.push({ sql: 'm.has_attachments = 1', args: [] });
+  if (t.seen !== undefined) out.push({ sql: 'm.seen = ?', args: [Number(t.seen)] });
+  if (t.flagged) out.push({ sql: 'm.flagged = 1', args: [] });
+  if (t.before !== undefined) out.push({ sql: 'm.date < ?', args: [t.before] });
+  if (t.after !== undefined) out.push({ sql: 'm.date >= ?', args: [t.after] });
+  const fts = t.words.map((w) => `${w.field ? `${COLUMN[w.field]} : ` : ''}${ftsQuote(w.text)}${w.exact ? '' : '*'}`);
   if (fts.length) out.push({ sql: 'm.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)', args: [fts.join(' AND ')] });
   return out;
 }

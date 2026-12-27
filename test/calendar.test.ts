@@ -17,7 +17,7 @@ function setup() {
   db.run("INSERT INTO folders (id, account_id, remote_id, name, path, role) VALUES (1, 1, 'INBOX', 'INBOX', 'INBOX', 'inbox')");
   const sent: { to: { address: string }[]; subject: string; extra: { ics: { method: string; content: string } } }[] = [];
   const mail = {
-    account: () => ({ id: 1, name: 'Me', email: 'me@example.org' }), provider: () => ({}),
+    account: () => ({ id: 1, name: 'Me', email: 'me@example.org', aliases: [] }), isOwn: (_: number, a: string) => a.toLowerCase() === 'me@example.org', provider: () => ({}),
     store: { row: (id: number) => db.get('SELECT * FROM messages WHERE id = ?', id) },
   };
   const outbox = { enqueue: (p: any, _at: number, extra: any) => { sent.push({ ...p, extra }); return 1; } };

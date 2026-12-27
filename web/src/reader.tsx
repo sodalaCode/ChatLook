@@ -1,15 +1,20 @@
-import { ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
-import type { AiInfo, AttendeeStatus, MessageFull, MessageSummary } from '../../shared/types.ts';
-import { answer, api, emptyMail, longDate, nameOf, refresh, size, textToHtml, time, useGet, when } from './api.ts';
+import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
+import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FILE, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { darken } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
+import { Smime } from './smime.tsx';
+import { Suggestions } from './suggestions.tsx';
 import { Avatar, Button, IconButton, Menu, useUi } from './ui.tsx';
+
+export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
   const { boot, compose } = useApp();
+  const ui = useUi();
   const { data: thread, error } = useGet<MessageFull[]>('thread', `/messages/${id}/thread`);
   const [shown, setShown] = useState<Set<number>>(new Set([id]));
   const scroll = useRef<HTMLDivElement>(null);
@@ -22,7 +27,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   if (!thread || !m) return <div className="reader" />;
 
   // The newest message that carries a result of the AI leads.
-  const withAi = [...thread].reverse().find((x) => x.ai && x.from.address.toLowerCase() !== boot.accounts.find((a) => a.id === x.accountId)?.email.toLowerCase());
+  const withAi = [...thread].reverse().find((x) => x.ai && !isOwn(boot, x.accountId, x.from.address));
   const others = m.to.length + m.cc.length > 1;
   const draft = m.folderRole === 'drafts';
   return (
@@ -30,17 +35,19 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
       <header className="reader-head">
         <span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span>
         <div className="reply-buttons">
-          {draft ? <Button kind="main" icon={<Pencil size={16} />} onClick={() => compose({ ...emptyMail(m.accountId), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html ?? textToHtml(m.text), relatedMessageId: m.id, forwardAttachmentIds: m.attachments.filter((a) => !a.inline).map((a) => a.id) })}>{t('Continue editing')}</Button> : <>
+          {draft ? <Button kind="main" icon={<Pencil size={16} />} onClick={async () => { const d = await ui.attempt(api<LocalDraft>('POST', `/messages/${m.id}/draft`)); if (d) compose(d.payload, d.id); }}>{t('Continue editing')}</Button> : <>
             <Button icon={<Reply size={16} />} onClick={() => compose(answer(m, 'reply', boot))}>{t('Reply')}</Button>
             {others && <IconButton label={t('Reply all')} onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
             <IconButton label={t('Forward')} onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}
         </div>
+        {m.folderRole === 'sent' && <Menu label={t('Remind me if nobody answers')} icon={<BellRing size={17} />}>{(done) => REMIND.map(([days, l]) => <button key={days} type="button" onClick={() => { done(); void ui.attempt(api('POST', `/messages/${m.id}/remind`, { days }), t('You will be reminded if nobody answers.')).then(() => refresh('today')); }}>{t(l)}</button>)}</Menu>}
         {actions(m)}
         <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
       </header>
       <div className="reader-scroll" ref={scroll}>
         <h1 className="subject" dir="auto">{m.subject || t('(No subject)')}</h1>
         {withAi?.ai?.summary && <p className="summary"><Sparkles size={15} aria-label={t('Summary by the AI')} /><span dir="auto">{withAi.ai.summary}</span></p>}
+        <Suggestions list={thread.flatMap((x) => x.suggestions)} onMoved={onBack} />
         {thread.map((x) => <MessageView key={x.id} m={x} open={shown.has(x.id)} single={thread.length === 1} onToggle={() => setShown((s) => { const n = new Set(s); if (!n.delete(x.id)) n.add(x.id); return n; })} />)}
       </div>
       {withAi?.ai ? <DraftDock key={withAi.id} m={withAi} ai={withAi.ai} /> : boot.settings.aiEnabled && !draft && m.folderRole !== 'sent' && <DraftDock key={m.id} m={m} ai={null} />}
@@ -50,7 +57,12 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
 
 export function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
   const [details, setDetails] = useState(false);
-  const files = m.attachments.filter((a) => !a.inline || !m.html);
+  const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
+  const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
+  const fileList = files.length > 0 && <ul className="files">{files.map((a) => {
+    const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
+    return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
+  })}</ul>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><b>{nameOf(m.from)}</b><span>{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
   return (
@@ -59,20 +71,31 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
         <Avatar {...m.from} />
         <div className="message-who">
           <div><b>{nameOf(m.from)}</b>{m.from.name && <span className="soft"> {m.from.address}</span>}</div>
-          <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
+          <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{m.unsubscribe && !m.warnings.length && <Unsubscribe m={m} />}
           {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
         <time>{longDate(m.date)}</time>
         {!single && <IconButton label={t('Collapse')} onClick={onToggle}><ChevronUp size={16} /></IconButton>}
       </header>
+      {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul></div></div>}
       {m.invite && <Invite m={m} />}
-      {files.length > 0 && <ul className="files">{files.map((a) => {
-        const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
-        return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
-      })}</ul>}
-      {m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>}
+      {!m.smime && fileList}
+      {m.smime ? <Smime m={m}>{(inner) => (!inner ? m.smime === 'sealed' ? null : <>{fileList}{body}</> : inner.html ? <HtmlBody key="checked" checked m={{ ...m, hasRemoteImages: inner.hasRemoteImages }} /> : <div className="text-body"><Linked text={inner.text} /></div>)}</Smime> : body}
     </section>
   );
+}
+
+function Unsubscribe({ m }: { m: MessageFull }) {
+  const ui = useUi();
+  const [done, setDone] = useState(false);
+  const { kind, target } = m.unsubscribe!;
+  if (done) return <span className="soft">{t('Unsubscribed')}</span>;
+  if (kind === 'web') return <a className="text-btn" href={target} target="_blank" rel="noreferrer">{t('Unsubscribe')}</a>;
+  const leave = async () => {
+    if (!confirm(kind === 'click' ? t('Unsubscribe from {name}? ChatLook tells the sender with a single request.', { name: nameOf(m.from) }) : t('Unsubscribe from {name}? ChatLook sends the sender a short message for this.', { name: nameOf(m.from) }))) return;
+    if (await ui.attempt(api('POST', `/messages/${m.id}/unsubscribe`), t('Unsubscribed. It can take a few days until no more messages arrive.'))) setDone(true);
+  };
+  return <button type="button" className="text-btn" onClick={() => void leave()}>{t('Unsubscribe')}</button>;
 }
 
 function Linked({ text }: { text: string }) {
@@ -85,7 +108,7 @@ function useDark(theme: string): boolean {
   return theme === 'dark' || (theme !== 'light' && system);
 }
 
-function HtmlBody({ m }: { m: MessageFull }) {
+function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the signature was made for. */ checked?: boolean }) {
   const { boot, compose } = useApp();
   const [images, setImages] = useState(boot.settings.loadRemoteImages);
   const [height, setHeight] = useState(120);
@@ -116,7 +139,7 @@ function HtmlBody({ m }: { m: MessageFull }) {
   return (
     <>
       {m.hasRemoteImages && !images && <p className="notice"><Image size={16} /><span>{t('External images are blocked. Loading them tells the sender that you are opening the message.')}</span><button type="button" onClick={() => setImages(true)}>{t('Load images')}</button></p>}
-      <iframe key={String(dark)} ref={ref} className={`html-body${adapted ? ' dark' : ''}`} title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body${images ? '?images=1' : ''}`} style={{ height }} onLoad={onLoad} />
+      <iframe key={String(dark)} ref={ref} className={`html-body${adapted ? ' dark' : ''}`} title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body?${checked ? 'checked=1&' : ''}${images ? 'images=1' : ''}`} style={{ height }} onLoad={onLoad} />
     </>
   );
 }
@@ -147,7 +170,9 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const ui = useUi();
   const [text, setText] = useState(ai?.draft ?? '');
   const [wish, setWish] = useState('');
-  const [open, setOpen] = useState(true);
+  // An answer to a suspicious mail is not put forward.
+  const wary = m.warnings.length > 0;
+  const [open, setOpen] = useState(!wary);
   const [toAll, setToAll] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false);
   const stamp = ai?.updatedAt;
@@ -170,13 +195,13 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   if (!ai || ai.status !== 'ready' || !ai.draft) {
     const reason = !ai || ai.status === 'discarded' ? '' : ai.status === 'error' ? ai.error : ai.reason;
     if (!boot.settings.aiEnabled) return reason && ai?.status !== 'discarded' ? <aside className="dock slim"><span>{reason}</span></aside> : null;
-    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button></aside>;
+    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button><IconButton label={t('Look for appointments and tasks')} onClick={() => void ui.attempt(api('POST', `/messages/${m.id}/ai`, { instruction: null, sortOnly: true })).then(() => refresh('thread', 'list'))}><CalendarSearch size={16} /></IconButton></aside>;
   }
   const gaps = text.match(GAP) ?? [];
   const payload = () => answer(m, toAll ? 'replyAll' : 'reply', boot, text);
   const jump = () => { const a = area.current, at = text.indexOf(gaps[0]!); if (a) { a.focus(); a.setSelectionRange(at, at + gaps[0]!.length); } };
   return (
-    <aside className="dock" aria-label={t('Reply draft')}>
+    <aside className={`dock${wary ? ' wary' : ''}`} aria-label={t('Reply draft')}>
       <header>
         <button type="button" className="dock-title" aria-expanded={open} onClick={() => setOpen(!open)}><span className="chip mark">{t('Draft')}</span><span>{t('to {names}', { names: toAll ? t('everyone') : nameOf(m.replyTo[0] ?? m.from) })}</span>{open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
         {ai.confidence && <span className={`sure ${ai.confidence}`}>{t(SURE[ai.confidence])}</span>}

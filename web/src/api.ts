@@ -19,8 +19,8 @@ export const useBoot = () => useQuery({
 }).data;
 
 const AFFECTED: Record<ServerEvent['type'], string[]> = {
-  mail: ['boot', 'list', 'thread', 'drafts'], accounts: ['boot'], outbox: ['outbox', 'boot'], calendar: ['calendar', 'thread'], contacts: ['contacts'],
-  tasks: ['tasks'], settings: ['boot', 'ai'], update: ['update'], ai: ['list', 'thread', 'boot'], notify: [],
+  mail: ['boot', 'list', 'thread', 'drafts', 'today'], accounts: ['boot'], outbox: ['outbox', 'boot'], calendar: ['calendar', 'thread', 'today'], contacts: ['contacts'],
+  tasks: ['tasks', 'today'], followups: ['today'], settings: ['boot', 'ai'], update: ['update'], ai: ['list', 'thread', 'boot', 'today'], notify: [],
 };
 export function listen(onNotify: (n: Extract<ServerEvent, { type: 'notify' }>) => void): () => void {
   let pending = new Set<string>(), timer: number | undefined, opened = false;
@@ -92,21 +92,28 @@ export function folderTree(folders: Folder[], accountId: number): { folder: Fold
 }
 
 // ---- composing ----
+export const SIGNATURE_FILE = /\.p7[ms]$/i;
+export function isOwn(boot: Bootstrap, accountId: number, address: string): boolean {
+  const a = boot.accounts.find((x) => x.id === accountId), x = address.toLowerCase();
+  return !!a && [a.email, ...a.aliases.map((y) => y.address)].some((y) => y.toLowerCase() === x);
+}
 export const emptyMail = (accountId: number, signature = ''): ComposePayload => ({
   accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: signature ? `<p></p><p></p>${signature}` : '', relatedMessageId: null, includeQuote: false,
   forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false,
 });
 export function answer(m: MessageFull, mode: ComposeMode, boot: Bootstrap, text = ''): ComposePayload {
   const account = boot.accounts.find((a) => a.id === m.accountId)!;
-  const own = account.email.toLowerCase(), not = (list: Address[], skip: Address[]) => list.filter((a) => a.address.toLowerCase() !== own && !skip.some((s) => s.address.toLowerCase() === a.address.toLowerCase()));
-  const mine = m.from.address.toLowerCase() === own;
+  const mineToo = (address: string) => isOwn(boot, account.id, address), not = (list: Address[], skip: Address[]) => list.filter((a) => !mineToo(a.address) && !skip.some((s) => s.address.toLowerCase() === a.address.toLowerCase()));
+  const mine = mineToo(m.from.address);
+  // Whoever wrote to a further address gets the answer from there.
+  const used = [...(mine ? [m.from] : []), ...m.to, ...m.cc].find((a) => mineToo(a.address))?.address.toLowerCase();
   const to = mode === 'forward' ? [] : mine ? m.to : m.replyTo.length ? m.replyTo : [m.from];
   const prefix = mode === 'forward' ? t('FW') : t('RE');
   return {
-    ...emptyMail(account.id), mode, to: mode === 'replyAll' && !mine ? [...to, ...not(m.to, to)] : to, cc: mode === 'replyAll' ? not(m.cc, to) : [],
+    ...emptyMail(account.id), from: used && used !== account.email.toLowerCase() ? used : null, mode, encrypt: m.smime === 'sealed' && mode !== 'forward', to: mode === 'replyAll' && !mine ? [...to, ...not(m.to, to)] : to, cc: mode === 'replyAll' ? not(m.cc, to) : [],
     subject: new RegExp(`^(${mode === 'forward' ? 'FW|FWD|WG|TR|RV|I|ENC|İLT|转发|轉寄' : 'RE|AW|R|RES|YNT|回复|答复|回覆'})[:：]`, 'i').test(m.subject) ? m.subject : `${prefix}: ${m.subject}`,
     html: `${text ? textToHtml(text) : '<p></p><p></p>'}${account.signature}`, relatedMessageId: m.id, includeQuote: true,
-    forwardAttachmentIds: mode === 'forward' ? m.attachments.filter((a) => !a.inline).map((a) => a.id) : [],
+    forwardAttachmentIds: mode === 'forward' ? m.attachments.filter((a) => !a.inline && !SIGNATURE_FILE.test(a.filename)).map((a) => a.id) : [],
   };
 }
 /** Everything a row in the list stands for: the whole conversation within the same folder. */

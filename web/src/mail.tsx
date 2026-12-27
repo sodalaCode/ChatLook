@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal, PanelLeft, Paperclip, PenLine, RefreshCw, Send, ShieldAlert, Tag, Trash2, X,
+  AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal, PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { isRtl, t } from '../../shared/i18n.ts';
@@ -129,7 +129,7 @@ export function MailPage() {
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
-            : !rows.length ? !isPending && <Empty icon={<Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')} />
+            : !rows.length ? !isPending && <Empty icon={<Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
                 group = g;
@@ -146,6 +146,7 @@ export function MailPage() {
                 );
               })}
           {rows.length >= limit && limit < 200 && <button type="button" className="more" onClick={() => setLimit(Math.min(limit + PAGE, 200))}>{t('Load more')}</button>}
+          {!!search && rows.length > 0 && rows.length < limit && <div className="more-hint"><ServerSearch key={search} q={search} /></div>}
           {rows.length >= 200 && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
         </div>
       </section>
@@ -155,6 +156,23 @@ export function MailPage() {
           : <Overview onOpen={setOpen} onDrafts={() => choose({ view: 'ai' })} />}
       </section>
     </main>
+  );
+}
+
+/** Only recent mail is kept on this computer; the rest is searched where it is. */
+function ServerSearch({ q }: { q: string }) {
+  const { boot } = useApp();
+  const ui = useUi();
+  const [state, setState] = useState<'idle' | 'busy' | { found: number; complete: boolean }>('idle');
+  if (boot.demo) return null;
+  if (typeof state === 'object') return <p>{state.found ? t('Older messages loaded from the server: {n}', { n: state.found }) : t('There are no further matches on the server either.')}{!state.complete && ` ${t('There may be more; narrow down the search.')}`}</p>;
+  return (
+    <Button disabled={state === 'busy'} icon={<Search size={15} />} onClick={async () => {
+      setState('busy');
+      const r = await ui.attempt(api<{ found: number; complete: boolean }>('POST', '/search', { q, folderId: null }));
+      setState(r ?? 'idle');
+      if (r?.found) refresh('list', 'boot');
+    }}>{state === 'busy' ? t('Searching the server …') : t('Search older messages on the server')}</Button>
   );
 }
 

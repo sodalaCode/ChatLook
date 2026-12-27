@@ -10,7 +10,7 @@ const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
 interface DemoMail {
   key: string; folder?: string; from: [string, string]; to?: [string, string]; subject: string; ago: number; text: string; html?: string; reply?: string;
-  seen?: boolean; flagged?: boolean; category?: string; files?: [string, number][]; high?: boolean; list?: boolean; ics?: (now: number) => string;
+  seen?: boolean; flagged?: boolean; category?: string; files?: [string, number][]; high?: boolean; list?: boolean; ics?: (now: number) => string; suggest?: (day: (n: number) => string) => object[];
   ai?: Partial<AiInfo> & { status: AiInfo['status'] };
 }
 
@@ -39,6 +39,7 @@ const MAILS: DemoMail[] = [
   },
   {
     key: 'complaint', from: ['Tarek Yilmaz', 'tarek.yilmaz@mail.example'], subject: 'Crack in the tabletop', ago: 3 * HOUR, category: 'Customers', files: [['Photo tabletop.jpg', 1_840_000]],
+    suggest: (day) => [{ kind: 'task', title: 'Arrange the replacement of the tabletop (order 88120)', due: day(2) }],
     text: 'Hello,\n\nour “Holm” dining table was delivered three weeks ago (order 88120). Since yesterday there has been a crack in the top, about 15 cm long. I have attached a photo.\n\nWhat can we do about it?\n\nRegards\nTarek Yilmaz',
     ai: {
       status: 'ready', priority: 'high', topic: 'Complaint', confidence: 'medium', reason: 'The customer reports damage and expects a suggestion.',
@@ -50,12 +51,14 @@ const MAILS: DemoMail[] = [
   },
   {
     key: 'invoice', from: ['Brandt Timber', 'accounts@brandt-timber.example'], subject: 'Invoice 10-3381', ago: 6 * HOUR, seen: true, category: 'Invoices', files: [['Invoice 10-3381.pdf', 96_300]],
+    suggest: (day) => [{ kind: 'task', title: 'Pay invoice 10-3381 (4,812.30 euros)', due: day(14) }],
     text: 'Hello,\n\nplease find attached invoice 10-3381 for 4,812.30 euros. Payment term: 14 days.\n\nKind regards\nBrandt Timber',
     ai: { status: 'not-needed', priority: 'normal', topic: 'Invoice', summary: 'Invoice for 4,812.30 euros, payable within 14 days.', reason: 'For information, no question.' },
   },
   {
     key: 'internship', from: ['Lea Hoffmann', 'lea.hoffmann@mail.example'], subject: 'School internship in March', ago: 1 * DAY + 2 * HOUR,
-    text: 'Hello,\n\nI am in ninth grade and looking for an internship in a joinery from March 9 to 20. Would that be possible at your company?\n\nBest regards\nLea Hoffmann',
+    suggest: () => [{ kind: 'contact', name: 'Lea Hoffmann', email: 'lea.hoffmann@mail.example', phone: '+49 30 23125 064', company: '', jobTitle: '', address: '' }],
+    text: 'Hello,\n\nI am in ninth grade and looking for an internship in a joinery from March 9 to 20. Would that be possible at your company?\n\nBest regards\nLea Hoffmann\nPhone +49 30 23125 064',
     ai: {
       status: 'ready', priority: 'normal', topic: 'Internship', confidence: 'low', reason: 'A specific request that needs a yes or no.',
       summary: 'Asks about a school internship from March 9 to 20.',
@@ -74,8 +77,20 @@ const MAILS: DemoMail[] = [
     text: 'Hi Alex,\n\nthe second proof is here. Can you check pages 12 to 19 by Friday?\n\nThanks\nSofia',
     reply: 'Hi Sofia,\n\nwill do, you will get my comments on Thursday.\n\nBest\nAlex',
   },
+  {
+    key: 'showroom', from: ['Miriam Vogt', 'm.vogt@lakeview-hotel.example'], subject: 'Visit to your showroom', ago: 2 * DAY + 3 * HOUR, seen: true, category: 'Customers',
+    text: 'Hello,\n\nwe would like to see the oak samples in person. Next week on Wednesday at 10 a.m. would suit us well; it will take about an hour.\n\nKind regards\nMiriam Vogt',
+    suggest: (day) => { const n = 7 - (new Date(Date.now() - 2 * DAY - 3 * HOUR).getDay() + 6) % 7, wed = day(n); return [{ kind: 'event', title: 'Lakeview Hotel: oak samples', start: `${wed}T10:00`, end: `${wed}T11:00`, location: 'Showroom' }]; },
+    ai: { status: 'not-needed', priority: 'normal', topic: 'Visit', summary: 'Wants to see the oak samples in the showroom next Wednesday at 10 a.m.', reason: 'The appointment only has to be entered.' },
+  },
   { key: 'thanks', from: ['Sommer Medical Practice', 'reception@sommer-practice.example'], subject: 'Thank you for the quick assembly', ago: 4 * DAY, seen: true, category: 'Customers', text: 'Hello,\n\nthe reception desk is in place and looks wonderful. Please pass on our thanks to the assembly team.\n\nWarm regards\nThe team of the Sommer practice' },
   { key: 'project', folder: 'Projects', from: ['North Architects', 'mail@north-architects.example'], subject: 'Library floor plan, version 3', ago: 6 * DAY, seen: true, files: [['Floor plan version 3.pdf', 2_210_000]], text: 'Hello,\n\nplease find attached the current floor plan for the shelf wall.\n\nKind regards\nNorth Architects' },
+  {
+    key: 'fraud', from: ['Sofia Lindner', 'sofia.lindner@office-desk.example'], subject: 'Quick request, please keep it to yourself', ago: 4 * DAY + 2 * HOUR, seen: true,
+    text: 'Hi Alex,\n\nI am in a meeting and need a transfer of 4,860 euros today. Please log in here and confirm it: https://portal.office-desk.example\n\nThanks\nSofia',
+    html: '<p>Hi Alex,</p><p>I am in a meeting and need a transfer of 4,860 euros today. Please log in here and confirm it: <a href="https://portal.office-desk.example">www.lindner-furniture.example</a></p><p>Thanks<br>Sofia</p>',
+    ai: { status: 'not-needed', priority: 'normal', topic: 'Transfer', summary: 'Asks for an urgent transfer and to keep it confidential.', reason: 'The sender should first be checked by phone.' },
+  },
   { key: 'spam', folder: 'Junk', from: ['Prize Center', 'info@prize.example'], subject: 'Your prize is waiting', ago: 3 * DAY, text: 'Click now.' },
 ];
 
@@ -99,25 +114,35 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
       const mail: RemoteMessage = {
         remoteId: m.key, messageId: `<${m.key}@demo.example>`, inReplyTo: '', references: [], from: { name: m.from[0], address: m.from[1] }, to: [ME], cc: [], bcc: [], replyTo: [],
         subject: m.subject, date: now - m.ago, text: m.text, html: m.html ?? null, seen: !!m.seen, flagged: !!m.flagged, answered: !!m.reply, isDraft: false, importance: m.high ? 'high' : 'normal',
-        categories: m.category ? [m.category] : [], ics: m.ics?.(now) ?? null, headers: m.list ? { 'list-id': 'newsletter' } : {},
+        categories: m.category ? [m.category] : [], ics: m.ics?.(now) ?? null, headers: m.list ? { 'list-id': 'newsletter', 'list-unsubscribe': '<https://furniture-news.example/unsubscribe>', 'list-unsubscribe-post': 'List-Unsubscribe=One-Click' } : {},
         attachments: (m.files ?? []).map(([filename, size], i) => ({ remoteId: String(i), filename, size, contentType: filename.endsWith('.pdf') ? 'application/pdf' : filename.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream', inline: false })),
       };
       const id = store.upsert(account, folder(m.folder ?? 'Inbox'), mail)!;
       if (m.reply) store.upsert(account, folder('Sent'), { ...mail, remoteId: `${m.key}-r`, messageId: `<${m.key}-r@demo.example>`, inReplyTo: mail.messageId, references: [mail.messageId], from: ME, to: [mail.from], subject: `RE: ${m.subject}`, date: mail.date + 3 * HOUR, text: m.reply, seen: true, flagged: false, answered: false, attachments: [], ics: null, categories: [] });
+      for (const { kind, ...data } of (m.suggest?.((n) => utcToLocal(now + n * DAY, tz).slice(0, 10)) ?? []) as { kind: string }[]) db.run('INSERT INTO suggestions (message_id, kind, data, created_at) VALUES (?, ?, ?, ?)', id, kind, JSON.stringify(data), now);
       if (m.ai) {
         const a = m.ai;
         db.run(`INSERT INTO ai (message_id, status, priority, topic, summary, reason, draft, confidence, open_questions, sources, model, is_example, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)`,
           id, a.status, a.priority ?? null, a.topic ?? null, a.summary ?? null, a.reason ?? null, a.draft ?? null, a.confidence ?? null, JSON.stringify(a.openQuestions ?? []), JSON.stringify(a.sources ?? []), null, now - m.ago + 20_000);
       }
     }
-    const event = (title: string, dayOffset: number, time: string, minutes: number, more: { location?: string; rrule?: string; allDay?: boolean; reminder?: number } = {}) => {
+    // Two matters that stay open after sending.
+    const open = (key: string, to: [string, string], subject: string, ago: number, text: string, kind: string, what: string, due: number) => {
+      const rfc = `<${key}@demo.example>`, [name, address] = to;
+      store.upsert(account, folder('Sent'), { remoteId: key, messageId: rfc, inReplyTo: '', references: [], from: ME, to: [{ name, address }], cc: [], bcc: [], replyTo: [], subject, date: now - ago, text, html: null, seen: true, flagged: false, answered: false, isDraft: false, importance: 'normal', categories: [], ics: null, headers: {}, attachments: [] });
+      db.run(`INSERT INTO followups (account_id, rfc_id, kind, text, person, subject, sent_at, due, reminded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`, account, rfc, kind, what, name, subject, now - ago, now + due);
+    };
+    open('planks', ['Brandt Timber', 'accounts@brandt-timber.example'], 'Oak planks: delivery date', 6 * DAY, 'Hello,\n\nwhen can you deliver the 52 mm oak planks? We need them by the middle of next month.\n\nKind regards\nAlex Berger', 'waiting', 'delivery date for the 52 mm oak planks', -DAY);
+    open('offer', ['Sommer Medical Practice', 'reception@sommer-practice.example'], 'Second reception desk', 3 * DAY, 'Hello,\n\nthank you for your call. I will send you a drawing for the second desk by the end of the week.\n\nKind regards\nAlex Berger', 'promise', 'send a drawing for the second desk', DAY);
+    const event = (title: string, dayOffset: number, time: string, minutes: number, more: { location?: string; rrule?: string; allDay?: boolean; reminder?: number; calendar?: number } = {}) => {
       const day = utcToLocal(now + dayOffset * DAY, tz).slice(0, 10);
       const start = more.allDay ? Date.parse(`${day}T00:00:00Z`) : Date.parse(`${day}T${time}:00Z`) - (Date.parse(`${utcToLocal(Date.parse(`${day}T12:00:00Z`), tz)}:00Z`) - Date.parse(`${day}T12:00:00Z`));
       const end = start + (more.allDay ? DAY : minutes * MIN);
       const local = (t: number) => (more.allDay ? new Date(t).toISOString().slice(0, 10) : utcToLocal(t, tz));
-      db.run(`INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, reminder_minutes, show_as, is_organizer) VALUES (?,?,?,'',?,?,?,?,?,?,?,?,'busy',1)`,
-        `demo-${title}`, title, more.location ?? '', local(start), local(end), tz, Number(!!more.allDay), start, end, more.rrule ?? null, more.reminder ?? null);
+      db.run(`INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, reminder_minutes, show_as, is_organizer, calendar_id) VALUES (?,?,?,'',?,?,?,?,?,?,?,?,'busy',1,?)`,
+        `demo-${title}`, title, more.location ?? '', local(start), local(end), tz, Number(!!more.allDay), start, end, more.rrule ?? null, more.reminder ?? null, more.calendar ?? 1);
     };
+    const fairs = db.run(`INSERT INTO calendars (name, color) VALUES ('Trade fairs', '#8a5300')`).id;
     const monday = -((new Date(now).getDay() + 6) % 7);
     event('Workshop round', monday, '08:30', 30, { location: 'Workshop', rrule: 'FREQ=WEEKLY;BYDAY=MO' });
     event('Library measurements', monday + 1, '10:00', 90, { location: '4 North Street' });
@@ -126,6 +151,7 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
     event('Catalog: corrections due', monday + 4, '', 0, { allDay: true });
     event('Customer visit to the showroom', monday + 4, '15:00', 60, { location: 'Showroom' });
     event('Prepare trade fair planning', 1, '13:00', 60);
+    event('Registration deadline for the furniture fair', monday + 2, '', 0, { allDay: true, calendar: fairs });
     for (const [name, email, phone, company, title] of [
       ['Miriam Vogt', 'm.vogt@lakeview-hotel.example', '+49 30 23125 017', 'Lakeview Hotel', 'Purchasing'], ['Jonas Keller', 'jonas@lindner-furniture.example', '+49 30 23125 042', 'Lindner Furniture', 'Sales'],
       ['Sofia Lindner', 'sofia@lindner-furniture.example', '+49 30 23125 001', 'Lindner Furniture', 'Managing director'], ['Tarek Yilmaz', 'tarek.yilmaz@mail.example', '', '', ''],
@@ -133,6 +159,10 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
     ] as const) db.run(`INSERT INTO contacts (name, email, phone, company, job_title, address, notes) VALUES (?,?,?,?,?,'','')`, name, email, phone, company, title);
     const task = (title: string, due: number | null, priority: string, done = 0) => db.run(`INSERT INTO tasks (title, notes, due, priority, done, created_at) VALUES (?, '', ?, ?, ?, ?)`, title, due === null ? null : utcToLocal(now + due * DAY, tz).slice(0, 10), priority, done, now - DAY);
     task('Check catalog pages 12 to 19', 2, 'high'); task('Update quote 2417', 1, 'normal'); task('Reorder oak planks', null, 'normal'); task('Fire safety briefing', -1, 'low', 1);
+    for (const [name, html] of [
+      ['Directions to the showroom', '<p>Hello {name},</p><p>our showroom is at 12 Mill Street. You can park in the yard; the entrance is next to the workshop.</p>'],
+      ['Delivery is on its way', '<p>Hello {name},</p><p>your furniture is ready. We will deliver it on [date] between [time] and [time].</p>'],
+    ] as const) db.run('INSERT INTO templates (name, html) VALUES (?, ?)', name, html);
     for (const [name, text] of Object.entries(DOCS)) {
       const doc = db.run('INSERT INTO docs (name, bytes, added_at) VALUES (?, ?, ?)', name, Buffer.byteLength(text), now).id;
       const c = db.run('INSERT INTO chunks (doc_id, seq, text) VALUES (?, 0, ?)', doc, text).id;

@@ -17,6 +17,14 @@ export class Outbox {
   #busy: Promise<void> | null = null;
   #stopped = false;
 
+  /** For what has to happen once a mail is really out. */
+  onDelivered: (payload: ComposePayload, mail: OutgoingMail) => void = () => {};
+
+  /** Certificates for a mail that is to be signed or encrypted. Throws if one is missing. */
+  protection: (payload: ComposePayload, sender: string) => OutgoingMail['smime'] = () => undefined;
+  /** Text of a mail that is only readable after decrypting. */
+  unsealed: (m: Row) => Promise<{ html: string | null; text: string }> = async () => ({ html: null, text: '' });
+
   constructor(db: Db, mail: MailService, bus: EventBus) { this.#db = db; this.#mail = mail; this.#bus = bus; }
 
   start() {
@@ -84,7 +92,7 @@ export class Outbox {
       if (status !== 'queued') this.#bus.emit({ type: 'notify', kind: 'error', title: status === 'failed' ? t('Message not sent') : t('Unclear whether sent'), body: `${payload.subject || t('(No subject)')}: ${error}` });
     };
     let mail: OutgoingMail;
-    try { mail = await this.compose(payload, extra); }
+    try { mail = await this.compose(payload, extra); mail.smime = this.protection(payload, mail.from.address); }
     catch (e) { return fail('failed', (e as Error).message); }
     this.#db.run(`UPDATE outbox SET status = 'sending' WHERE id = ?`, r.id);
     this.#bus.emit({ type: 'outbox' });
@@ -107,6 +115,7 @@ export class Outbox {
       this.#db.run(`UPDATE ai SET status = 'discarded' WHERE message_id = ? AND status IN ('ready', 'queued')`, source.id);
       await this.#mail.provider(p.accountId).setFlags(this.#mail.store.folderRow(source.folder_id)!.remote_id, [source.remote_id], { answered: true }).catch(() => {});
     }
+    this.onDelivered(p, mail);
     if (this.#mail.account(p.accountId).kind === 'demo') this.#storeDemoCopy(p, mail);
     this.#bus.emit({ type: 'mail' });
     void this.#mail.sync(p.accountId, 'all');
@@ -114,10 +123,11 @@ export class Outbox {
   #storeDemoCopy(p: ComposePayload, mail: OutgoingMail) {
     const sent = this.#mail.store.folderByRole(p.accountId, 'sent');
     if (!sent) return;
-    this.#mail.store.upsert(p.accountId, sent.id, {
+    const id = this.#mail.store.upsert(p.accountId, sent.id, {
       ...mail, remoteId: randomUUID(), replyTo: [], date: Date.now(), seen: true, flagged: false, answered: false, isDraft: false, ics: null, headers: {},
       attachments: mail.attachments.map((a, i) => ({ remoteId: String(i), filename: a.filename, contentType: a.contentType, size: a.content.length, inline: false })),
     });
+    if (id) this.#mail.onSent([id]);
   }
 
   /** Turns the compose form into a complete mail: quote, forwarded files, threading headers. */
@@ -130,17 +140,20 @@ export class Outbox {
     for (const id of p.forwardAttachmentIds) attachments.push(await this.#mail.attachment(id));
     let html = p.html, text = htmlToText(p.html);
     if (source && p.includeQuote) {
+      const original = this.#mail.store.smime(source) === 'sealed' ? await this.unsealed(source) : { html: source.html as string | null, text: source.text as string };
       const from = people([{ name: source.from_name, address: source.from_addr }]);
       const to = people(JSON.parse(source.to_json)), cc = people(JSON.parse(source.cc_json));
       const date = new Date(source.date).toLocaleString(locale(), { dateStyle: 'full', timeStyle: 'short' });
       const head = [[t('From'), from], [t('Sent'), date], [t('To'), to], ...(cc ? [['Cc', cc]] : []), [t('Subject'), source.subject]] as [string, string][];
       html += `<br><hr style="border:0;border-top:1px solid #c8c8c8"><div style="font-size:13px">${head.map(([k, v]) => `<b>${k}:</b> ${escapeHtml(v)}`).join('<br>')}</div><br>`
-        + `<blockquote style="margin:0">${source.html ? cleanHtml(source.html) : textToHtml(source.text)}</blockquote>`;
-      text += `\n\n-----${t('Original message')}-----\n${head.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${source.text}`;
+        + `<blockquote style="margin:0">${original.html ? cleanHtml(original.html) : textToHtml(original.text)}</blockquote>`;
+      text += `\n\n-----${t('Original message')}-----\n${head.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${original.text}`;
     }
+    // An address that no longer belongs to the account must not be used, so the main one takes over.
+    const alias = account.aliases.find((a) => a.address.toLowerCase() === p.from?.toLowerCase());
     const isReply = source && (p.mode === 'reply' || p.mode === 'replyAll');
     return {
-      from: { name: account.name, address: account.email }, to: p.to, cc: p.cc, bcc: p.bcc, subject: p.subject,
+      from: { name: alias?.name || account.name, address: alias?.address ?? account.email }, to: p.to, cc: p.cc, bcc: p.bcc, subject: p.subject,
       html: `<!doctype html><html><body style="font-family:Calibri,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px">${html}</body></html>`, text,
       messageId: extra.messageId ?? `<${randomUUID()}@localhost>`,
       inReplyTo: isReply ? source.message_id : '',

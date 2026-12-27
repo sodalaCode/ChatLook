@@ -1,9 +1,9 @@
-import { ImapFlow, type ImapFlowOptions, type ListResponse } from 'imapflow';
+import { ImapFlow, type ImapFlowOptions, type ListResponse, type SearchObject } from 'imapflow';
 import nodemailer, { type TransportOptions } from 'nodemailer';
 import { t } from '../../shared/i18n.ts';
 import { attachmentFromMime, buildMime, parseMime } from '../mail/mime.ts';
 import type { FolderRole } from '../../shared/types.ts';
-import { AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type Provider, type RemoteFolder, type RemoteMessage, type SyncBatch, type SyncContext } from './types.ts';
+import { AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type Provider, type RemoteFolder, type RemoteMessage, type SearchTerms, type SyncBatch, type SyncContext } from './types.ts';
 
 export interface ImapOptions {
   email: string; username: string;
@@ -30,6 +30,16 @@ function readable(e: unknown, host: string): Error {
   if (err.code && /ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNECTION|CONNECT_TIMEOUT/.test(err.code)) return new Error(t('{host} cannot be reached.', { host }));
   if (err.code && /CERT|TLS|SSL|SELF_SIGNED/.test(err.code)) return new Error(t('The security certificate of {host} is invalid.', { host }));
   return new Error(err.responseText || err.message || t('Unknown error'));
+}
+
+/** "4:9,120:180": ranges that cover all uids. Small gaps are included, so that the list stays short. */
+export function covering(uids: number[], max = 60): string {
+  const sorted = [...uids].sort((a, b) => a - b);
+  for (let gap = 1; ; gap *= 4) {
+    const out: [number, number][] = [];
+    for (const u of sorted) { const last = out.at(-1); if (last && u - last[1] <= gap) last[1] = u; else out.push([u, u]); }
+    if (out.length <= max) return out.map(([a, b]) => (a === b ? `${a}` : `${a}:${b}`)).join(',');
+  }
 }
 
 export function createImapProvider(opts: ImapOptions): Provider {
@@ -70,6 +80,11 @@ export function createImapProvider(opts: ImapOptions): Provider {
     const lock = await c.getMailboxLock(path);
     try { return await fn(c); } catch (e) { throw readable(e, imap.host); } finally { lock.release(); }
   }
+  const source = (folder: string, id: string) => inFolder(folder, async (c) => {
+    const m = await c.fetchOne(id, { source: true }, { uid: true });
+    if (!m || !m.source) throw new Error(t('The message no longer exists on the server.'));
+    return m.source;
+  });
 
   const range = (ids: string[]) => ids.join(',');
 
@@ -92,6 +107,41 @@ export function createImapProvider(opts: ImapOptions): Provider {
     });
   }
 
+  async function load(c: ImapFlow, uids: number[]): Promise<RemoteMessage[]> {
+    const out: RemoteMessage[] = [];
+    if (!uids.length) return out;
+    for await (const m of c.fetch(range(uids.map(String)), { uid: true, flags: true, internalDate: true, source: true }, { uid: true })) {
+      if (!m.source) continue;
+      const received = m.internalDate ? new Date(m.internalDate).getTime() : 0;
+      try {
+        out.push({
+          ...(await parseMime(m.source, received)), remoteId: String(m.uid),
+          seen: !!m.flags?.has('\\Seen'), flagged: !!m.flags?.has('\\Flagged'),
+          answered: !!m.flags?.has('\\Answered'), isDraft: !!m.flags?.has('\\Draft'),
+        });
+      } catch { /* one malformed mail must not block the folder */ }
+    }
+    return out.sort((a, b) => Number(b.remoteId) - Number(a.remoteId));
+  }
+
+  /** IMAP combines only one term per field, so every word is a search of its own and the results are intersected. */
+  const search = (path: string, t: SearchTerms, known: Set<string>, limit: number) => inFolder(path, async (c) => {
+    const base: SearchObject = {
+      ...(t.before !== undefined ? { before: new Date(t.before) } : {}), ...(t.after !== undefined ? { since: new Date(t.after) } : {}),
+      ...(t.seen !== undefined ? { seen: t.seen } : {}), ...(t.flagged ? { flagged: true } : {}),
+    };
+    const results: Set<number>[] = [];
+    for (const w of t.words.length ? t.words : [null]) {
+      const q: SearchObject = { ...base, ...(w ? { [w.field ?? 'text']: w.text } : Object.keys(base).length ? {} : { all: true }) };
+      const found = new Set((await c.search(q, { uid: true })) || []);
+      if (!found.size) return [];
+      results.push(found);
+    }
+    const uids = [...results[0]!].filter((u) => !known.has(String(u)) && results.every((r) => r.has(u))).sort((a, b) => b - a).slice(0, limit), out: RemoteMessage[] = [];
+    for (let i = 0; i < uids.length; i += BATCH) out.push(...await load(c, uids.slice(i, i + BATCH)));
+    return t.attachments ? out.filter((m) => m.attachments.some((a) => !a.inline)) : out;
+  });
+
   async function* sync(path: string, ctx: SyncContext): AsyncGenerator<SyncBatch> {
     const c = await client();
     const wasOpen = c.mailbox && c.mailbox.path === path;
@@ -112,8 +162,8 @@ export function createImapProvider(opts: ImapOptions): Provider {
       const gone = new Set(known);
       const flags: FlagUpdate[] = [];
       if (known.size && box.exists) {
-        const lowest = Math.min(...[...known].map(Number));
-        for await (const m of c.fetch(`${lowest}:*`, { uid: true, flags: true }, { uid: true })) {
+        // Single old mails found by a search must not make every sync read the whole folder.
+        for await (const m of c.fetch(covering([...known].map(Number)), { uid: true, flags: true }, { uid: true })) {
           const id = String(m.uid);
           if (!gone.delete(id)) continue;
           flags.push({ remoteId: id, seen: !!m.flags?.has('\\Seen'), flagged: !!m.flags?.has('\\Flagged'), answered: !!m.flags?.has('\\Answered') });
@@ -131,20 +181,8 @@ export function createImapProvider(opts: ImapOptions): Provider {
       }
       const missing = [...wanted].filter((uid) => !known.has(String(uid))).sort((a, b) => b - a);
       for (let i = 0; i < missing.length; i += BATCH) {
-        const upserts: RemoteMessage[] = [];
-        const query = { uid: true, flags: true, internalDate: true, source: true } as const;
-        for await (const m of c.fetch(range(missing.slice(i, i + BATCH).map(String)), query, { uid: true })) {
-          if (!m.source) continue;
-          const received = m.internalDate ? new Date(m.internalDate).getTime() : 0;
-          try {
-            upserts.push({
-              ...(await parseMime(m.source, received)), remoteId: String(m.uid),
-              seen: !!m.flags?.has('\\Seen'), flagged: !!m.flags?.has('\\Flagged'),
-              answered: !!m.flags?.has('\\Answered'), isDraft: !!m.flags?.has('\\Draft'),
-            });
-          } catch { /* one malformed mail must not block the folder */ }
-        }
-        yield { upserts: upserts.sort((a, b) => Number(b.remoteId) - Number(a.remoteId)) };
+        const upserts = await load(c, missing.slice(i, i + BATCH));
+        yield { upserts };
       }
       yield { syncState: JSON.stringify(next) };
     } catch (e) { throw e instanceof AuthError ? e : readable(e, imap.host); }
@@ -247,7 +285,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
     },
     async deleteFolder(id) { await (await client()).mailboxDelete(id).catch((e: unknown) => { throw readable(e, imap.host); }); },
 
-    sync,
+    sync, search,
     setFlags: (folder, ids, flags) => inFolder(folder, async (c) => {
       const pairs: [string, boolean | undefined][] = [['\\Seen', flags.seen], ['\\Flagged', flags.flagged], ['\\Answered', flags.answered]];
       for (const [flag, on] of pairs) {
@@ -263,11 +301,8 @@ export function createImapProvider(opts: ImapOptions): Provider {
     remove: (folder, ids) => inFolder(folder, async (c) => {
       if (!(await c.messageDelete(range(ids), { uid: true }))) throw new Error(t('The server refused to delete the message.'));
     }),
-    getAttachment: (folder, id, index) => inFolder(folder, async (c) => {
-      const m = await c.fetchOne(id, { source: true }, { uid: true });
-      if (!m || !m.source) throw new Error(t('The message no longer exists on the server.'));
-      return attachmentFromMime(m.source, Number(index));
-    }),
+    source,
+    getAttachment: async (folder, id, index) => attachmentFromMime(await source(folder, id), Number(index)),
     send,
     async saveDraft(folder, mail, previous) {
       const c = await client();
