@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n.ts';
 import { AlertTriangle, ChevronDown, X, Paperclip } from 'lucide-react';
-import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Component, createContext, createRef, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
 export function Button({ kind = 'plain', icon, children, className = '', ...rest }: { kind?: Kind; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -160,4 +160,38 @@ export function Marked({ text, words }: { text: string; words: string }) {
 /** Grey lines while something loads. They only appear when it takes a moment. */
 export function Bones({ lines, face }: { lines: number; face?: boolean }) {
   return <div className={`bones${face ? ' faced' : ''}`} aria-hidden>{face && <em />}<span>{Array.from({ length: lines }, (_, i) => <i key={i} style={{ '--w': `${[62, 94, 81, 97, 48][i % 5]}%` } as CSSProperties} />)}</span></div>;
+}
+
+/** In a list: when a few entries go or come, the others slide to their new places instead of jumping there. */
+export class Slide extends Component<{ of: string; count: number }> {
+  readonly #ref = createRef<HTMLElement>();
+  /** Where the visible entries stand before the change. They follow each other, so the first one is quickly found. */
+  override getSnapshotBeforeUpdate(before: { of: string; count: number }): Map<Element, number> | null {
+    const list = this.#ref.current?.parentElement, off = Math.abs(before.count - this.props.count);
+    if (!list || before.of !== this.props.of || !off || off > 20 || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    const { top, bottom } = list.getBoundingClientRect(), all = list.children, places = new Map<Element, number>();
+    let low = 0, high = all.length;
+    while (low < high) { const mid = (low + high) >> 1; if (all[mid]!.getBoundingClientRect().bottom < top) low = mid + 1; else high = mid; }
+    for (let i = low; i < all.length; i++) { const at = all[i]!.getBoundingClientRect().top; if (at > bottom + 200) break; places.set(all[i]!, at); }
+    return places;
+  }
+  override componentDidUpdate(_: unknown, __: unknown, places: Map<Element, number> | null) {
+    if (!places) return;
+    // A new entry only gets its real height when it is drawn, which would be one picture too late.
+    for (const el of places.keys()) { const fresh = el.previousElementSibling; if (fresh instanceof HTMLElement && !places.has(fresh)) { fresh.style.contentVisibility = 'visible'; setTimeout(() => fresh.style.removeProperty('content-visibility'), 300); } }
+    const moves = [...places].filter(([el]) => el.isConnected).map(([el, was]) => [el, was - el.getBoundingClientRect().top] as const);
+    for (const [el, by] of moves) if (Math.abs(by) > 1 && Math.abs(by) < 700) el.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+  }
+  override render() { return <i ref={this.#ref} hidden />; }
+}
+
+/** What hangs on the pointer while something is dragged: a small card instead of a picture of the whole row. */
+export function dragCard(e: DragEvent, text: string, count = 1) {
+  const card = document.createElement('div');
+  card.className = 'drag-card'; card.dir = 'auto';
+  if (count > 1) card.append(Object.assign(document.createElement('b'), { textContent: count.toLocaleString() }));
+  card.append(Object.assign(document.createElement('span'), { textContent: text }));
+  document.body.append(card);
+  e.dataTransfer.setDragImage(card, -12, -8);
+  setTimeout(() => card.remove());
 }
