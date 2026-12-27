@@ -219,13 +219,22 @@ test('The number of a deleted message is never used again, and files keep theirs
   assert.ok(store.upsert(1, folder, mail('3'))! > last);
 });
 
+test('Of files that others have sent, only as much is read as is needed', async () => {
+  const zip = (files: Record<string, string>) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)]))));
+  const p = '<w:p><w:r><w:t>word</w:t></w:r></w:p>', doc = zip({ 'word/document.xml': p.repeat(5_000), 'word/other.xml': p });
+  assert.equal((await extractText('a.docx', doc)).match(/word/g)!.length, 5_000);
+  assert.equal((await extractText('a.docx', doc, p.length * 100)).match(/word/g)!.length, 100);
+  const sheet = zip({ 'xl/sharedStrings.xml': '<si><t>Ann</t></si><si><t>Ben</t></si>', 'xl/worksheets/sheet1.xml': '<row><c t="s"><v>1</v></c><c t="s"><v>0</v></c><c><v>7</v></c></row><row><c t="s"><v>1</v></c><c t="s"><v>9</v></c></row>' });
+  for (const most of [undefined, 10_000]) assert.equal(await extractText('a.xlsx', sheet, most), 'Ben | Ann | 7\nBen | ');
+});
+
 /** A server with two folders that does not say what a moved mail is called in its new place. */
 function silentServer(names: string[]) {
-  const boxes = new Map(['INBOX', 'Trash'].map((f) => [f, new Map<string, RemoteMessage>()])), state = { uid: 100, down: false };
+  const boxes = new Map(['INBOX', 'Trash'].map((f) => [f, new Map<string, RemoteMessage>()])), state = { uid: 100, down: false, away: false };
   for (const n of names) boxes.get('INBOX')!.set(n, mail(n));
   const provider = {
     ...createDemoProvider(),
-    listFolders: async () => ['INBOX', 'Trash'].map((f) => ({ remoteId: f, parentRemoteId: null, name: f, path: f, role: f === 'INBOX' ? 'inbox' : 'trash', total: 0, unread: 0 })),
+    listFolders: async () => state.away ? Promise.reject(new Error('away')) : ['INBOX', 'Trash'].map((f) => ({ remoteId: f, parentRemoteId: null, name: f, path: f, role: f === 'INBOX' ? 'inbox' : 'trash', total: 0, unread: 0 })),
     async *sync(f: string, ctx: { known: () => Set<string> }) {
       const known = ctx.known(), here = boxes.get(f)!;
       yield { upserts: [...here.values()].filter((m) => !known.has(m.remoteId) && m.subject !== 'old'), deletes: [...known].filter((k) => !here.has(k)) };
@@ -260,6 +269,12 @@ test('What hangs on a mail survives a move whose new number the server does not 
   // Something is wanted before the new number is known.
   await service.act([a], { type: 'delete' }); await service.act([a], { type: 'delete' });
   assert.equal(at(a), 'Trash', 'not for good without the explicit wish');
+  // Out of reach right after a move: nothing is done, and it is said.
+  await service.sync(1); one.state.away = true;
+  await service.act([b], { type: 'delete' }); await service.sync(1);
+  await assert.rejects(service.act([b], { type: 'read' }), /interrupted/);
+  one.state.away = false; await service.sync(1); await service.act([b], { type: 'read' });
+  await service.undo(service.remember([{ id: b, accountId: 1, messageId: '<2@x>', from: store.folderByRole(1, 'inbox')!.id, to: store.folderByRole(1, 'trash')!.id, snoozed: null }])!); await service.sync(1);
 
   // One account is down: the other one's mail has gone and can be taken back.
   two.state.down = true;
@@ -277,11 +292,12 @@ test('Deleted mail is not among the hits of a search or in a category', () => {
   assert.deepEqual(found({ q: 'text' }), [here]); assert.deepEqual(found({ q: 'text in:trash' }), [gone]); assert.deepEqual(found({ folderId: trash }), [gone]);
 });
 
-test('Of files that others have sent, only as much is read as is needed', async () => {
-  const zip = (files: Record<string, string>) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)]))));
-  const p = '<w:p><w:r><w:t>word</w:t></w:r></w:p>', doc = zip({ 'word/document.xml': p.repeat(5_000), 'word/other.xml': p });
-  assert.equal((await extractText('a.docx', doc)).match(/word/g)!.length, 5_000);
-  assert.equal((await extractText('a.docx', doc, p.length * 100)).match(/word/g)!.length, 100);
-  const sheet = zip({ 'xl/sharedStrings.xml': '<si><t>Ann</t></si><si><t>Ben</t></si>', 'xl/worksheets/sheet1.xml': '<row><c t="s"><v>1</v></c><c t="s"><v>0</v></c><c><v>7</v></c></row><row><c t="s"><v>1</v></c><c t="s"><v>9</v></c></row>' });
-  for (const most of [undefined, 10_000]) assert.equal(await extractText('a.xlsx', sheet, most), 'Ben | Ann | 7\nBen | ');
+test('A PDF is read page by page and only as far as is needed', async () => {
+  const pages = ['one', 'two', 'three'], objects = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count 3/Kids[${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    ...pages.flatMap((text, i) => [`<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents ${5 + i * 2} 0 R/Resources<</Font<</F 3 0 R>>>>>>`, `<</Length ${text.length + 33}>>stream\nBT /F 12 Tf 10 700 Td (${text}) Tj ET\nendstream`])];
+  let file = '%PDF-1.4\n';
+  const at = objects.map((o, i) => { const start = file.length; file += `${i + 1} 0 obj\n${o}\nendobj\n`; return start; }), xref = file.length;
+  file += `xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+  assert.deepEqual((await extractText('a.pdf', Buffer.from(file))).split(/\s+/), pages);
+  assert.deepEqual((await extractText('a.pdf', Buffer.from(file), 16)).split(/\s+/), ['one']);
 });
