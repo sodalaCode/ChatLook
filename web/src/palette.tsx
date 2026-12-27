@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, ListFilter, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Search, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, ListFilter, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
@@ -41,7 +41,7 @@ export function Find({ onMail }: { onMail: boolean }) {
   const people = useGet<Address[]>('suggest', look && !asked.includes(':') ? `/suggest?q=${encodeURIComponent(asked)}` : null).data;
 
   const commands = useMemo<Item[]>(() => {
-    const account = boot.accounts[0], theme = async (value: Settings['theme']) => { await ui.attempt(api('PATCH', '/settings', { theme: value })); refresh('boot'); };
+    const account = boot.accounts[0], save = async (patch: Partial<Settings>) => { await ui.attempt(api('PATCH', '/settings', patch)); refresh('boot'); }, theme = (value: Settings['theme']) => save({ theme: value });
     const make = (id: string, icon: ReactNode, title: string, run: () => void): Item => ({ id, group: '', icon, title, run });
     return [
       ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)))] : []),
@@ -61,6 +61,8 @@ export function Find({ onMail }: { onMail: boolean }) {
       make('light', <Sun size={17} />, `${t('Appearance')} › ${t('Light')}`, () => void theme('light')),
       make('dark', <Moon size={17} />, `${t('Appearance')} › ${t('Dark')}`, () => void theme('dark')),
       make('system', <SunMoon size={17} />, `${t('Appearance')} › ${t('Same as the system')}`, () => void theme('system')),
+      ...([['right', t('Right')], ['bottom', t('Bottom')], ['off', t('Off')]] as const).map(([k, l]) => make(`pane-${k}`, <Columns2 size={17} />, `${t('Reading pane')} › ${l}`, () => void save({ readingPane: k }))),
+      make('rows', <Rows3 size={17} />, `${t('Message list')} › ${boot.settings.compactList ? t('With preview') : t('Compact')}`, () => void save({ compactList: !boot.settings.compactList })),
     ];
   }, [boot, compose, go, ui]);
 

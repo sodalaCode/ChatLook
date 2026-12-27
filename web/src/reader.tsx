@@ -196,7 +196,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   // An answer to a suspicious mail is not put forward.
   const wary = m.warnings.length > 0;
   // In a small or low window the message comes first; the draft is one tap away.
-  const [open, setOpen] = useState(!wary && !matchMedia('(max-width: 760px), (max-height: 740px)').matches);
+  const [open, setOpen] = useState(!wary && !matchMedia(boot.settings.readingPane === 'bottom' ? '(max-width: 1210px), (max-height: 740px)' : '(max-width: 760px), (max-height: 740px)').matches);
   const [toAll, setToAll] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false);
   const stamp = ai?.updatedAt;
