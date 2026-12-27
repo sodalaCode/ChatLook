@@ -419,7 +419,7 @@ function General() {
       {permission === 'granted' ? <p className="soft">{t('Notifications are on.')}</p> : permission === 'denied' ? <p className="soft">{t('Notifications are blocked by the system or the browser.')}</p> : <Button onClick={() => void Notification.requestPermission().then(setPermission)}>{t('Turn on notifications')}</Button>}
       </div></section>
       <Updates />
-      <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], [t('Ctrl+Shift+1 to 9'), t('Quick steps')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>
+      <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], [t('Ctrl+F'), t('Find in this message')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], [t('Ctrl+Shift+1 to 9'), t('Quick steps')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>
     </>
   );
 }
