@@ -1,5 +1,6 @@
 import {
-  AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal, PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
+  AlertTriangle, Archive, Clock, FilePen, Flag, FolderClosed, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal,
+  PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { isRtl, t } from '../../shared/i18n.ts';
@@ -107,6 +108,7 @@ export function MailPage() {
 
   const title = 'view' in place ? { inbox: t('Inbox'), ai: t('Drafts ready'), flagged: t('Flagged'), snoozed: t('Snoozed') }[place.view]
     : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : place.local === 'drafts' ? t('Drafts') : t('Outbox');
+  const EmptyIcon = search ? Search : 'view' in place ? { inbox: Inbox, ai: PenLine, flagged: Flag, snoozed: Clock }[place.view] : 'folderId' in place ? ROLE_ICONS[boot.folders.find((f) => f.id === place.folderId)?.role ?? 'none'] : 'categoryId' in place ? Tag : Inbox;
   let group = '';
   return (
     <main className={`mail${open ? ' reading' : ''}`} style={{ '--list': `${width}px` } as CSSProperties}>
@@ -131,7 +133,7 @@ export function MailPage() {
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
-            : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={search ? <Search size={28} strokeWidth={1.5} /> : <Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
+            : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={<EmptyIcon size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
                 group = g;
@@ -208,6 +210,9 @@ function Splitter({ width, onChange }: { width: number; onChange: (n: number) =>
   );
 }
 
+const ROLE_ICONS = { inbox: Inbox, sent: Send, drafts: FilePen, trash: Trash2, junk: ShieldAlert, archive: Archive, outbox: Send, none: FolderClosed };
+function FolderIcon({ role }: { role: Folder['role'] }) { const Icon = ROLE_ICONS[role ?? 'none']; return <Icon size={16} strokeWidth={1.8} />; }
+
 function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Place | null; onChoose: (p: Place) => void; open: boolean; onClose: () => void; onDropMail: (f: Folder, ids: number[]) => void }) {
   const { boot, compose } = useApp();
   const ui = useUi();
@@ -254,7 +259,7 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Pla
                 <IconButton label={t('New folder')} onClick={() => setEdit({ accountId: a.id, folder: null, name: '' })}><FolderPlus size={14} /></IconButton>
               </h2>
               {a.error && <p className="account-error">{a.error}</p>}
-              {folderTree(boot.folders, a.id).map(({ folder: f, depth }) => <Item key={f.id} to={{ folderId: f.id }} label={f.name} count={f.role === 'drafts' ? f.total : f.unread} depth={depth} folder={f} />)}
+              {folderTree(boot.folders, a.id).map(({ folder: f, depth }) => <Item key={f.id} to={{ folderId: f.id }} icon={<FolderIcon role={f.role} />} label={f.name} count={f.role === 'drafts' ? f.total : f.unread} depth={depth} folder={f} />)}
             </div>
           ))}
           {boot.categories.length > 0 && (
@@ -294,7 +299,7 @@ function RowActions({ rows, act }: { rows: MessageSummary[]; act: (rows: Message
         {rows.some((x) => x.snoozedUntil) && <button type="button" onClick={() => { close(); void act(rows, { type: 'unsnooze' }); }}>{t('Back to the inbox')}</button>}
       </>}</Menu>
       {one && <Menu label={t('Move')} icon={<FolderInput size={17} />}>{(close) => folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
-        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}>{folder.name}</button>)}</Menu>}
+        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}><FolderIcon role={folder.role} />{folder.name}</button>)}</Menu>}
       <Menu label={t('More actions')} icon={<MoreHorizontal size={17} />}>{(close) => <>
         <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />{unread ? t('Mark as read') : t('Mark as unread')}</button>
         <button type="button" onClick={() => { close(); void act(rows, { type: 'junk' }, t('Moved to junk')); }}><ShieldAlert size={15} />{t('Move to junk')}</button>
