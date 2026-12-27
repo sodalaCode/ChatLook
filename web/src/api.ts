@@ -1,6 +1,7 @@
 import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query';
 import { isRtl, locale, setLanguage, t } from '../../shared/i18n.ts';
 import type { Address, Bootstrap, CalendarOccurrence, ComposeMode, ComposePayload, Folder, MessageFull, MessageSummary, ServerEvent } from '../../shared/types.ts';
+import { replySignature } from '../../shared/signature.ts';
 import type { UiState } from './ui.tsx';
 
 export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
@@ -113,7 +114,7 @@ export function answer(m: MessageFull, mode: ComposeMode, boot: Bootstrap, text 
   return {
     ...emptyMail(account.id), from: used && used !== account.email.toLowerCase() ? used : null, mode, encrypt: m.smime === 'sealed' && mode !== 'forward', to: mode === 'replyAll' && !mine ? [...to, ...not(m.to, to)] : to, cc: mode === 'replyAll' ? not(m.cc, to) : [],
     subject: new RegExp(`^(${mode === 'forward' ? 'FW|FWD|WG|TR|RV|I|ENC|İLT|转发|轉寄' : 'RE|AW|R|RES|YNT|回复|答复|回覆'})[:：]`, 'i').test(m.subject) ? m.subject : `${prefix}: ${m.subject}`,
-    html: `${text ? textToHtml(text) : '<p></p><p></p>'}${account.signature}`, relatedMessageId: m.id, includeQuote: true,
+    html: `${text ? textToHtml(text) : '<p></p><p></p>'}${replySignature(account)}`, relatedMessageId: m.id, includeQuote: true,
     forwardAttachmentIds: mode === 'forward' ? m.attachments.filter((a) => !a.inline && !SIGNATURE_FILE.test(a.filename)).map((a) => a.id) : [],
   };
 }

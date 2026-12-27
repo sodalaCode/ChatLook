@@ -1,5 +1,6 @@
 import { t } from '../../shared/i18n.ts';
 import type { ComposePayload } from '../../shared/types.ts';
+import { splitSignature } from '../../shared/signature.ts';
 import { htmlToText } from './html.ts';
 import type { MailService } from './service.ts';
 
@@ -24,8 +25,7 @@ export function distance(a: string, b: string, max: number): number {
 
 /** What the user wrote, without the signature. */
 export function ownText(p: ComposePayload, mail: MailService): string {
-  const { signature } = mail.account(p.accountId);
-  return htmlToText(signature && p.html.endsWith(signature) ? p.html.slice(0, -signature.length) : p.html);
+  return htmlToText(splitSignature(p.html, mail.account(p.accountId)).text);
 }
 
 /** Slips that can be found without an AI. */

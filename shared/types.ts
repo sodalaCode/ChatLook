@@ -26,6 +26,10 @@ export interface Account {
   email: string;
   name: string;
   signature: string; // HTML
+  /** Further signatures to choose from. */
+  signatures: { name: string; html: string }[];
+  /** Name of the one for answers; '' for none, null for the same as in new mail. */
+  replySignature: string | null;
   imapHost: string; imapPort: number; imapSecure: boolean;
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
   ewsUrl: string;
@@ -361,6 +365,7 @@ export interface Settings {
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
+  conversations: boolean;          // one line per conversation instead of one per message
   focusedInbox: boolean;           // split the inbox into what matters and the rest
   showBirthdays: boolean;
   secondZone: string;              // second time zone in the calendar; '': none

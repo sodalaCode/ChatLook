@@ -17,8 +17,9 @@ export interface AccountConfig {
   imapHost: string; imapPort: number; imapSecure: boolean;
   smtpHost: string; smtpPort: number; smtpSecure: boolean;
   ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null; aliases: Address[];
+  signatures: Account['signatures']; replySignature: string | null;
 }
-const EXTRAS: Pick<AccountConfig, 'shared' | 'dav' | 'aliases'> = { shared: false, dav: null, aliases: [] };
+const EXTRAS: Pick<AccountConfig, 'shared' | 'dav' | 'aliases' | 'signatures' | 'replySignature'> = { shared: false, dav: null, aliases: [], signatures: [], replySignature: null };
 export interface AccountSecret { password?: string; tokens?: OAuthTokens; davPassword?: string }
 export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, Partial<Pick<AccountConfig, keyof typeof EXTRAS>> {
   kind: AccountKind; auth: AuthKind; email: string; name: string; signature: string;
@@ -139,6 +140,7 @@ export class MailService {
     const config: AccountConfig = {
       imapHost: rest.imapHost, imapPort: rest.imapPort, imapSecure: rest.imapSecure, smtpHost: rest.smtpHost,
       smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure, ewsUrl: rest.ewsUrl, username: rest.username, shared: rest.shared ?? before.shared, dav: rest.dav === undefined ? before.dav : rest.dav, aliases: rest.aliases ?? before.aliases,
+      signatures: before.signatures, replySignature: before.replySignature,
     };
     const values = [kind, auth, email, name, signature, JSON.stringify(config), this.#box.seal(fresh)];
     if (id) this.#db.run('UPDATE accounts SET kind=?, auth=?, email=?, name=?, signature=?, config=?, secret=? WHERE id=?', ...values, id);
@@ -148,8 +150,8 @@ export class MailService {
     return this.account(id);
   }
   /** Name and signature do not need a new connection test. */
-  updateProfile(id: number, name: string, signature: string, aliases: Address[]) {
-    const config: AccountConfig = { ...EXTRAS, ...(JSON.parse(this.#row(id).config) as AccountConfig), aliases };
+  updateProfile(id: number, name: string, signature: string, more: Pick<AccountConfig, 'aliases' | 'signatures' | 'replySignature'>) {
+    const config: AccountConfig = { ...EXTRAS, ...(JSON.parse(this.#row(id).config) as AccountConfig), ...more };
     this.#db.run('UPDATE accounts SET name = ?, signature = ?, config = ? WHERE id = ?', name, signature, JSON.stringify(config), id);
     this.#bus.emit({ type: 'accounts' });
   }

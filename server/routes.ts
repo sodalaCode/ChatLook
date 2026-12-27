@@ -85,7 +85,7 @@ const settingsShape = z.object({
   aiAboutMe: text, aiStyle: text, aiLearnedStyle: text, aiCheckSending: z.boolean(), smimeSign: z.boolean(), aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiBriefAt: z.string().regex(/^(\d{2}:\d{2})?$/), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), readingPane: z.enum(['right', 'bottom', 'off']), compactList: z.boolean(), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
-  focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
+  conversations: z.boolean(), focusedInbox: z.boolean(), showBirthdays: z.boolean(), secondZone: line, notifyMail: z.enum(['all', 'focused', 'none']), quietFrom: z.string().regex(/^(\d{2}:\d{2})?$/), quietUntil: z.string().regex(/^(\d{2}:\d{2})?$/),
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
   googleClientSecret: line.nullable(), mcpTokens: z.record(z.string(), line.nullable()),
 }).partial();
@@ -118,13 +118,13 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   });
 
   // ---- mail ----
-  app.get('/api/messages', (req) => mail.store.list(z.object({
+  app.get('/api/messages', (req) => mail.store.list({ single: !settings.get().conversations, ...z.object({
     folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai', 'important']).optional(), categoryId: id.optional(),
     filter: z.enum(['unread', 'flagged', 'attachments', 'ai']).optional(), q: line.optional(), before: z.coerce.number().optional(), limit: z.coerce.number().int().min(1).optional(),
     part: z.enum(['focused', 'other']).optional(), sort: z.enum(['newest', 'oldest', 'from', 'subject']).optional(),
-  }).parse(req.query)));
+  }).parse(req.query) }));
   app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
-  app.get('/api/messages/:id/thread', (req) => mail.store.thread(params.parse(req.params).id).map((r) => mail.store.full(r, calendar.invite(r))));
+  app.get('/api/messages/:id/thread', (req) => (settings.get().conversations ? mail.store.thread(params.parse(req.params).id) : [mail.store.row(params.parse(req.params).id)].filter((r) => !!r)).map((r) => mail.store.full(r, calendar.invite(r))));
   /** The body as a page of its own: no scripts, no access to anything, remote images only on request. */
   app.get('/api/messages/:id/body', async (req, reply) => {
     const m = full(params.parse(req.params).id), q = z.object({ images: z.string().optional(), checked: z.string().optional() }).parse(req.query);
@@ -304,9 +304,9 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.post('/api/accounts', (req) => saveAccount(null, req.body));
   app.put('/api/accounts/:id', (req) => saveAccount(params.parse(req.params).id, req.body));
   app.patch('/api/accounts/:id', (req) => { 
-    const b = z.object({ name: line, signature: text, aliases: z.array(address).max(50).default([]) }).parse(req.body), wrong = b.aliases.find((a) => !/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(a.address));
+    const b = z.object({ name: line, signature: text, aliases: z.array(address).max(50).default([]), signatures: z.array(z.object({ name: line.pipe(z.string().trim().min(1)), html: text })).max(20).default([]), replySignature: line.nullable().default(null) }).parse(req.body), wrong = b.aliases.find((a) => !/^[^\s@<>,;]+@[^\s@<>,;]+$/.test(a.address));
     if (wrong) throw new Error(t('“{address}” is not a valid address.', { address: wrong.address }));
-    mail.updateProfile(params.parse(req.params).id, b.name, b.signature, b.aliases);
+    mail.updateProfile(params.parse(req.params).id, b.name, b.signature, { aliases: b.aliases, signatures: b.signatures, replySignature: b.replySignature });
     return ok;
   });
   app.delete('/api/accounts/:id', async (req) => { await mail.remove(params.parse(req.params).id); bus.emit({ type: 'calendar' }); bus.emit({ type: 'contacts' }); bus.emit({ type: 'tasks' }); return ok; });

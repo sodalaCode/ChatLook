@@ -1,10 +1,10 @@
-import { EditorContent, useEditor } from '@tiptap/react';
+import { useEditor } from '@tiptap/react';
 import { Plus, NotepadText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, Template } from '../../shared/types.ts';
 import { api, escapeHtml, refresh, useGet } from './api.ts';
-import { EXTENSIONS } from './editor.tsx';
+import { EXTENSIONS, RichField } from './editor.tsx';
 import { Button, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
 export const useTemplates = () => useGet<Template[]>('templates', '/templates').data ?? [];
@@ -20,7 +20,7 @@ export function TemplateDialog({ value, onClose }: { value: Omit<Template, 'id'>
   return (
     <Dialog title={value.id ? t('Edit template') : t('New template')} wide onClose={onClose} footer={<Button kind="main" disabled={!name.trim() || empty} onClick={() => void save()}>{t('Save')}</Button>}>
       <Field label={t('Name')}><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t('e.g. directions')} /></Field>
-      <div className="field"><span>{t('Text')}</span><EditorContent editor={editor} /><small>{t('{name} is replaced by the name of the recipient. A gap in square brackets, for example [date], reminds you before sending.', { name: '{name}' })}</small></div>
+      <RichField editor={editor} label={t('Text')} hint={t('{name} is replaced by the name of the recipient. A gap in square brackets, for example [date], reminds you before sending.', { name: '{name}' })} />
     </Dialog>
   );
 }

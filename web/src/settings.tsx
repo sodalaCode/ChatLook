@@ -86,12 +86,24 @@ function Accounts() {
 function Profile({ account, onClose }: { account: Account; onClose: () => void }) {
   const ui = useUi();
   const [name, setName] = useState(account.name);
+  // The one being edited: null is the standard signature. The others wait here until everything is saved.
+  const [others, setOthers] = useState(account.signatures), [reply, setReply] = useState(account.replySignature);
+  const [standard, setStandard] = useState(account.signature), [at, setAt] = useState<number | null>(null), [label, setLabel] = useState('');
+  const written = () => (editor?.isEmpty ? '' : editor?.getHTML() ?? '');
+  const kept = () => (at === null ? { standard: written(), others } : { standard, others: others.map((s, i) => (i === at ? { ...s, html: written() } : s)) });
+  const show = (next: number | null, list = kept()) => { setStandard(list.standard); setOthers(list.others); setAt(next); editor?.commands.setContent(next === null ? list.standard : list.others[next]?.html ?? ''); };
+  const add = () => { const list = kept(), name = label.trim(); if (!name || list.others.some((s) => s.name === name)) return; setLabel(''); show(list.others.length, { ...list, others: [...list.others, { name, html: '' }] }); };
+  const drop = () => { const list = kept(), name = others[at!]!.name; if (reply === name) setReply(null); show(null, { ...list, others: list.others.filter((_, i) => i !== at) }); };
   const [aliases, setAliases] = useState(account.aliases.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join('\n'));
   const editor = useEditor({ extensions: EXTENSIONS, content: account.signature, editorProps: { attributes: { class: 'prose boxed', 'aria-label': t('Signature') } } });
   return (
-    <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: editor?.isEmpty ? '' : editor?.getHTML() ?? '', aliases: parseAddresses(aliases.replace(/\n/g, ',')) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
+    <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { const list = kept(); if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: list.standard, signatures: list.others, replySignature: reply, aliases: parseAddresses(aliases.replace(/\n/g, ',')) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
       <Field label={t('Name')}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-      <div className="field"><span>{t('Signature')}</span><EditorContent editor={editor} /></div>
+      <div className="field"><span>{t('Signature')}</span>
+        {others.length > 0 && <div className="segments wrap">{[null, ...others.keys()].map((i) => <button key={i ?? 'standard'} type="button" aria-pressed={at === i} onClick={() => show(i)}><bdi>{i === null ? t('Standard') : others[i]!.name}</bdi></button>)}</div>}
+        <EditorContent editor={editor} />
+        <div className="line-form"><input value={label} maxLength={100} placeholder={t('Name of a further signature')} aria-label={t('Name of a further signature')} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} /><Button disabled={!label.trim()} onClick={add}>{t('Add')}</Button>{at !== null && <Button kind="danger" onClick={drop}>{t('Delete')}</Button>}</div></div>
+      <Field label={t('In replies and forwarded messages')}><select value={reply === null ? 'same' : reply === '' ? 'none' : `=${reply}`} onChange={(e) => setReply(e.target.value === 'same' ? null : e.target.value === 'none' ? '' : e.target.value.slice(1))}><option value="same">{t('Same signature')}</option><option value="none">{t('None')}</option>{others.map((s) => <option key={s.name} value={`=${s.name}`}>{s.name}</option>)}</select></Field>
       <Field label={t('Further addresses')} hint={t('One per line, e.g. sales@example.com. They have to belong to this mailbox; otherwise the server refuses to send from them.')}><textarea rows={3} dir="ltr" value={aliases} onChange={(e) => setAliases(e.target.value)} /></Field>
     </Dialog>
   );
@@ -123,12 +135,12 @@ function Ai() {
         <Check label={t('Read attachments')} hint={t('Text from PDF, Word, Excel and PowerPoint files goes to the AI together with the message. Scanned pages cannot be read.')} checked={s.aiAttachments} onChange={(aiAttachments) => void save({ aiAttachments })} />
         <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
         <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
+        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Check label={t('Read messages once more before sending')} hint={t('The AI looks for a wrong recipient, a missing attachment and unanswered questions. This takes a few seconds for every message.')} checked={s.aiCheckSending} onChange={(aiCheckSending) => void save({ aiCheckSending })} />
         </div>
       </section>
       <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
-        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field></div>
       </section>
       <section><h2>{t('Knowledge sources')}</h2>
@@ -378,6 +390,7 @@ function General() {
       <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+      <Check label={t('Group by conversation')} hint={t('Shows one line per conversation instead of one per message.')} checked={boot.settings.conversations} onChange={(conversations) => void save({ conversations })} />
       <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
       </div>

@@ -36,12 +36,13 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/folders/:id/read', async (req) => { await tools.readFolder(params.parse(req.params).id); return ok; });
   app.post('/api/folders/:id/empty', async (req) => ({ undo: await tools.emptyFolder(params.parse(req.params).id) }));
   app.put('/api/folders/:id/favorite', (req) => { tools.favorite(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on); return ok; });
-  app.get('/api/files', (req) => mail.store.files(z.object({ q: line.optional(), type: line.optional(), limit: z.coerce.number().int().min(1).optional() }).parse(req.query)));
+  app.get('/api/files', (req) => mail.store.files(z.object({ q: line.optional(), type: line.optional(), limit: z.coerce.number().int().min(1).max(1000).optional() }).parse(req.query)));
   app.get('/api/due-flags', () => mail.store.dueFlags('9999-12-31'));
 
   // ---- the AI on request ----
   app.get('/api/messages/:id/notes', (req) => s.reading.notes(params.parse(req.params).id));
   app.post('/api/messages/:id/summary', (req) => s.reading.conversation(params.parse(req.params).id));
+  app.post('/api/messages/:id/question', (req) => s.reading.question(params.parse(req.params).id, z.object({ question: line.pipe(z.string().trim().min(1)) }).parse(req.body).question));
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
