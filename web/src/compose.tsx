@@ -91,6 +91,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (!all.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
     if (p.encrypt && ready && (!ready.own || ready.missing.length)) return ui.toast(ready.own ? t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing[0]! }) : t('There is no valid certificate for {address}. You can add one in the settings.', { address: sender }), { error: true });
     if (tooLarge(p.attachments, p.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
+    if (p.separately && p.to.length > 1 && !confirm(t('Send {n} separate messages, one to each person?', { n: p.to.length }))) return;
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back
@@ -164,7 +165,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
         <Menu label={t('Insert template')} icon={<NotepadText size={17} />}>{(done) => <>
-          {templates.map((x) => <button key={x.id} type="button" onClick={() => { done(); editor?.chain().focus().insertContent(fillIn(x.html, p.to)).run(); }}><bdi>{x.name}</bdi></button>)}
+          {templates.map((x) => <button key={x.id} type="button" onClick={() => { done(); editor?.chain().focus().insertContent(p.separately ? x.html : fillIn(x.html, p.to)).run(); }}><bdi>{x.name}</bdi></button>)}
           <button type="button" className="soft" disabled={!editor || editor.isEmpty} onClick={() => { done(); const html = editor!.getHTML(); setKeep(splitSignature(html, account).text); }}>{t('Save this text as a template')}</button>
           {templates.length > 0 && <button type="button" className="soft" onClick={() => { done(); void close(); go('settings', 'templates'); }}>{t('Manage templates')}</button>}</>}</Menu>
         {boot.settings.aiEnabled && <IconButton label={t('Check before sending')} onClick={() => void check({ ...p, html: editor?.getHTML() ?? p.html }, false)}><SpellCheck size={17} /></IconButton>}
@@ -176,6 +177,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
             if (!editor) return;
             editor.commands.setContent(splitSignature(editor.getHTML(), account).text + e.target.value, { emitUpdate: true });
           }}><option value="">{t('None')}</option>{account.signature && <option value={account.signature}>{t('Standard')}</option>}{account.signatures.filter((x) => x.html).map((x) => <option key={x.name} value={x.html}>{x.name}</option>)}</select></Field>}
+          {p.mode === 'new' && <Check label={t('Send to each person separately')} hint={t('Nobody sees the other recipients. {name} becomes the name of the recipient.', { name: '{name}' })} checked={!!p.separately} onChange={(v) => change({ separately: v })} />}
           <Check label={t('High importance')} checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
           <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
           <Field label={t('Remind me if nobody answers')}><select value={p.remindDays ?? ''} onChange={(e) => change({ remindDays: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Never')}</option>{REMIND.map(([days, l]) => <option key={days} value={days}>{t(l)}</option>)}</select></Field>

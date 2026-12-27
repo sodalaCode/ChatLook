@@ -128,16 +128,12 @@ export function answer(m: MessageFull, mode: ComposeMode, boot: Bootstrap, text 
   };
 }
 /** Changes mails. What only moved them can be taken back for a few seconds. */
-export async function change(ui: UiState, ids: number[] | Promise<number[]>, action: object, done?: string): Promise<boolean> {
+export async function change(ui: UiState, ids: number[], action: object, done?: string): Promise<boolean> {
   const seen = () => refresh('list', 'boot', 'thread', 'today');
-  const r = await ui.attempt(Promise.resolve(ids).then((list) => api<{ undo: number | null }>('POST', '/messages/actions', { ids: list, action })));
+  const r = await ui.attempt(api<{ undo: number | null }>('POST', '/messages/actions', { ids, action }));
   if (r && done) ui.toast(done, r.undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo: r.undo })).then(seen) } } : {});
   seen();
   return !!r;
 }
-/** Everything a row in the list stands for: the whole conversation within the same folder. */
-export async function idsOf(rows: MessageSummary[]): Promise<number[]> {
-  const all = await Promise.all(rows.map(async (r) => (r.threadCount < 2 ? [r.id]
-    : (await api<MessageFull[]>('GET', `/messages/${r.id}/thread`)).filter((m) => m.folderId === r.folderId).map((m) => m.id))));
-  return [...new Set(all.flat())];
-}
+/** Everything the rows of a list stand for. Not more: what a filter or the other half of the inbox hides is not touched, either. */
+export const idsOf = (rows: MessageSummary[]): number[] => [...new Set(rows.flatMap((r) => r.threadIds ?? [r.id]))];

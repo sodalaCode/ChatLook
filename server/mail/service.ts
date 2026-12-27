@@ -56,7 +56,7 @@ export class MailService {
   #db: Db; #box: SecretBox; #settings: SettingsStore; #bus: EventBus;
   readonly store: MailStore;
   #live = new Map<number, Runtime>();
-  #moves = new Map<number, Moved[]>(); #lastMove = 0;
+  #moves = new Map<number, { list: Moved[]; also?: () => void }>(); #lastMove = 0;
   /** Unread mail that just arrived in an inbox; `first` marks the initial import. */
   onArrival: (messageIds: number[], first: boolean) => Promise<void> = async () => {};
   /** Mail the user sent, on whatever device. Not called for the initial import. */
@@ -385,19 +385,20 @@ export class MailService {
     return moved;
   }
   /** Keeps a move for a while so that the user can take it back. Null if nothing was moved. */
-  remember(moved: Moved[]): number | null {
-    if (!moved.length) return null;
-    this.#moves.set(++this.#lastMove, moved);
+  remember(moved: Moved[], /** What else belongs to it, such as an entry in a list. */ also?: () => void): number | null {
+    if (!moved.length && !also) return null;
+    this.#moves.set(++this.#lastMove, { list: moved, also });
     if (this.#moves.size > UNDO) this.#moves.delete(this.#moves.keys().next().value!);
     return this.#lastMove;
   }
   async undo(move: number): Promise<void> {
-    const list = this.#moves.get(move) ?? [];
+    const { list, also } = this.#moves.get(move) ?? { list: [] };
     this.#moves.delete(move);
+    also?.();
     // Some servers do not say what a moved mail is called in its new folder. It then has a new entry here, which may still be on its way.
     for (const id of new Set(list.filter((x) => !this.store.row(x.id)).map((x) => x.accountId))) await this.sync(id, 'all');
     const back = new Map<string, { row: Row; was: Moved }[]>();
-    let missing = !list.length;
+    let missing = !list.length && !also;
     for (const was of list) {
       const row = this.store.row(was.id) ?? (was.messageId ? this.#db.get('SELECT * FROM messages WHERE folder_id = ? AND message_id = ? ORDER BY id DESC', was.to, was.messageId) : undefined);
       if (!row) { missing = true; continue; }

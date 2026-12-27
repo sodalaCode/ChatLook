@@ -2,7 +2,6 @@ import { t } from '../../shared/i18n.ts';
 import type { Address, ContactGroup, QuickAction, QuickStep, SavedSearch, SenderCount, SenderEntry, SenderList } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
-import { stripQuoted } from './html.ts';
 import type { MailService, Moved } from './service.ts';
 
 /** Servers get the messages of large jobs in portions. */
@@ -46,7 +45,8 @@ export class MailTools {
 
   // ---- senders ----
   senders(): SenderEntry[] { return this.#db.all('SELECT * FROM senders ORDER BY list, address').map((r) => ({ address: r.address, list: r.list })); }
-  setSender(address: string, list: SenderList, on: boolean) {
+  /** Returns the lists that apply to the address now, which can be those of its domain. */
+  setSender(address: string, list: SenderList, on: boolean): SenderList[] {
     const a = address.trim().toLowerCase();
     if (!/^[^\s@<>,;]*@[^\s@<>,;]+$/.test(a)) throw new Error(t('“{address}” is not a valid address.', { address }));
     this.#db.tx(() => {
@@ -54,13 +54,15 @@ export class MailTools {
       if (on) this.#db.run('INSERT INTO senders (address, list) VALUES (?, ?)', a, list);
     });
     this.#changed();
+    return this.#mail.store.lists(a);
   }
   /** Blocks a sender and puts what is in the inbox into junk. */
   async block(messageId: number): Promise<number | null> {
     const m = this.#row(messageId);
     if (this.#mail.isOwn(m.account_id, m.from_addr)) throw new Error(t('This is your own address.'));
+    const before = this.#mail.store.lists(m.from_addr).includes('blocked');
     this.setSender(m.from_addr, 'blocked', true);
-    return this.#mail.remember(await this.#actAll(this.#fromSender(m).map((r) => r.id), { type: 'junk' }));
+    return this.#mail.remember(await this.#actAll(this.#fromSender(m, true).map((r) => r.id), { type: 'junk' }), before ? undefined : () => this.setSender(m.from_addr, 'blocked', false));
   }
 
   /** New mail of blocked senders and ignored conversations. Returns what is no longer in the inbox. */
@@ -72,14 +74,16 @@ export class MailTools {
       const ignored = this.#db.get('SELECT 1 FROM ignored_threads WHERE account_id = ? AND thread_id = ?', m.account_id, m.thread_id);
       const type = ignored ? 'delete' : this.#mail.store.lists(m.from_addr).includes('blocked') && !this.#mail.isOwn(m.account_id, m.from_addr) ? 'junk' : null;
       if (!type) continue;
+      if (ignored && m.message_id) this.#db.run('INSERT OR IGNORE INTO ignored_mails VALUES (?, ?, ?)', m.account_id, m.message_id, m.thread_id);
       try { await this.#mail.act([id], { type }); gone.add(id); } catch (e) { console.error('Blocked sender:', (e as Error).message); }
     }
     return gone;
   }
 
   // ---- tidying up ----
-  #fromSender(m: Row): Row[] {
-    return this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.account_id = ? AND m.from_addr = ? COLLATE NOCASE AND m.flagged = 0 ORDER BY m.date DESC`, m.account_id, m.from_addr);
+  /** What the sender has in the inbox. Snoozed mail is not in view, so it is only touched on request. */
+  #fromSender(m: Row, snoozed = false): Row[] {
+    return this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.account_id = ? AND m.from_addr = ? COLLATE NOCASE AND m.flagged = 0 AND (? OR m.snoozed_until IS NULL) ORDER BY m.date DESC`, m.account_id, m.from_addr, Number(snoozed));
   }
   /** How many messages of the same sender are in the inbox; flagged ones are left alone. */
   sweepInfo(messageId: number) { const m = this.#row(messageId), all = this.#fromSender(m); return { sender: { name: m.from_name as string, address: m.from_addr as string }, all: all.length, latest: Math.max(0, all.length - 1), old: all.filter((r) => r.date < Date.now() - OLD).length }; }
@@ -89,9 +93,14 @@ export class MailTools {
       WHERE f.role = 'inbox' AND m.flagged = 0 AND m.snoozed_until IS NULL GROUP BY m.account_id, LOWER(m.from_addr) HAVING n > 2 ORDER BY bulk DESC, n DESC LIMIT 40`)
       .map((r) => ({ from: { name: r.from_name, address: r.from_addr }, count: r.n, unread: r.unread, latest: r.date, messageId: r.id }));
   }
-  #rule(address: string, name: string, action: { type: string; value: string }) {
+  /** Returns how to take the rule back; null if there already is one like it. */
+  #rule(address: string, name: string, action: { type: string; value: string }): (() => void) | null {
+    const is = [JSON.stringify([{ field: 'from', value: address }]), JSON.stringify([action])] as const, same = () => this.#db.get('SELECT id FROM rules WHERE enabled = 1 AND conditions = ? AND actions = ? ORDER BY position DESC LIMIT 1', ...is)?.id as number | undefined;
+    if (same()) return null;
     const at = this.#db.get('SELECT COALESCE(MAX(position), -1) + 1 AS n FROM rules')!.n as number;
-    this.#db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, 1, ?, ?, ?, 0)', at, t('Clean up {name}', { name: name || address }), 'all', JSON.stringify([{ field: 'from', value: address }]), JSON.stringify([action]));
+    this.#db.run('INSERT INTO rules (position, name, enabled, match, conditions, actions, stop) VALUES (?, ?, 1, ?, ?, ?, 0)', at, t('Clean up {name}', { name: name || address }), 'all', ...is);
+    // Saving the rules gives them new numbers, so it is found by what it does.
+    return () => { const id = same(); if (id) this.#db.run('DELETE FROM rules WHERE id = ?', id); };
   }
   /** Three messages of a sender in a folder of the user's own, none left in the inbox and no rule about it yet. */
   habit(address: string, folderId: number): boolean {
@@ -99,6 +108,11 @@ export class MailTools {
     if (!f || f.role || !address) return false;
     const n = this.#db.get(`SELECT SUM(m.folder_id = ?1) AS there, SUM(f.role = 'inbox') AS waiting FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ?2 AND m.from_addr = ?3 COLLATE NOCASE`, folderId, f.account_id, address)!;
     return n.there > 2 && !n.waiting && !this.#db.all('SELECT conditions FROM rules').some((r) => String(r.conditions).toLowerCase().includes(address.toLowerCase()));
+  }
+  /** The folders of the user's own that hold most mail of this sender. */
+  usual(messageId: number): number[] {
+    const m = this.#row(messageId);
+    return this.#db.all(`SELECT m.folder_id AS id, COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.from_addr = ? COLLATE NOCASE AND f.role IS NULL AND f.id <> ? GROUP BY m.folder_id ORDER BY n DESC LIMIT 3`, m.account_id, m.from_addr, m.folder_id).map((r) => r.id as number);
   }
   always(address: string, name: string, folderId: number) {
     const f = this.#mail.store.folderRow(folderId);
@@ -111,23 +125,27 @@ export class MailTools {
     if (typeof o.to === 'number' && !folder) throw new Error(t('The folder no longer exists on the server.'));
     const rows = o.what === 'latest' ? all.slice(1) : o.what === 'old' ? all.filter((r) => r.date < Date.now() - OLD) : all;
     const moved = await this.#actAll(rows.map((r) => r.id), typeof o.to === 'number' ? { type: 'move', folderId: o.to } : { type: o.to });
-    if (o.always && o.what === 'all') this.#rule(m.from_addr, m.from_name, folder ? { type: 'move', value: folder.path } : { type: String(o.to), value: '' });
-    return { moved: rows.length, undo: this.#mail.remember(moved) };
+    const back = o.always && o.what === 'all' ? this.#rule(m.from_addr, m.from_name, folder ? { type: 'move', value: folder.path } : { type: String(o.to), value: '' }) : null;
+    return { moved: rows.length, undo: this.#mail.remember(moved, back ?? undefined) };
   }
 
   /** The conversation goes to the trash, and so does everything that still comes. */
   async ignore(messageId: number, on: boolean): Promise<number | null> {
     const m = this.#row(messageId);
-    if (!on) { this.#db.run('DELETE FROM ignored_threads WHERE account_id = ? AND thread_id = ?', m.account_id, m.thread_id); this.#changed(); return null; }
+    const listen = () => { for (const table of ['ignored_threads', 'ignored_mails']) this.#db.run(`DELETE FROM ${table} WHERE account_id = ? AND thread_id = ?`, m.account_id, m.thread_id); this.#changed(); };
+    if (!on) { listen(); return null; }
     this.#db.run('INSERT OR IGNORE INTO ignored_threads VALUES (?, ?)', m.account_id, m.thread_id);
+    // Once the trash is empty, only these tell that a reply belongs to it.
+    this.#db.run(`INSERT OR IGNORE INTO ignored_mails SELECT account_id, message_id, thread_id FROM messages WHERE account_id = ? AND thread_id = ? AND message_id <> ''`, m.account_id, m.thread_id);
     const ids = this.#db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.thread_id = ? AND (f.role = 'inbox' OR f.id = ?) AND f.role IS NOT 'trash'`, m.account_id, m.thread_id, m.folder_id).map((r) => r.id as number);
-    return this.#mail.remember(await this.#actAll(ids, { type: 'delete' }));
+    return this.#mail.remember(await this.#actAll(ids, { type: 'delete' }), listen);
   }
 
-  /** Messages whose whole text is quoted in a later one. Flagged ones and those with attachments stay. */
+  /** Messages whose whole text, also what stands between quotes, is quoted in a later one. Flagged ones and those with attachments stay. */
   redundant(messageId: number): number[] {
     const m = this.#row(messageId);
-    const rows = this.#mail.store.thread(m.id).map((r) => ({ r, all: flat(String(r.text).slice(0, 200_000)), own: flat((stripQuoted(r.text) || String(r.text)).slice(0, 100_000)) }));
+    if (this.#mail.store.folderRow(m.folder_id)?.role === 'trash') return []; // from there it would be gone for good
+    const rows = this.#mail.store.thread(m.id).map((r) => ({ r, all: flat(String(r.text).slice(0, 200_000)), own: flat(String(r.text).slice(0, 100_000).replace(/^[^\S\n]*>.*$/gm, '')) }));
     return rows.filter(({ r, own }, i) => r.folder_id === m.folder_id && !r.flagged && !r.has_attachments && own.length > 15 && rows.slice(i + 1).some((later) => later.all.length > own.length && later.all.includes(own))).map(({ r }) => r.id as number);
   }
   async cleanUp(messageId: number): Promise<{ moved: number; undo: number | null }> {

@@ -7,6 +7,9 @@ import { NotSentError, type OutgoingMail } from '../providers/types.ts';
 import { cleanHtml, escapeHtml, htmlToText, takePictures, textToHtml } from './html.ts';
 import type { MailService } from './service.ts';
 
+/** Messages of their own: how many at most, and how much they may take up together. */
+const EACH = 200, EACH_BYTES = 400 * 1024 * 1024;
+
 export interface SendExtra { ics?: OutgoingMail['ics']; headers?: Record<string, string>; messageId?: string }
 const MAX_ATTEMPTS = 6;
 const people = (list: Address[]) => list.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join('; ');
@@ -50,6 +53,16 @@ export class Outbox {
     this.#bus.emit({ type: 'outbox' });
     this.#schedule();
     return id;
+  }
+  /** One message for each recipient, who does not see the others. All of them or none. */
+  each(p: ComposePayload, sendAt: number): number[] {
+    if (p.cc.length || p.bcc.length) throw new Error(t('Messages to each person separately cannot have a copy (Cc, Bcc).'));
+    const to = [...new Map(p.to.map((a) => [a.address.toLowerCase(), a])).values()], personal = /\{name\}/.test(p.html + p.subject);
+    if (to.length > EACH) throw new Error(t('You can send to at most {n} people separately.', { n: EACH }));
+    if (JSON.stringify(p).length * to.length > EACH_BYTES) throw new Error(t('Together, these messages would be too large. Please attach less or choose fewer recipients.'));
+    const nameless = personal && to.find((a) => !a.name.trim());
+    if (nameless) throw new Error(t('The name of {address} is missing for “{name}”.', { address: nameless.address, name: '{name}' }));
+    return this.#db.tx(() => to.map((a, i) => this.enqueue({ ...p, separately: false, to: [a], subject: p.subject.replaceAll('{name}', () => a.name), html: p.html.replaceAll('{name}', () => escapeHtml(a.name)) }, sendAt + i * 1000)));
   }
   /** Takes a mail back out. Returns its content, or null if it is already on its way. */
   cancel(id: number): ComposePayload | null {

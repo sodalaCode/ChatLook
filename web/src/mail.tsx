@@ -8,6 +8,7 @@ import { splitSignature } from '../../shared/signature.ts';
 import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { Gather } from './gather.tsx';
 import { Digest } from './notes.tsx';
 import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, offerRule, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
@@ -92,15 +93,14 @@ export function MailPage() {
   const current = rows.find((r) => r.id === open);
   const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : current ? [current] : [];
 
-  const reading = useRef<ReturnType<typeof setTimeout>>(undefined);
   const openRow = (r: MessageSummary) => {
     setMarked(new Set()); setOpen(r.id);
-    clearTimeout(reading.current);
-    if (!r.threadUnread || boot.settings.markRead === 'never') return;
-    // Whoever only looks in and moves on has not read it.
-    if (boot.settings.markRead === 'delay') reading.current = setTimeout(() => void act([r], { type: 'read' }), 4000); else void act([r], { type: 'read' });
+    if (r.threadUnread && boot.settings.markRead === 'now') void act([r], { type: 'read' });
   };
-  useEffect(() => () => clearTimeout(reading.current), [open]);
+  // Whoever only looks in and moves on has not read it.
+  const read = useRef(() => {});
+  read.current = () => { if (current?.threadUnread) void act([current], { type: 'read' }); };
+  useEffect(() => { if (!open || boot.settings.markRead !== 'delay') return; const timer = setTimeout(() => read.current(), 4000); return () => clearTimeout(timer); }, [open, boot.settings.markRead]);
   // Without a reading pane the message covers the list; on the way back the focus returns to its row.
   const back = () => { setOpen(null); requestAnimationFrame(() => document.getElementById(`m${open}`)?.focus()); };
   const reply = async (mode: 'reply' | 'replyAll' | 'forward') => {
@@ -126,6 +126,7 @@ export function MailPage() {
       // Ctrl+Shift+1 to 9 run the quick steps, whatever the digit looks like with Shift.
       const quick = mod && e.shiftKey && /^Digit[1-9]$/.test(e.code) && boot.quickSteps[Number(e.code.slice(5)) - 1];
       if (quick) return run(() => steps(quick, selection));
+      if (mod && !e.shiftKey && key === 'a' && rows.length) return run(() => setMarked(new Set(rows.map((r) => r.id))));
       if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
       if (mod && key === 'r') return run(() => reply(e.shiftKey ? 'replyAll' : 'reply'));
       if (mod && e.shiftKey && key === 'f') return run(() => reply('forward'));
@@ -152,7 +153,11 @@ export function MailPage() {
     // Later, because a page that changes at once ends the dragging.
     if (folded || matchMedia('(max-width: 1180px)').matches) setTimeout(() => setDrawer(true)); },
     open: (r: MessageSummary, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
-      if (e.ctrlKey || e.metaKey) setMarked((s) => { const n = new Set(s.size ? s : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id); return n; });
+      if (e.ctrlKey || e.metaKey) {
+        const n = new Set(marked.size ? marked : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id);
+        // With one left there is no pile any more: what is chosen and what is shown have to be the same message.
+        if (n.size === 1 && open) { setOpen([...n][0]!); setMarked(new Set()); } else setMarked(n);
+      }
       else if (e.shiftKey && open) { const a = rows.findIndex((x) => x.id === open), b = rows.findIndex((x) => x.id === r.id); setMarked(new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))); } else openRow(r);
     } };
   const hand = useRef(onRow);
@@ -223,6 +228,7 @@ function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: Me
       <div className="pile" aria-hidden>{rows.slice(0, 4).reverse().map((r) => <div key={r.id}><Avatar {...r.from} /><span><b>{nameOf(r.from)}</b><small dir="auto">{r.subject || t('(No subject)')}</small></span></div>)}</div>
       <h1>{t('{n} selected', { n: rows.length })}</h1>
       <div className="buttons"><RowActions rows={rows} act={act} /></div>
+      <Gather key={rows.map((r) => r.id).join()} rows={rows} />
       <Button kind="quiet" onClick={onClear}>{t('Clear selection')}</Button>
     </div>
   );
@@ -355,6 +361,12 @@ function FolderPane({ place, onChoose, open, onClose, folded, onFold, onDropMail
   );
 }
 
+/** The folders where messages of this sender usually end up. */
+function Usual({ id, onPick }: { id: number; onPick: (f: Folder) => void }) {
+  const { boot } = useApp(), list = (useGet<number[]>('list', `/messages/${id}/folders`).data ?? []).flatMap((x) => boot.folders.find((f) => f.id === x) ?? []);
+  return list.length > 0 && <><span className="menu-title">{t('Usual for this sender')}</span>{list.map((f) => <button key={f.id} type="button" onClick={() => onPick(f)}><FolderIcon role={null} />{f.name}</button>)}<span className="menu-title">{t('All folders')}</span></>;
+}
+
 function RowActions({ rows, act, full, onGone = () => {} }: { full?: MessageFull; onGone?: () => void; rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void> }) {
   const { boot } = useApp();
   const [asked, setAsked] = useState<Asked>(null);
@@ -372,8 +384,8 @@ function RowActions({ rows, act, full, onGone = () => {} }: { full?: MessageFull
         <button type="button" onClick={() => { close(); setAsked('snooze'); }}>{t('Pick a date …')}</button>
         {rows.some((x) => x.snoozedUntil) && <button type="button" onClick={() => { close(); void act(rows, { type: 'unsnooze' }); }}>{t('Back to the inbox')}</button>}
       </>}</Menu>
-      {one && <Menu label={t('Move')} icon={<FolderInput size={17} />}>{(close) => folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
-        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}><FolderIcon role={folder.role} />{folder.name}</button>)}</Menu>}
+      {one && <Menu label={t('Move')} icon={<FolderInput size={17} />}>{(close) => <><Usual id={r.id} onPick={(folder) => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }} />{folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
+        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}><FolderIcon role={folder.role} />{folder.name}</button>)}</>}</Menu>}
       <Menu label={t('More actions')} icon={<MoreHorizontal size={17} />}>{(close) => <>
         <StepItems rows={rows} act={act} close={close} />
         <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />{unread ? t('Mark as read') : t('Mark as unread')}</button>

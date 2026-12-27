@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Db } from '../server/db.ts';
 import { matches } from '../server/mail/automation.ts';
 import { isQuiet } from '../server/mail/quiet.ts';
+import { MailStore } from '../server/mail/store.ts';
 import { meetingLink } from '../shared/meeting.ts';
 import type { AiNote, FileEntry, MessageFull, MessageSummary, Rule } from '../shared/types.ts';
 import { replySignature, splitSignature } from '../shared/signature.ts';
@@ -38,20 +40,21 @@ test('blocking, sweeping and ignoring can be undone and spare flagged mail', asy
     assert.equal(await folder(m.id), 'junk');
     assert.deepEqual((await t.api<MessageFull>('GET', `/messages/${m.id}`)).senderLists, ['blocked']);
     await undo(a); assert.equal(await folder(m.id), 'inbox');
+    assert.deepEqual((await t.api<MessageFull>('GET', `/messages/${m.id}`)).senderLists, []);
 
     const info = await t.api('GET', `/messages/${m.id}/sweep`);
     assert.ok(info.all >= 1);
     const r = await t.api('POST', `/messages/${m.id}/sweep`, { what: 'all', to: 'archive', always: true });
     assert.equal(r.moved, info.all); assert.equal(await folder(m.id), 'archive');
     assert.equal((await t.api<Rule[]>('GET', '/rules'))[0]!.actions[0]!.type, 'archive');
-    await undo(r.undo); assert.equal(await folder(m.id), 'inbox');
+    await undo(r.undo); assert.equal(await folder(m.id), 'inbox'); assert.deepEqual(await t.api('GET', '/rules'), []);
     await t.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'flag' } });
     await t.api('POST', `/messages/${m.id}/sweep`, { what: 'all', to: 'delete', always: false });
     assert.equal(await folder(m.id), 'inbox');
 
     const { undo: c } = await t.api('POST', `/messages/${m.id}/ignore`, { on: true });
     assert.equal(await folder(m.id), 'trash'); assert.equal((await t.api<MessageFull>('GET', `/messages/${m.id}`)).ignored, true);
-    await t.api('POST', `/messages/${m.id}/ignore`, { on: false }); await undo(c);
+    await undo(c);
     assert.equal(await folder(m.id), 'inbox'); assert.equal((await t.api<MessageFull>('GET', `/messages/${m.id}`)).ignored, false);
   } finally { await t.stop(); }
 });
@@ -68,6 +71,11 @@ test('clean up only removes what a later message quotes in full', async () => {
     assert.equal((await t.api('POST', `/messages/${ids[3]}/cleanup`)).moved, 1);
     const left = await Promise.all(ids.map(async (id) => (await t.api<MessageFull>('GET', `/messages/${id}`)).folderRole));
     assert.deepEqual(left, ['trash', 'inbox', 'inbox', 'inbox']);
+    // Answers between the lines of a quote are text of their own, and nothing leaves the trash this way.
+    put(5, 'My answers are below.\n\nOn Monday Ann wrote:\n> Which color?\nBlue, please.'); put(6, 'Thanks.\n\nOn Tuesday Bob wrote:\n> My answers are below.');
+    assert.equal((await t.api('POST', `/messages/${ids[3]}/cleanup`)).moved, 0);
+    t.sql(`UPDATE messages SET folder_id = (SELECT id FROM folders WHERE role = 'trash') WHERE thread_id = 'clean'`);
+    assert.equal((await t.api('POST', `/messages/${ids[0]}/cleanup`)).moved, 0);
   } finally { await t.stop(); }
 });
 
@@ -285,4 +293,86 @@ test('what the AI wrote belongs to the conversation, and never to another messag
     assert.ok(!(await notes()).some((n) => n.kind === 'translation'));
     await assert.rejects(t.api('POST', '/rewrite', { payload: { accountId: m.accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '', attachments: [], relatedMessageId: null }, text: 'x'.repeat(12_001), how: 'shorter', language: '' }));
   } finally { await t.stop(); }
+});
+
+test('several messages at once: overview and table, without what is kept from the AI', async () => {
+  const t = await demo((r: any) => ({ json: /collect details/.test(JSON.stringify(r)) ? { columns: ['Number', 'Amount'], rows: [{ message: 'M999999', cells: ['x', 'y'] }, { message: `[M${/\[M(\d+)\]/.exec(JSON.stringify(r))![1]}]`, cells: ['10-3381'] }, { message: 'M1', cells: ['', ''] }] } : { answer: 'All about tables.' } }));
+  try {
+    const invoice = await t.find(/Invoice 10-3381/), quote = await t.find(/Question about quote/);
+    await t.api('PATCH', '/settings', { aiExcluded: [quote.from.address] });
+    const r = await t.api('POST', '/selection/table', { ids: [invoice.id, quote.id], columns: 'number, amount' });
+    assert.deepEqual([r.columns, r.left, r.rows.map((x: any) => [x.ref.id, x.cells])], [['Number', 'Amount'], 1, [[invoice.id, ['10-3381', '']]]]);
+    assert.doesNotMatch(seen(t), /Question about quote/);
+    assert.equal((await t.api('POST', '/selection/summary', { ids: [invoice.id] })).text, 'All about tables.');
+    await assert.rejects(t.api('POST', '/selection/summary', { ids: [quote.id] }), /may not read/);
+  } finally { await t.stop(); }
+});
+
+test('to each person separately: own messages, own names, all or none', async () => {
+  const t = await demo(nothing);
+  try {
+    const a = (await t.boot()).accounts[0]!, sendAt = Date.now() + 3_600_000, to = [{ name: 'Eva <b>', address: 'eva@x.test' }, { name: 'Udo $&', address: 'udo@x.test' }, { name: 'Eva', address: 'EVA@x.test' }];
+    const payload = { accountId: a.id, mode: 'new', to, cc: [], bcc: [], subject: 'For {name}', html: '<p>Dear {name}</p>', attachments: [], relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], importance: 'normal', requestReadReceipt: false, separately: true };
+    const count = async () => (await t.api('GET', '/outbox')).length, send = (p: object) => t.api('POST', '/send', { payload: { ...payload, ...p }, sendAt, draftId: null });
+    await assert.rejects(send({ to: [...to, { name: '', address: 'no@x.test' }] }), /no@x\.test/); await assert.rejects(send({ cc: [to[0]] })); assert.equal(await count(), 0);
+    const { ids } = await send({});
+    assert.equal(ids.length, 2);
+    const back = (await Promise.all(ids.map((id: number) => t.api('POST', `/outbox/${id}/cancel`)))).map((x: any) => x.payload);
+    assert.deepEqual(back.map((p: any) => [p.to.length, p.subject, p.html]), [[1, 'For Eva', '<p>Dear Eva</p>'], [1, 'For Udo $&', '<p>Dear Udo $&amp;</p>']]);
+    // Without the placeholder nobody needs a name.
+    assert.equal((await send({ subject: 'x', html: '<p>x</p>', to: [...to, { name: '', address: 'no@x.test' }] })).ids.length, 3);
+  } finally { await t.stop(); }
+});
+
+test('rules: a whole address is this address, flagged mail stays, the trash is the end', async () => {
+  const mail = (from_addr: string, from_name = '') => ({ from_addr, from_name, headers: '{}' }) as any;
+  const rule = (value: string) => ({ match: 'all', conditions: [{ field: 'from', value }] }) as Rule;
+  for (const [value, address, hit] of [['info@shop.example', 'info@shop.example', true], ['info@shop.example', 'newsinfo@shop.example', false], ['info@shop.example', 'info@shop.example.org', false], ['shop.example', 'newsinfo@shop.example', true], ['Info@Shop', 'newsinfo@shop.example', true]] as const) assert.equal(matches(rule(value), mail(address)), hit, `${value} ${address}`);
+  const t = await demo(nothing);
+  try {
+    const m = await t.find(/Question about quote/), invoice = await t.find(/Invoice 10-3381/), folder = async (id: number) => (await t.api<MessageFull>('GET', `/messages/${id}`)).folderRole;
+    // The same clean-up twice makes one rule; two rules that delete still only reach the trash.
+    for (let i = 0; i < 2; i++) await t.api('POST', `/messages/${invoice.id}/sweep`, { what: 'all', to: 'archive', always: true });
+    assert.equal((await t.api('GET', '/rules')).length, 1);
+    const kill = (value: string) => ({ name: value, enabled: true, match: 'all', conditions: [{ field: 'subject', value }], actions: [{ type: 'delete', value: '' }, { type: 'delete', value: '' }], stop: false });
+    await t.api('PUT', '/rules', [kill('quote'), kill('Question')]);
+    await t.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'flag' } });
+    await t.api('POST', '/rules/run'); assert.equal(await folder(m.id), 'inbox');
+    await t.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'unflag' } });
+    await t.api('POST', '/rules/run'); assert.equal(await folder(m.id), 'trash');
+  } finally { await t.stop(); }
+});
+
+test('a line of the list stands only for what it shows', async () => {
+  const t = await demo(nothing);
+  try {
+    const list = (q: string) => t.api<MessageSummary[]>('GET', `/messages?${q}`), [a, b, c] = (await list('view=inbox')).slice(0, 3) as [MessageSummary, MessageSummary, MessageSummary];
+    t.sql(`UPDATE messages SET thread_id = 'one', seen = 1 WHERE id IN (?, ?, ?)`, a.id, b.id, c.id);
+    t.sql('UPDATE messages SET seen = 0 WHERE id IN (?, ?)', a.id, b.id);
+    const line = (await list('view=inbox&filter=unread')).find((x) => x.threadId === 'one')!;
+    assert.deepEqual([...line.threadIds!].sort(), [a.id, b.id].sort());
+    // A search looks everywhere, but a line never reaches into another folder, least of all the trash.
+    t.sql(`UPDATE messages SET folder_id = (SELECT id FROM folders WHERE role = 'trash'), date = 1 WHERE id = ?`, b.id);
+    assert.deepEqual((await list('q=is:unread')).find((x) => x.threadId === 'one')!.threadIds, [a.id]);
+    // The address counts before its domain.
+    const domain = `@${a.from.address.split('@')[1]}`;
+    await t.api('PUT', '/senders', { address: domain, list: 'focused', on: true });
+    assert.deepEqual((await t.api('PUT', '/senders', { address: a.from.address, list: 'other', on: true })).lists, ['other']);
+    assert.ok((await list('view=inbox&part=other')).some((x) => x.id === a.id));
+    assert.deepEqual((await t.api('PUT', '/senders', { address: a.from.address, list: 'other', on: false })).lists, ['focused']);
+  } finally { await t.stop(); }
+});
+
+test('an ignored conversation stays ignored after the trash is emptied', () => {
+  const db = new Db(':memory:'), store = new MailStore(db);
+  const account = db.run(`INSERT INTO accounts (kind, email, name, config) VALUES ('demo', 'a@x.test', '', '{}')`).id;
+  store.updateFolders(account, [{ remoteId: 'in', parentRemoteId: null, name: 'Inbox', path: 'Inbox', role: 'inbox' }]);
+  const inbox = store.folderByRole(account, 'inbox')!.id as number;
+  const put = (n: number, inReplyTo = '') => store.upsert(account, inbox, { remoteId: `r${n}`, messageId: `<i${n}@x>`, inReplyTo, references: [], from: { name: '', address: 'a@x.test' }, to: [], cc: [], bcc: [], replyTo: [], subject: 'S', date: n, text: 't', html: null, seen: false, flagged: false, answered: false, importance: 'normal', attachments: [], ics: null, headers: {} } as any)!;
+  const thread = (id: number) => db.get('SELECT thread_id FROM messages WHERE id = ?', id)!.thread_id;
+  const before = thread(put(1));
+  db.run('INSERT INTO ignored_threads VALUES (?, ?)', account, before); db.run('INSERT INTO ignored_mails VALUES (?, ?, ?)', account, '<i1@x>', before); db.run('DELETE FROM messages');
+  assert.equal(thread(put(2, '<i1@x>')), before);
+  assert.notEqual(thread(put(3)), before);
+  db.close();
 });

@@ -54,7 +54,7 @@ const occurrence = z.object({ scope: z.enum(['occurrence', 'series']), occurrenc
 
 const composeShape = z.object({
   accountId: id, from: line.nullish(), mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
-  subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), forwardAttachmentIds: z.array(id),
+  subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), separately: z.boolean().optional(), forwardAttachmentIds: z.array(id),
   attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(), remindDays: z.number().int().min(1).max(365).nullish(),
   sign: z.boolean().optional(), encrypt: z.boolean().optional(),
 });
@@ -193,10 +193,10 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/outbox', () => outbox.items());
   app.post('/api/send', (req) => {
     const b = z.object({ payload: composeShape, sendAt: z.number().nullable(), draftId: nullableId }).parse(req.body);
-    const out = outbox.enqueue(b.payload, b.sendAt ?? Date.now() + settings.get().undoSeconds * 1000);
+    const at = b.sendAt ?? Date.now() + settings.get().undoSeconds * 1000, ids = b.payload.separately ? outbox.each(b.payload, at) : [outbox.enqueue(b.payload, at)];
     if (b.draftId) drafts.remove(b.draftId);
     bus.emit({ type: 'mail' });
-    return { id: out };
+    return { id: ids[0], ids };
   });
   /** Looks for slips before a mail goes out. A failing AI never stands in the way. */
   app.post('/api/check', async (req) => {

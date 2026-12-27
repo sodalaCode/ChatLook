@@ -36,7 +36,7 @@ export function localProblems(p: ComposePayload, mail: MailService): string[] {
   const gap = /\[[^\]\n]{2,120}\]/.exec(text);
   if (gap) out.push(t('The text still contains a placeholder: {gap}', { gap: gap[0] }));
   const open = [...p.to, ...p.cc];
-  if (open.length > MANY) out.push(t('{n} recipients can see each other’s addresses. “Bcc” hides them.', { n: open.length }));
+  if (open.length > MANY && !p.separately) out.push(t('{n} recipients can see each other’s addresses. “Bcc” hides them.', { n: open.length }));
   let known: { name: string; address: string }[] | undefined;
   for (const { address } of [...open, ...p.bcc]) {
     const a = address.toLowerCase();

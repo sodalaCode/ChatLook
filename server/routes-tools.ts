@@ -32,7 +32,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   saved('groups', 'contact_groups', (at, body) => { const b = z.object({ name, members: z.array(address).max(500) }).parse(body); tools.saveGroup(at, b.name, b.members); });
 
   app.get('/api/senders', () => tools.senders());
-  app.put('/api/senders', (req) => { const b = z.object({ address: line, list: lists, on: z.boolean() }).parse(req.body); tools.setSender(b.address, b.list, b.on); return ok; });
+  app.put('/api/senders', (req) => { const b = z.object({ address: line, list: lists, on: z.boolean() }).parse(req.body); return { lists: tools.setSender(b.address, b.list, b.on) }; });
   app.post('/api/messages/:id/block', async (req) => ({ undo: await tools.block(params.parse(req.params).id) }));
   app.post('/api/messages/:id/ignore', async (req) => ({ undo: await tools.ignore(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on) }));
   app.post('/api/messages/:id/cleanup', (req) => tools.cleanUp(params.parse(req.params).id));
@@ -52,6 +52,11 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
+  const chosen = z.array(id).min(1).max(500);
+  app.post('/api/selection/summary', (req) => s.reading.selection(z.object({ ids: chosen }).parse(req.body).ids));
+  app.post('/api/selection/table', (req) => { const b = z.object({ ids: chosen, columns: z.string().trim().min(1).max(500) }).parse(req.body); return s.reading.table(b.ids, b.columns); });
+  /** Where messages of this sender usually end up; the first ones in the menu for moving. */
+  app.get('/api/messages/:id/folders', (req) => tools.usual(params.parse(req.params).id));
   app.get('/api/digest', () => ({ note: s.reading.digestNote() }));
   app.post('/api/digest', () => s.reading.digest());
   app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));
