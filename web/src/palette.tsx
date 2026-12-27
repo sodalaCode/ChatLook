@@ -80,7 +80,7 @@ export function Find({ onMail }: { onMail: boolean }) {
     if (item.id !== 'search') setQuery('');
     input.current?.blur(); setOpen(false); item.run();
   };
-  return (
+  return <>
     <div className={`find${open ? ' open' : ''}`} role="search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
       <Search size={16} />
       <input ref={input} type="search" role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={open && items[at] ? `found-${at}` : undefined} autoComplete="off"
@@ -98,7 +98,7 @@ export function Find({ onMail }: { onMail: boolean }) {
         <div key={item.id} role="presentation">{item.group && item.group !== items[i - 1]?.group && <h3 role="presentation">{item.group}</h3>}
           <button type="button" id={`found-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => { if (i !== at) setActive(i); }} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
             <i>{item.icon}</i><span><b dir="auto">{item.title}</b>{item.note && <small dir="auto">{item.note}</small>}</span>{item.side && <em>{item.side}</em>}</button></div>))}</div>}
-      {form && <SearchForm onSearch={(text) => { setQuery(text); if (!onMail) go('mail'); }} onClose={() => setForm(false)} />}
     </div>
-  );
+    {form && <SearchForm onSearch={(text) => { setQuery(text); if (!onMail) go('mail'); }} onClose={() => setForm(false)} />}
+  </>;
 }

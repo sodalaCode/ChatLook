@@ -1,15 +1,41 @@
-import { ArrowUp, History, MessageCircleQuestion, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { msg, t } from '../../shared/i18n.ts';
-import type { ChatInfo, ChatTurn } from '../../shared/types.ts';
-import { api, refresh, useGet, when } from './api.ts';
+import { ArrowUp, CalendarPlus, History, ListPlus, MessageCircleQuestion, PenLine, Plus, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { locale, msg, t } from '../../shared/i18n.ts';
+import type { ChatInfo, ChatTurn, MessageFull, Proposal } from '../../shared/types.ts';
+import { answer, api, emptyMail, nameOf, refresh, textToHtml, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Answer } from './answer.tsx';
 import { Button, IconButton, Menu, useUi } from './ui.tsx';
 
-const EXAMPLES = [msg('Which messages are still waiting for a reply from me?'), msg('What was last agreed about the delivery date?'), msg('Which invoices are open, and when are they due?'), msg('What is coming up this week?')];
+const NewEvent = lazy(() => import('./calendar.tsx').then((m) => ({ default: m.NewEvent })));
+const TaskDialog = lazy(() => import('./tasks.tsx').then((m) => ({ default: m.TaskDialog })));
+const EXAMPLES = [msg('Which messages are still waiting for a reply from me?'), msg('What was last agreed about the delivery date?'), msg('Which invoices are open, and when are they due?'), msg('What is coming up this week?'), msg('Note what I still have to do from the last messages')];
 
 export { Answer, Cited } from './answer.tsx';
+
+const dayOf = (s: string) => new Date(s.length > 10 ? s : `${s}T00:00:00`).toLocaleString(locale(), { weekday: 'short', day: 'numeric', month: 'short', ...(s.length > 10 && { hour: 'numeric', minute: '2-digit' }) });
+/** Prepared by the AI because the user asked for it. Each one opens as a form or in the editor, and only the user saves or sends it. */
+function Proposals({ list }: { list: Proposal[] }) {
+  const { boot, compose } = useApp();
+  const ui = useUi();
+  const [open, setOpen] = useState<Proposal | null>(null);
+  const write = async (p: Extract<Proposal, { kind: 'mail' }>) => {
+    const m = p.replyTo ? await ui.attempt(api<MessageFull>('GET', `/messages/${p.replyTo}`)) : undefined, a = boot.accounts[0]!;
+    if (p.replyTo && !m) return;
+    const mail = m ? answer(m, 'reply', boot, p.text) : emptyMail(a.id, a.signature);
+    compose(m ? { ...mail, ...(p.to.length && { to: p.to }) } : { ...mail, to: p.to, subject: p.subject, html: textToHtml(p.text) + mail.html });
+  };
+  return <>
+    <ul className="hints" aria-label={t('Prepared for you')}>{list.map((p, i) => {
+      const Icon = p.kind === 'event' ? CalendarPlus : p.kind === 'task' ? ListPlus : PenLine;
+      return <li key={i}><button type="button" onClick={() => (p.kind === 'mail' ? void write(p) : setOpen(p))}><Icon size={15} /><span dir="auto">{p.kind === 'event' ? `${p.title}, ${dayOf(p.start)}` : p.kind === 'task' ? (p.due ? t('{title}, by {date}', { title: p.title, date: dayOf(p.due) }) : p.title) : p.to.length ? t('Message to {name}', { name: p.to.map(nameOf).join(', ') }) : p.subject || t('Message')}</span></button></li>;
+    })}</ul>
+    <Suspense>
+      {open?.kind === 'event' && <NewEvent title={open.title} location={open.location} start={open.start} end={open.end} allDay={open.allDay} more={{ attendees: open.attendees }} onSaved={() => {}} onClose={() => setOpen(null)} />}
+      {open?.kind === 'task' && <TaskDialog value={{ id: null, accountId: boot.accounts.find((a) => a.capabilities.tasks)?.id ?? null, title: open.title, notes: open.notes, due: open.due, priority: 'normal', done: false, messageId: null, steps: [], repeat: null, remindAt: null }} onSaved={() => {}} onClose={() => setOpen(null)} />}
+    </Suspense>
+  </>;
+}
 
 export default function AskPage() {
   const { boot, detail, go, want } = useApp();
@@ -46,9 +72,10 @@ export default function AskPage() {
           {chat !== null && <IconButton label={t('New question')} onClick={() => setChat(null)}><Plus size={18} /></IconButton>}</div>}
         <div className="turns" aria-live="polite">
           {!shown.length && !asked && <div className="start"><MessageCircleQuestion size={30} strokeWidth={1.4} /><h1>{t('What would you like to know?')}</h1>
-            <p>{t('The AI looks it up in your messages, attachments, appointments, contacts and tasks. It cannot change or send anything.')}</p>
+            <p>{t('The AI looks it up in your messages, attachments, appointments, contacts and tasks. If you ask for it, it prepares events, tasks and messages. Nothing is saved or sent without you.')}</p>
             <div>{EXAMPLES.map((e) => <button key={e} type="button" onClick={() => void ask(t(e))}>{t(e)}</button>)}</div></div>}
           {shown.map((x) => <article key={x.id}><h2 dir="auto">{x.question}</h2><Answer text={x.answer} refs={x.refs} onOpen={open} />
+            {x.proposals.length > 0 && <Proposals list={x.proposals} />}
             {x.refs.length > 0 && <ul className="cited">{x.refs.map((r, i) => <li key={r.id}><button type="button" disabled={r.gone} title={r.gone ? t('This message has been deleted or moved.') : undefined} onClick={() => open(r.id)}><b>{i + 1}</b><span><bdi>{r.from}</bdi>: <bdi>{r.subject || t('(No subject)')}</bdi></span><time>{when(r.date)}</time></button></li>)}</ul>}</article>)}
           {asked && <article className="looking"><h2 dir="auto">{asked}</h2><p className="soft">{t('Looking it up …')}</p><i /><i /><i /></article>}
           <div ref={end} />

@@ -78,8 +78,15 @@ Reply only with a JSON object with these fields:
 const isoDay = (d: Date) => d.toLocaleDateString('sv-SE');
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const local = (ms: number) => `${isoDay(new Date(ms))}T${clock(ms)}`;
-const short = (s: string, n = 200) => s.replace(/\s+/g, ' ').trim().slice(0, n);
-const real = (s: string) => { const d = /^(\d{4}-\d{2}-\d{2})(T([01]\d|2[0-3]):[0-5]\d)?$/.exec(s)?.[1]; return !!d && !Number.isNaN(Date.parse(d)) && new Date(Date.parse(d)).toISOString().startsWith(d); };
+export const short = (s: string, n = 200) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+/** A day or time that exists. */
+export const real = (s: string) => { const d = /^(\d{4}-\d{2}-\d{2})(T([01]\d|2[0-3]):[0-5]\d)?$/.exec(s)?.[1]; return !!d && !Number.isNaN(Date.parse(d)) && new Date(Date.parse(d)).toISOString().startsWith(d); };
+
+/** From what the AI says to a period as the form has it: a whole day ends on the next one, and without an end an appointment takes an hour. */
+export function period(start: string, until: string): { start: string; end: string; allDay: boolean } {
+  const allDay = start.length === 10, last = real(until) && until.length === start.length && until >= start ? until : '';
+  return { start, allDay, end: allDay ? new Date(Date.parse(last || start) + DAY).toISOString().slice(0, 10) : last > start ? last : local(new Date(start).getTime() + 60 * MINUTE) };
+}
 
 /** Help with time and people. Runs only when the user asks for it, and only proposes: the user stores what they like. */
 export class Planner {
@@ -216,15 +223,12 @@ export class Planner {
     const { value: v } = await this.#ai.run({ purpose: 'triage', system: quickSystem(), user: `Now it is ${now.toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' })} (${local(now.getTime())}).\n\nSentence: ${sentence}`, schema: quickSchema, validate: quickShape });
     const title = short(v.title) || short(sentence), task = (): Understood => ({ kind: 'task', title, notes: v.notes.trim().slice(0, 2_000), priority: v.important ? 'high' : 'normal', due: real(v.due) ? v.due.slice(0, 10) : real(v.start) ? v.start.slice(0, 10) : null });
     if (v.kind === 'task' || !real(v.start)) return task();
-    const allDay = v.start.length === 10, last = real(v.end) && v.end.length === v.start.length && v.end >= v.start ? v.end : '';
-    // A whole day ends on the next one; without an end an appointment takes an hour.
-    const end = allDay ? new Date(Date.parse(last || v.start) + DAY).toISOString().slice(0, 10) : last > v.start ? last : local(new Date(v.start).getTime() + 60 * MINUTE);
     // Only people who are known without doubt are filled in; nobody is invited by a guess.
     const attendees = v.people.slice(0, 20).flatMap((p) => {
       const name = p.trim(); if (/^[^\s@]+@[^\s@]+$/.test(name)) return [{ name: '', address: name }];
       const found = name.length > 1 ? this.#pim.contacts().filter((c) => c.email && ` ${c.name.toLowerCase()} `.includes(` ${name.toLowerCase()} `)) : [];
       return found.length === 1 ? [{ name: found[0]!.name, address: found[0]!.email }] : [];
     });
-    return { kind: 'event', title, start: v.start, end, allDay, location: short(v.location), rrule: RULES[v.repeat], attendees };
+    return { kind: 'event', title, ...period(v.start, v.end), location: short(v.location), rrule: RULES[v.repeat], attendees };
   }
 }
