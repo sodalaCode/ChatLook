@@ -142,6 +142,8 @@ export interface Provider {
    */
   send(mail: OutgoingMail): Promise<void>;
   /** Stores a draft on the server, replacing `previousRemoteId`. Returns the new remote id, or null if unknown. */
+  /** Puts a message from a file into a folder, as read. */
+  importMail?(folderRemoteId: string, raw: Buffer, date: number): Promise<void>;
   saveDraft(draftsFolderRemoteId: string, mail: OutgoingMail, previousRemoteId: string | null): Promise<string | null>;
 
   autoReply?: { get(): Promise<AutoReply>; set(value: AutoReply): Promise<void> };

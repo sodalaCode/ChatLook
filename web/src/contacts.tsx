@@ -132,6 +132,21 @@ export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onCl
 const about = (c: Contact) => [c.jobTitle, c.company !== c.name && c.company].filter(Boolean).join(', ');
 
 /** What there was last with this person, and what comes next. */
+/** Who wrote a message: what is known about them, without leaving the message. */
+export function PersonDialog({ person, onClose }: { person: Address; onClose: () => void }) {
+  const { boot, compose } = useApp();
+  const all = useGet<Contact[]>('contacts', '/contacts').data, c = all?.find((x) => x.email.toLowerCase() === person.address.toLowerCase());
+  const [edit, setEdit] = useState<Edited | null>(null), account = boot.accounts[0]!;
+  if (edit) return <ContactDialog value={edit} onClose={() => setEdit(null)} />;
+  return <Dialog title={nameOf(person)} onClose={onClose} footer={<>{all && <Button onClick={() => setEdit(c ?? { ...EMPTY, accountId: boot.accounts.find((a) => a.capabilities.contacts)?.id ?? null, name: person.name, email: person.address, id: null })}>{c ? t('Edit contact') : t('Add to contacts')}</Button>}<Button kind="main" icon={<Mail size={16} />} onClick={() => { onClose(); compose({ ...emptyMail(account.id, account.signature), to: [person] }); }}>{t('Write email')}</Button></>}>
+    <div className="card-view plain" onClick={(e) => { if ((e.target as Element).closest('.shared button, .refs button')) onClose(); }}>
+      <dl className="facts">{([[Mail, t('Email'), person.address], [Phone, t('Phone'), c?.phone], [Building2, t('Company'), c && about(c)], [Cake, t('Birthday'), birthday(c?.birthday)]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => <div key={l}><Icon size={17} /><dt>{l}</dt><dd dir="auto">{v}</dd></div>)}</dl>
+      <Overview email={person.address} />
+      <Shared email={person.address} />
+    </div>
+  </Dialog>;
+}
+
 function Shared({ email }: { email: string }) {
   const { go, want, setQuery } = useApp();
   const [today] = useState(() => new Date().setHours(0, 0, 0, 0));

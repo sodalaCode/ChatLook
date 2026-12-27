@@ -94,8 +94,8 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 .dot.connecting { background: var(--soft); } .dot.connecting { animation: wait 1.4s ease-in-out infinite; } .dot.offline { background: radial-gradient(circle, var(--paper) 32%, var(--soft) 40%); } .dot.auth-error { background: var(--bad); } @keyframes wait { 50% { opacity: .35; } }
 .menu { position: relative; display: inline-flex; }
 .menu-list { position: absolute; z-index: 30; top: calc(100% + 4px); inset-inline-end: 0; min-width: 210px; max-height: min(72vh, 620px); overflow: auto; padding: 5px; border-radius: 13px; background: var(--raised); box-shadow: var(--shadow); animation: rise .18s var(--out); --from: -4px; }
-:is(.menu-list, .menu-rest) > button { display: flex; gap: 9px; align-items: center; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 14px; white-space: nowrap; }
-:is(.menu-list, .menu-rest) > button:is(:hover, :focus-visible) { background: var(--fill); }
+:is(.menu-list, .menu-rest) > :is(button, .as-item) { cursor: pointer; display: flex; gap: 9px; align-items: center; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 14px; white-space: nowrap; }
+:is(.menu-list, .menu-rest) > :is(button, .as-item):is(:hover, :focus-visible) { background: var(--fill); }
 .menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
 .menu-form { display: grid; gap: 10px; padding: 10px; width: 260px; }
 .dock .menu-list, .compose > :is(footer, .toolbar) .menu-list { top: auto; bottom: calc(100% + 4px); }
@@ -605,3 +605,6 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .plan.off > span:last-child { display: none; } .preview.plan i { height: 4px; grid-row: auto; border-radius: 2px; background: var(--fill); } .preview.plan i:first-child { background: color-mix(in oklab, var(--plum) 45%, transparent); } .preview.plan.rows i { height: 16px; border-radius: 4px; } .preview.plan.dense i { height: 5px; } .plan > span + span { clip-path: none; }
 .preview.plan > span:first-child { grid-template: none; } @media (min-width: 761px) { .pane-bottom .dock:not(.slim) { max-height: calc(100% - 60px); } .pane-bottom .dock-scroll { min-height: 0; } }
 @media (min-width: 900px) { .mail:is(.pane-bottom, .pane-off) .parts { align-self: center; margin-top: -43px; } }
+.face { flex: none; padding: 0; border-radius: 50%; } .person { max-width: 100%; padding: 0; text-align: start; } .person:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.card-view.plain { padding: 0; max-width: none; } .mail-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 14px; } .mail-facts dt { color: var(--soft); } .mail-facts dd { overflow-wrap: anywhere; } .html-body.sheet { padding: 10px; }
+.files li > button { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

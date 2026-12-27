@@ -1,7 +1,7 @@
-import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles, Video } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, Mail, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles, Video } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
-import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
+import type { AiInfo, AttachmentInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FILE, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { darken, replaceBlocked } from './htmlmail.ts';
@@ -13,6 +13,8 @@ import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx
 
 // Brings the calendar along, so it is only loaded with an invitation.
 const ProposeTime = lazy(() => import('./propose.tsx').then((m) => ({ default: m.ProposeTime })));
+const PersonDialog = lazy(() => import('./contacts.tsx').then((m) => ({ default: m.PersonDialog })));
+const AttachedDialog = lazy(() => import('./attached.tsx'));
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
@@ -71,12 +73,13 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
 }
 
 export function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState(false), [person, setPerson] = useState(false), [mail, setMail] = useState<AttachmentInfo | null>(null);
   const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
   const all = files.length > 1 && m.smime !== 'sealed';
   const fileList = files.length > 0 && <ul className="files">{files.map((a) => {
     const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
+    if (m.smime !== 'sealed' && (/^message\/rfc822$/i.test(a.contentType) || /\.eml$/i.test(a.filename))) return <li key={a.id}><Mail size={14} /><button type="button" onClick={() => setMail(a)}>{a.filename}</button><span className="soft">{size(a.size)}</span><a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a></li>;
     return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}{m.smime !== 'sealed' && <FileSummary file={a} />}</li>;
   })}{all && <li><a className="save" href={`/api/messages/${m.id}/attachments.zip`} download>{t('Save all')}</a></li>}</ul>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><Avatar {...m.from} /><b>{nameOf(m.from)}</b><span dir="auto">{m.snippet}</span><time>{when(m.date)}</time></button>;
@@ -84,15 +87,17 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
   return (
     <section className="message" id={`t${m.id}`}>
       <header>
-        <Avatar {...m.from} />
+        <button type="button" className="face" tabIndex={-1} aria-hidden onClick={() => setPerson(true)}><Avatar {...m.from} /></button>
         <div className="message-who">
-          <div><b>{nameOf(m.from)}</b>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
+          <div><button type="button" className="person" title={t('Show person')} onClick={() => setPerson(true)}><b>{nameOf(m.from)}</b></button>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{m.unsubscribe && !m.warnings.length && <Unsubscribe m={m} />}
           {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
         <time>{longDate(m.date)}</time>
         {!single && <IconButton label={t('Collapse')} onClick={onToggle}><ChevronUp size={16} /></IconButton>}
       </header>
+      {person && <Suspense><PersonDialog person={m.from} onClose={() => setPerson(false)} /></Suspense>}
+      {mail && <Suspense><AttachedDialog file={mail} onClose={() => setMail(null)} /></Suspense>}
       {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul></div></div>}
       {m.invite && <Invite m={m} />}
       {!m.smime && fileList}

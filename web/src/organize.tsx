@@ -1,6 +1,7 @@
 import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, MessageCircleQuestion, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
+import { splitMbox } from '../../shared/mbox.ts';
 import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderCount, SenderList } from '../../shared/types.ts';
 import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
@@ -214,18 +215,42 @@ function Headers({ id, onClose }: { id: number; onClose: () => void }) {
 }
 
 /** What can be done with a whole folder. */
+const MAIL_BYTES = 40 * 1024 * 1024;
+/** Sends the messages of the chosen files to the server one by one. What cannot be read is counted and left out. */
+async function bring(ui: UiState, folder: Folder, files: File[]) {
+  let done = 0, failed = 0, last = Date.now(), why = '';
+  ui.toast(t('Importing messages …'), { ms: 4000 });
+  const put = async (raw: Blob | null) => {
+    if (!raw || raw.size > MAIL_BYTES) { failed++; return; }
+    const r = await fetch(`/api/folders/${folder.id}/import`, { method: 'POST', headers: { 'content-type': 'message/rfc822' }, body: raw }).catch(() => null);
+    if (r?.ok) done++; else { failed++; why = ((await r?.json().catch(() => null)) as { error?: string } | null)?.error ?? why; }
+    if (Date.now() - last > 5000) { last = Date.now(); ui.toast(t('{n} messages imported so far', { n: done }), { ms: 4000 }); }
+  };
+  async function* read(f: File) { const r = f.stream().getReader(); for (;;) { const { done: end, value } = await r.read(); if (end) return; yield value; } }
+  try {
+    for (const f of files) {
+      if (/\.eml$/i.test(f.name) || (await f.slice(0, 5).text()) !== 'From ') await put(f);
+      else for await (const raw of splitMbox(read(f), MAIL_BYTES)) await put(raw && new Blob([raw]));
+    }
+  } catch { failed++; }
+  await api('POST', `/folders/${folder.id}/imported`).catch(() => {});
+  ui.toast(failed ? `${t('{n} messages imported, {failed} could not be read or stored.', { n: done, failed })} ${why}` : t('{n} messages imported', { n: done }), failed ? { error: true } : {});
+}
+
 export function FolderItems({ folder, close, onEdit }: { folder: Folder; close: () => void; onEdit: () => void }) {
+  const { boot } = useApp();
   const ui = useUi();
   const post = async (path: string, done: string) => { close(); const r = await ui.attempt(api<{ undo?: number | null }>('POST', `/folders/${folder.id}/${path}`)); if (r) undoable(ui, done, r.undo ?? null); seen(); };
   return <>
     <button type="button" disabled={!folder.unread} onClick={() => void post('read', t('All marked as read'))}>{t('Mark all as read')}</button>
     <button type="button" onClick={() => { close(); void ui.attempt(api('PUT', `/folders/${folder.id}/favorite`, { on: !folder.favorite })).then(() => refresh('boot')); }}>{folder.favorite ? t('Remove from favorites') : t('Add to favorites')}</button>
     {!folder.role && <button type="button" onClick={() => { close(); onEdit(); }}>{t('Edit folder')}</button>}
+    {!boot.demo && <a href={`/api/folders/${folder.id}/export.mbox`} download onClick={close}>{t('Export folder')}</a>}
+    {boot.accounts.find((a) => a.id === folder.accountId)?.capabilities.importMail && <label className="as-item">{t('Import messages …')}<input type="file" accept=".eml,.mbox,message/rfc822,application/mbox" multiple hidden onChange={(e) => { const files = [...e.target.files ?? []]; close(); void bring(ui, folder, files); }} /></label>}
     {(folder.role === 'trash' || folder.role === 'junk') && <button type="button" disabled={!folder.total} onClick={() => { if (confirm(folder.role === 'trash' ? t('Delete all {n} messages in “{folder}” for good?', { n: folder.total, folder: folder.name }) : t('Move all {n} messages in “{folder}” to the trash?', { n: folder.total, folder: folder.name }))) void post('empty', t('“{folder}” has been emptied', { folder: folder.name })); else close(); }}>{t('Empty folder')}</button>}
   </>;
 }
 
-/** Keeps a search as if it were a folder. */
 /** The search with a form; it writes the words of the search field, so that both can be used together. */
 export function SearchForm({ onSearch, onClose }: { onSearch: (q: string) => void; onClose: () => void }) {
   const { boot } = useApp();
@@ -251,6 +276,7 @@ export function SearchForm({ onSearch, onClose }: { onSearch: (q: string) => voi
   </Dialog>;
 }
 
+/** Keeps a search as if it were a folder. */
 export function SearchDialog({ value, onClose, onGone }: { value: { id: number | null; name: string; query: string }; onClose: () => void; onGone?: () => void }) {
   const ui = useUi();
   const [name, setName] = useState(value.name);

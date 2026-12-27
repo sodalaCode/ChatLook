@@ -11,6 +11,7 @@ import { createImapProvider } from '../providers/imap.ts';
 import { AuthError, type Provider } from '../providers/types.ts';
 import type { SecretBox } from '../secrets.ts';
 import type { SettingsStore } from '../settings.ts';
+import { parseMime, type ParsedContent } from './mime.ts';
 import { parseSearch, type MailStore } from './store.ts';
 
 export interface AccountConfig {
@@ -19,6 +20,7 @@ export interface AccountConfig {
   ewsUrl: string; username: string; shared: boolean; dav: DavConfig | null; aliases: Address[];
   signatures: Account['signatures']; replySignature: string | null;
 }
+const ATTACHED = 40 * 1024 * 1024;
 const EXTRAS: Pick<AccountConfig, 'shared' | 'dav' | 'aliases' | 'signatures' | 'replySignature'> = { shared: false, dav: null, aliases: [], signatures: [], replySignature: null };
 export interface AccountSecret { password?: string; tokens?: OAuthTokens; davPassword?: string }
 export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, Partial<Pick<AccountConfig, keyof typeof EXTRAS>> {
@@ -510,6 +512,22 @@ export class MailService {
     return { filename: a.filename, contentType: a.content_type, content: await this.provider(a.account_id).getAttachment(a.fid, a.mid, a.remote_id) };
   }
 
+  /** Puts a message from a file into a folder on the server; the next synchronization brings it here. */
+  async importMail(folderId: number, raw: Buffer): Promise<void> {
+    const f = this.store.folderRow(folderId), p = f && this.provider(f.account_id);
+    if (!f || !p?.importMail) throw new Error(t('Messages cannot be imported into this mailbox.'));
+    const m = await parseMime(raw).catch(() => null);
+    if (!m || (!m.from.address && !m.subject && !m.messageId)) throw new Error(t('This file is not an email.'));
+    // The first synchronization of a folder leaves out old mail; what is imported must not count as that.
+    if (!f.synced_at) await this.sync(f.account_id);
+    await p.importMail(f.remote_id, raw, m.date);
+  }
+  /** A message that is attached to another one, taken apart like any other. */
+  async attachedMail(id: number): Promise<{ mail: ParsedContent; source: Buffer }> {
+    const { content } = await this.attachment(id), mail = content.length <= ATTACHED ? await parseMime(content).catch(() => null) : null;
+    if (!mail || (!mail.from.address && !mail.subject)) throw new Error(t('This file is not an email.'));
+    return { mail, source: content };
+  }
   source(m: Row): Promise<Buffer> { return this.provider(m.account_id).source(this.store.folderRow(m.folder_id)!.remote_id, m.remote_id); }
 
   // ---- automatic replies ----
