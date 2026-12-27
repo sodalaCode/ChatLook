@@ -9,7 +9,7 @@ const DEFAULTS: Omit<Settings, 'hasGoogleClientSecret' | 'hasGithubToken' | 'mcp
   smimeSign: false, undoSeconds: 10, syncDays: 90, loadRemoteImages: false, theme: 'system', language: 'system',
   microsoftClientId: process.env.CHATLOOK_MS_CLIENT_ID ?? '', microsoftTenant: 'common',
   googleClientId: process.env.CHATLOOK_GOOGLE_CLIENT_ID ?? '',
-  focusedInbox: true, showBirthdays: true, secondZone: '', notifyMail: 'all', quietFrom: '', quietUntil: '',
+  conversations: true, focusedInbox: true, showBirthdays: true, secondZone: '', notifyMail: 'all', quietFrom: '', quietUntil: '',
   updateCheck: true,
 };
 

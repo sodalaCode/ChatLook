@@ -42,6 +42,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   // ---- the AI on request ----
   app.get('/api/messages/:id/notes', (req) => s.reading.notes(params.parse(req.params).id));
   app.post('/api/messages/:id/summary', (req) => s.reading.conversation(params.parse(req.params).id));
+  app.post('/api/messages/:id/question', (req) => s.reading.question(params.parse(req.params).id, z.object({ question: line.pipe(z.string().trim().min(1)) }).parse(req.body).question));
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));

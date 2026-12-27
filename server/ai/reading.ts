@@ -26,6 +26,8 @@ ${RULES.replace('list items start with “– ” on a new line', 'keep the line
 const fileSystem = () => `You summarize a document that was attached to an email, in ${uiLanguage()}.
 - First one sentence: what kind of document it is, from whom and about what. Then “– ” items with what matters: amounts, dates and deadlines, obligations, conditions, unusual points. At most 180 words.
 ${RULES}`;
+const questionSystem = () => `You answer the owner of a mailbox a question about an email conversation, in the language of the question. Only the conversation counts, not what you know otherwise; if the answer is not in it, say so. At most 120 words. ${CITE}
+${RULES}`;
 const digestSystem = () => `You give the owner of a mailbox an overview of newsletters, notifications and other less important messages, so that they need not open them, in ${uiLanguage()}.
 - “– ” items grouped by topic, the most useful first, one line per item and at most 12 items. Name concrete news, dates and amounts instead of describing the message.
 - If one of them seems to need action after all (invoice, deadline, security notice), begin with it and say so. Leave out mere advertising or mention it together in one line at the end. ${CITE}
@@ -78,6 +80,16 @@ export class Reading {
     });
     const { text, refs } = cite(value.answer, seen), all = this.#mail.store.thread(m.id);
     return this.#save(this.#about(thread), 'conversation', text, refs, String(all.at(-1)?.id ?? ''));
+  }
+
+  /** A question to this conversation alone. The answer is shown once and not kept. */
+  async question(id: number, question: string): Promise<{ text: string; refs: MailRef[] }> {
+    const m = this.#message(id), thread = this.#thread(m), mark = fence();
+    const { value } = await this.#ai.run({
+      purpose: 'ask', system: questionSystem(), schema: askSchema, validate: askShape,
+      user: `Now it is ${new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' })}. The mailbox belongs to ${this.#mail.account(m.account_id).email}.\n\nConversation, oldest first:\n${thread.map((r) => `[M${r.id}]\n${mark('Message', describe(r, r.id === m.id ? FIRST : OTHERS))}`).join('\n\n')}\n\nQuestion of the owner: ${question}`,
+    });
+    return cite(value.answer, new Map(thread.map((r) => [r.id as number, mailRef(r)])));
   }
 
   async translate(id: number): Promise<AiNote> {

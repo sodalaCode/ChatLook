@@ -579,3 +579,5 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .senders li { display: flex; align-items: center; gap: 12px; padding-block: 8px; } .senders li div { flex: 1; min-width: 0; } .senders small { display: block; color: var(--soft); }
 .dock.slim { flex-wrap: wrap; } .dock.slim > span:not(.pulse) { flex: 1 1 160px; min-width: 0; } .dock .short .btn { margin: 0; } .dock .short { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
 .menu-title { display: block; padding: 6px 10px 3px; font-size: 12.5px; font-weight: 600; color: var(--soft); } .menu-list > label.menu-form { padding: 6px 10px 8px; }
+.line-form { display: flex; align-items: center; gap: 8px; } .line-form input { flex: 1; min-width: 0; } .segments.wrap { flex-wrap: wrap; max-width: 100%; margin-bottom: 8px; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; } @media (max-width: 480px) { .grid-2 { grid-template-columns: 1fr; } }

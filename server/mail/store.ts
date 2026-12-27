@@ -26,6 +26,8 @@ export type MessageQuery = {
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
   /** One half of the inbox. */
   part?: 'focused' | 'other'; sort?: 'newest' | 'oldest' | 'from' | 'subject';
+  /** One line per message instead of one per conversation. */
+  single?: boolean;
 };
 
 /**
@@ -198,11 +200,12 @@ export class MailStore {
     if (q.filter === 'attachments') add('m.has_attachments = 1');
     if (q.filter === 'ai') add(`EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.status = 'ready')`);
     if (q.q) for (const c of searchClauses(q.q)) add(c.sql, ...c.args);
+    const group = q.single ? 'm.id' : 'm.account_id, m.thread_id';
     const rows = this.#db.all(`
       WITH hits AS (
-        SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
-          COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_count,
-          SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_pinned
+        SELECT m.*, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
+          COUNT(*) OVER (PARTITION BY ${group}) AS thread_count,
+          SUM(m.seen = 0) OVER (PARTITION BY ${group}) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY ${group}) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
       ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[q.sort ?? 'newest']} LIMIT ?`,
       ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000));

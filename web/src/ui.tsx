@@ -56,7 +56,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
 
 export function Dialog({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  useEffect(() => { const d = ref.current!; d.showModal();
+    // The browser would take the button for closing, where a space ends everything. On a phone the keyboard stays away.
+    if (matchMedia('(pointer: fine)').matches) d.querySelector<HTMLElement>('.dialog-body :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea)')?.focus();
+    return () => d.close(); }, []);
   return (
     <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => e.stopPropagation() /* shortcuts of the window behind stay out of it */}>
