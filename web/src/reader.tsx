@@ -89,7 +89,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
       <header>
         <button type="button" className="face" tabIndex={-1} aria-hidden onClick={() => setPerson(true)}><Avatar {...m.from} /></button>
         <div className="message-who">
-          <div><button type="button" className="person" title={t('Show person')} onClick={() => setPerson(true)}><b>{nameOf(m.from)}</b></button>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
+          <div><button type="button" className="sender" title={t('Show person')} onClick={() => setPerson(true)}><b>{nameOf(m.from)}</b></button>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{m.unsubscribe && !m.warnings.length && <Unsubscribe m={m} />}
           {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
