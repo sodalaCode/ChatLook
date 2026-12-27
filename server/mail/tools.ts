@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts';
-import type { Address, ContactGroup, QuickAction, QuickStep, SavedSearch, SenderEntry, SenderList } from '../../shared/types.ts';
+import type { Address, ContactGroup, QuickAction, QuickStep, SavedSearch, SenderCount, SenderEntry, SenderList } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { stripQuoted } from './html.ts';
@@ -83,6 +83,12 @@ export class MailTools {
   }
   /** How many messages of the same sender are in the inbox; flagged ones are left alone. */
   sweepInfo(messageId: number) { const m = this.#row(messageId), all = this.#fromSender(m); return { sender: { name: m.from_name as string, address: m.from_addr as string }, all: all.length, latest: Math.max(0, all.length - 1), old: all.filter((r) => r.date < Date.now() - OLD).length }; }
+  /** Who fills the inbox: senders with several messages, those with the most first. */
+  topSenders(): SenderCount[] {
+    return this.#db.all(`SELECT m.from_name, m.from_addr, COUNT(*) AS n, SUM(m.seen = 0) AS unread, MAX(m.date) AS date, m.id, MAX(COALESCE(m.bulk, 0)) AS bulk FROM messages m JOIN folders f ON f.id = m.folder_id
+      WHERE f.role = 'inbox' AND m.flagged = 0 AND m.snoozed_until IS NULL GROUP BY m.account_id, LOWER(m.from_addr) HAVING n > 2 ORDER BY bulk DESC, n DESC LIMIT 40`)
+      .map((r) => ({ from: { name: r.from_name, address: r.from_addr }, count: r.n, unread: r.unread, latest: r.date, messageId: r.id }));
+  }
   async sweep(o: Sweep): Promise<{ moved: number; undo: number | null }> {
     const m = this.#row(o.messageId), all = this.#fromSender(m);
     const folder = typeof o.to === 'number' ? this.#mail.store.folderRow(o.to) : null;

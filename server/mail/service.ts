@@ -25,7 +25,7 @@ export interface AccountInput extends Omit<AccountConfig, keyof typeof EXTRAS>, 
 }
 export type MessageAction =
   | { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' }
-  | { type: 'due'; day: string | null }
+  | { type: 'pin' | 'unpin' } | { type: 'due'; day: string | null }
   | { type: 'move'; folderId: number } | { type: 'snooze'; until: number }
   | { type: 'category' | 'uncategory'; categoryId: number };
 
@@ -393,6 +393,7 @@ export class MailService {
       case 'unread': return flag('seen', false);
       case 'flag': return flag('flagged', true);
       case 'unflag': return flag('flagged', false);
+      case 'pin': case 'unpin': return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET pinned = ? WHERE id = ?', Number(action.type === 'pin'), r.id)));
       case 'due':
         if (rows.some((r) => !r.flagged)) await flag('flagged', true);
         return this.#db.tx(() => rows.forEach((r) => this.#db.run('UPDATE messages SET flag_due = ? WHERE id = ?', action.day, r.id)));
