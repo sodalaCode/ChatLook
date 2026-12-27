@@ -1,19 +1,19 @@
 import { EditorContent, useEditor } from '@tiptap/react';
-import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, Minimize2, Monitor, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
+import { ALargeSmall, AppWindow, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, Minimize2, Monitor, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
-import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
+import type { Address, ComposePayload, LocalDraft, MessageFull } from '../../shared/types.ts';
 import { MAIL_FONTS } from '../../shared/mailfont.ts';
 import { replySignature, splitSignature } from '../../shared/signature.ts';
 import { AdviceMenu } from './advice.tsx';
-import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
+import { api, isoLocal, nameOf, openDraft, parseAddresses, readBase64, refresh, size, tell, textToHtml, useGet, validAddress, when } from './api.ts';
 import { Together } from './together.tsx';
 import { useApp } from './app.tsx';
 import { EXTENSIONS, insertPictures, isPicture, Toolbar } from './editor.tsx';
 import { Mentions } from './mention.tsx';
 import { MessageView, REMIND } from './reader.tsx';
 import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
-import { Avatar, Button, Check, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Check, Failed, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
 
 const PickFiles = lazy(() => import('./files.tsx').then((m) => ({ default: m.PickFiles })));
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null; unsaved?: boolean }
@@ -23,12 +23,23 @@ const startsLarge = (p: ComposePayload) => innerWidth >= 1000 && (localStorage.g
 const MAX_BYTES = 25 * 1024 * 1024;
 const tooLarge = (files: ComposePayload['attachments'], html: string) => (html.length + files.reduce((n, a) => n + a.contentBase64.length, 0)) * 0.75 > MAX_BYTES;
 
-export function Compose({ state, onClose }: { state: ComposeState; onClose: () => void }) {
+/** A window that is there for one message only. It closes with the message. */
+export function ComposeWindow({ id }: { id: number }) {
+  const [state, setState] = useState<ComposeState | null>(null), [error, setError] = useState<Error | null>(null);
+  const load = useCallback(() => { setError(null); api<LocalDraft>('GET', `/drafts/${id}`).then((d) => setState({ key: Date.now(), payload: d.payload, draftId: d.id }), setError); }, [id]);
+  useEffect(load, [load]);
+  // The main window can tell by this that the draft is open here.
+  useEffect(() => { let free = () => {}; void navigator.locks?.request(`draft-${id}`, { ifAvailable: true }, () => new Promise<void>((done) => { free = done; })); return () => free(); }, [id]);
+  if (error) return <main className="page alone"><Failed error={error} refetch={load} /></main>;
+  return state && <Compose state={state} own onClose={() => window.close()} />;
+}
+
+export function Compose({ state, own = false, onClose }: { state: ComposeState; own?: boolean; onClose: () => void }) {
   const { boot, send, check, go, wanted, query } = useApp();
   const ui = useUi();
   const [p, setP] = useState(state.payload);
   const [copies, setCopies] = useState(state.payload.cc.length + state.payload.bcc.length > 0);
-  const [large, setLarge] = useState(() => startsLarge(state.payload));
+  const [large, setLarge] = useState(() => own || startsLarge(state.payload));
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
@@ -43,8 +54,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const files = useRef<HTMLInputElement>(null);
   // The large view covers the page, so it steps aside as soon as someone wants to see something there.
   const searched = useRef(query);
-  useEffect(() => { if (wanted || query !== searched.current) setLarge(false); }, [wanted, query]);
-  useEffect(() => { const small = () => { if (Date.now() - state.key > 500) setLarge(false); /* else the change that led here */ }; addEventListener('hashchange', small); return () => removeEventListener('hashchange', small); }, [state.key]);
+  useEffect(() => { if (!own && (wanted || query !== searched.current)) setLarge(false); }, [own, wanted, query]);
+  useEffect(() => { if (own) return; const small = () => { if (Date.now() - state.key > 500) setLarge(false); /* else the change that led here */ }; addEventListener('hashchange', small); return () => removeEventListener('hashchange', small); }, [own, state.key]);
   const resize = () => { localStorage.setItem(sizeKey(p), large ? 'small' : 'large'); setLarge(!large); };
   const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = true; setSaved(false); setP((x) => ({ ...x, ...patch })); }, []);
   const source = useGet<MessageFull>('source', p.relatedMessageId ? `/messages/${p.relatedMessageId}` : null).data;
@@ -61,8 +72,10 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const sign = p.sign ?? (boot.settings.smimeSign && !!ready?.own);
 
   const mention = useRef<(e: KeyboardEvent) => boolean>(() => false);
+  // Who moves into a window of its own goes on writing where they were.
+  const at = useRef(own ? Number(/\?at=(\d+)$/.exec(location.hash)?.[1] ?? 0) : 0);
   const editor = useEditor({
-    extensions: EXTENSIONS, content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
+    extensions: EXTENSIONS, content: state.payload.html, autofocus: at.current > 1 ? at.current : state.payload.to.length ? 'start' : false,
     textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' },
       // A copied picture goes into the text. Office programs add one to copied text as well; there the text counts.
       handleKeyDown: (_view, e) => mention.current(e),
@@ -79,16 +92,16 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     return run;
   }, []);
   useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p).catch(() => {}), 1200); return () => clearTimeout(timer); }, [p, save]);
-  // A window that closes waits for nobody. This way out only carries 64 KB; what is larger was saved a second ago.
   useEffect(() => {
-    const last = () => { if (touched.current && !closed.current) fetch('/api/drafts', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: draftId.current, payload: latest.current }) }).catch(() => {}); };
+    /** Whether there is something to save. What is not handed over yet stays a draft. */
+    const open = () => { if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } return touched.current && !closed.current; };
+    // A window that closes waits for nobody. The request outlives the page as long as it is not too large; the rest was saved a second ago.
+    const last = () => { if (!open()) return; const body = JSON.stringify({ id: draftId.current, payload: latest.current, done: true }); fetch('/api/drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60_000 }).catch(() => {}); };
+    const soon = () => { if (touched.current && !closed.current) void save(latest.current).catch(() => {}); };
     // The desktop app asks before it stops the server, and waits for the answer.
-    const quit = (e: Event) => {
-      if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } // not handed over yet, so it stays a draft
-      if (touched.current && !closed.current) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current));
-    };
-    addEventListener('pagehide', last); addEventListener('quit', quit);
-    return () => { removeEventListener('pagehide', last); removeEventListener('quit', quit); };
+    const quit = (e: Event) => { if (open()) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current)); };
+    addEventListener('pagehide', last); addEventListener('blur', soon); addEventListener('quit', quit);
+    return () => { removeEventListener('pagehide', last); removeEventListener('blur', soon); removeEventListener('quit', quit); };
   }, [save]);
   // Another message takes the place of this one.
   useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }, [save]);
@@ -133,7 +146,17 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (under.current) { under.current = 'stopped'; closed.current = false; }
     // What could not be saved must not be closed as if it had been.
     if ((touched.current || draftId.current) && !await ui.attempt(save(touched.current ? { ...p, html: editor?.getHTML() ?? p.html } : p, true))) { if (under.current) closed.current = true; return; }
-    closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved as a draft')); };
+    closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) { if (own) tell({ done: t('Saved as a draft') }); else ui.toast(t('Saved as a draft')); }
+  };
+  const letGo = async () => {
+    if (under.current) return;
+    setBusy(true); await saving.current;
+    const r = await ui.attempt(api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload: { ...p, html: editor?.getHTML() ?? p.html } }));
+    setBusy(false);
+    if (!r) return;
+    draftId.current = r.id;
+    if (openDraft(r.id, p.mode !== 'new' && !!source, editor?.state.selection.from)) { closed.current = true; refresh('drafts', 'boot'); onClose(); }
+  };
   const discard = async () => {
     if (touched.current || draftId.current) { if (!confirm(t('Discard this message?'))) return; }
     await saving.current; closed.current = true;
@@ -153,6 +176,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   };
   const forwarded = source?.attachments.filter((a) => p.forwardAttachmentIds.includes(a.id)) ?? [];
   const title = { new: t('New message'), reply: t('Reply'), replyAll: t('Reply all'), forward: t('Forward') }[p.mode];
+  useEffect(() => { if (own) document.title = p.subject || title; }, [own, p.subject, title]);
   const pair = large && p.mode !== 'new' && source;
   return (<>
     {large && <div className="compose-desk">{pair && <aside className="original" aria-label={t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}><h2 className="subject" dir="auto">{source.subject || t('(No subject)')}</h2><MessageView m={source} open single onToggle={() => {}} /></aside>}</div>}
@@ -160,7 +184,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver([...e.dataTransfer.items].every(isPicture) ? 'pictures' : 'files'); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
       onDropCapture={(e) => { setOver(null); const list = [...e.dataTransfer.files]; if (!list.length) return; e.preventDefault(); e.stopPropagation(); if ((e.target as Element).closest('.into')) { (e.target as Element).closest<HTMLElement>('.drop-hint')!.style.display = 'none'; place.current(list, editor?.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos); } else void attach(list); }}>
-      <header><h2>{title}</h2>{saved && <small role="status">{t('Saved')}</small>}<span className="push" /><span className="not-small"><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={resize}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></header>
+      <header><h2>{title}</h2>{saved && <small role="status">{t('Saved')}</small>}<span className="push" />{!own && <><span className="not-small"><IconButton label={t('Open in a new window')} disabled={busy} onClick={() => void letGo()}><AppWindow size={16} /></IconButton><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={resize}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></>}</header>
       <div className="compose-fields">
         {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
           const [id, from] = e.target.value.split(' '), next = Number(id);

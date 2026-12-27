@@ -6,7 +6,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Dr
 import { isRtl, locale, t } from '../../shared/i18n.ts';
 import { splitSignature } from '../../shared/signature.ts';
 import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
-import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when, mainAccount, openWindow, type Left } from './api.ts';
+import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when, mainAccount, openWindow, tell, type Left } from './api.ts';
 import { useApp } from './app.tsx';
 import { Gather } from './gather.tsx';
 import { Digest } from './notes.tsx';
@@ -88,7 +88,7 @@ export function MailPage() {
   };
   const latest = useRef(goOn);
   latest.current = goOn;
-  useEffect(() => { const channel = new BroadcastChannel('left'); channel.onmessage = (e: MessageEvent<Left>) => latest.current(e.data.ids); return () => channel.close(); }, []);
+  useEffect(() => { const channel = new BroadcastChannel('left'); channel.onmessage = (e: MessageEvent<Left>) => { if (e.data.ids) latest.current(e.data.ids); }; return () => channel.close(); }, []);
   const act = async (targets: MessageSummary[], action: Action, done?: string) => {
     if (!targets.length) return;
     if (LEAVES.includes(action.type)) { goOn(targets.map((x) => x.id)); setMarked(new Set()); }
@@ -238,8 +238,7 @@ export function MailWindow({ id }: { id: number }) {
     if (!LEAVES.includes(action.type)) return void await change(ui, idsOf(rows), action, done);
     const r = await ui.attempt(api<{ undo: number | null }>('POST', '/messages/actions', { ids: idsOf(rows), action }));
     if (!r) return;
-    const tell = new BroadcastChannel('left');
-    tell.postMessage({ ids: idsOf(rows), done: done ?? '', undo: r.undo } satisfies Left); tell.close(); leave();
+    tell({ ids: idsOf(rows), done, undo: r.undo }); leave();
   };
   return <main className="page alone"><section className="read-pane" aria-label={t('Message')}><Reader id={id} act={act} summary={undefined} onBack={leave} actions={(m) => <RowActions full={m} onGone={leave} rows={[{ ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} /></section></main>;
 }

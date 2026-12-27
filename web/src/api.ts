@@ -155,7 +155,10 @@ export async function change(ui: UiState, ids: number[], action: object, done?: 
 }
 /** A message in a window of its own, one window per message. */
 export const openWindow = (id: number): void => { if (!window.open(`/#/message/${id}`, `message-${id}`, 'popup,width=960,height=760')) location.hash = '#/mail'; };
-/** What a window of its own did before it closed; the main window offers to undo it. */
-export interface Left { ids: number[]; done: string; undo: number | null }
+/** A message being written in a window of its own. Replies need room for the original beside them. */
+export const openDraft = (id: number, wide = false, cursor = 0): boolean => !!window.open(`/#/compose/${id}${cursor ? `?at=${cursor}` : ''}`, `compose-${id}`, `popup,width=${Math.min(wide ? 1240 : 860, screen.availWidth)},height=${Math.min(800, screen.availHeight)}`);
+/** What a window of its own tells the main one: what it did before it closed, so that this can be undone, or what is to be seen there. */
+export interface Left { ids?: number[]; done?: string; undo?: number | null; sent?: { ids: number[]; sendAt: number | null; payload: ComposePayload }; go?: [page: string, detail: string]; want?: number }
+export const tell = (x: Left): void => { const channel = new BroadcastChannel('left'); channel.postMessage(x); channel.close(); };
 /** Everything the rows of a list stand for. Not more: what a filter or the other half of the inbox hides is not touched, either. */
 export const idsOf = (rows: MessageSummary[]): number[] => [...new Set(rows.flatMap((r) => r.threadIds ?? [r.id]))];
