@@ -4,7 +4,7 @@ import ICAL from 'ical.js';
 import { t } from '../../shared/i18n.ts';
 import { parseVcards, patchVcard, toVcard } from '../vcard.ts';
 import { descendant, el, find, parseXml, textAt, type Xml, type XmlNode } from './ews/xml.ts';
-import type { Busy, Provider, RemoteCalendar, RemoteContact } from './types.ts';
+import { AuthError, type Busy, type Provider, type RemoteCalendar, type RemoteContact } from './types.ts';
 
 export interface DavOptions { url: string; username: string; password: string; email: string }
 export interface DavCalendar extends RemoteCalendar { /** Changes whenever something in the calendar does. */ ctag: string }
@@ -51,7 +51,7 @@ class DavClient {
       } catch { throw new Error(t('The server {host} cannot be reached.', { host: at.hostname })); }
       const target = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && target && hop < 5) { at = this.#check(new URL(target, at).href); continue; }
-      if (res.status === 401) throw new Error(t('{host} does not accept the user name or password.', { host: at.hostname }));
+      if (res.status === 401) throw new AuthError(t('{host} does not accept the user name or password.', { host: at.hostname }));
       return { status: res.status, headers: res.headers, body, url: at.href };
     }
   }
@@ -90,7 +90,10 @@ class DavClient {
         if (find(e.props.get('resourcetype'), kind)) return { homes: [e.href], principal };
         const homes = hrefs(principal ?? e, homeSet);
         if (homes.length) return { homes, principal };
-      } catch (x) { error ??= x; }
+      } catch (x) {
+        if (x instanceof AuthError) throw x; // the same password again would only count as another failed attempt
+        error ??= x;
+      }
     }
     throw error ?? new Error(kind === 'calendar' ? t('No calendar was found on this server.') : t('No address book was found on this server.'));
   }

@@ -51,6 +51,12 @@ export class Mailbox {
     }
     return this.#distinct([...best.values()].sort((a, b) => b.score - a.score).map((b) => b.row)).slice(0, max);
   }
+  /** The latest messages from and to one person. */
+  latest(person: string, max: number): Row[] {
+    return this.#distinct(this.#db.all(`SELECT m.*, f.path AS folder FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${VISIBLE} AND m.id IN (
+      SELECT id FROM messages WHERE from_addr = ?1 COLLATE NOCASE UNION SELECT s.id FROM messages s JOIN folders sf ON sf.id = s.folder_id AND sf.role = 'sent', json_each(s.to_json) t WHERE json_extract(t.value, '$.address') = ?1 COLLATE NOCASE)
+      ORDER BY m.date DESC LIMIT ?2`, person, max * 2)).slice(0, max);
+  }
   #distinct(rows: Row[]): Row[] {
     const seen = new Set<string>(), excluded = this.#excluded;
     return rows.filter((r) => !isHidden(r, excluded) && (!r.message_id || (!seen.has(r.message_id) && !!seen.add(r.message_id))));
@@ -77,7 +83,8 @@ export class Mailbox {
     return `[M${m.id}] ${day(m.date)}, ${clock(m.date)}${m.folder ? ` (folder ${m.folder})` : ''}\nFrom: ${who({ name: m.from_name, address: m.from_addr })}\nTo: ${to}\nSubject: ${m.subject}${m.has_attachments ? '\nHas attachments' : ''}\n${limit(String(m.text).replace(/\s+/g, ' ').trim(), chars)}`;
   }
   events(from: number, to: number): string {
-    const list = this.#calendar.list(from, to).filter((e) => !(e.organizer && isExcluded(e.organizer.address, this.#excluded)));
+    const hidden = new Set(this.#pim.contacts().filter((c) => isExcluded(c.email, this.#excluded)).map((c) => c.id));
+    const list = this.#calendar.list(from, to).filter((e) => !(e.organizer && isExcluded(e.organizer.address, this.#excluded)) && !(e.contactId && hidden.has(e.contactId)));
     return list.slice(0, 150).map((e) => `${day(e.start)}${e.allDay ? ', all day' : `, ${clock(e.start)}–${clock(e.end)}`}: ${e.title || '(untitled)'}${e.location ? `, ${e.location}` : ''}${e.attendees.length ? `, with ${e.attendees.slice(0, 10).map((a) => a.name || a.address).join(', ')}` : ''}${e.myStatus === 'declined' ? ' (declined)' : ''}`).join('\n') || 'No appointments.';
   }
 

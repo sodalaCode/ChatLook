@@ -1,21 +1,24 @@
-import { Building2, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, StickyNote, Trash2, Upload, Users } from 'lucide-react';
+import { Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
-import type { CalendarOccurrence, Contact, ContactInput, MessageSummary } from '../../shared/types.ts';
-import { api, emptyMail, endOf, refresh, startOf, useGet, when } from './api.ts';
+import type { Address, AiNote, CalendarOccurrence, Contact, ContactGroup, ContactInput, MessageSummary } from '../../shared/types.ts';
+import { api, emptyMail, endOf, nameOf, refresh, startOf, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { People } from './compose.tsx';
 import { Block } from './overview.tsx';
-import { Avatar, Button, Dialog, Empty, Field, IconButton, useUi } from './ui.tsx';
+import { Written } from './planning.tsx';
+import { Avatar, Bones, Button, Check, Dialog, Empty, Failed, Field, IconButton, useUi } from './ui.tsx';
 
-const EMPTY: ContactInput = { accountId: null, name: '', email: '', phone: '', company: '', jobTitle: '', address: '', notes: '' };
+const EMPTY: ContactInput = { accountId: null, name: '', email: '', phone: '', company: '', jobTitle: '', address: '', notes: '', birthday: '' };
 
 export default function ContactsPage() {
   const { boot, compose, go, detail } = useApp();
   const ui = useUi();
-  const all = useGet<Contact[]>('contacts', '/contacts').data ?? [];
+  const { data, error, refetch } = useGet<Contact[]>('contacts', '/contacts'), all = data ?? [];
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [edit, setEdit] = useState<Edited | null>(null);
+  const [groups, setGroups] = useState(false), [group, setGroup] = useState<number | null>(null), [change, setChange] = useState<Omit<ContactGroup, 'id'> & { id: number | null } | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const list = all.filter((c) => `${c.name} ${c.email} ${c.company}`.toLowerCase().includes(q.trim().toLowerCase()));
   const chosen = all.find((x) => x.id === open);
@@ -24,41 +27,86 @@ export default function ContactsPage() {
   const books = boot.accounts.filter((a) => a.capabilities.contacts);
   const fresh = () => setEdit({ ...EMPTY, accountId: books[0]?.id ?? null, id: null });
   // From the search in the title bar; the address goes back so that it works a second time.
-  useEffect(() => { if (detail === 'new') { location.replace('#/contacts'); fresh(); } /* eslint-disable-next-line */ }, [detail]);
+  useEffect(() => { if (!detail) return; location.replace('#/contacts'); if (detail === 'new') fresh(); else if (Number(detail)) { setGroups(false); setOpen(Number(detail)); } /* eslint-disable-next-line */ }, [detail]);
+  const found = boot.groups.filter((x) => x.name.toLowerCase().includes(q.trim().toLowerCase())), chosenGroup = boot.groups.find((x) => x.id === group), g = chosenGroup ?? (innerWidth > 760 ? found[0] : undefined);
+  const write = (to: Address[]) => { const a = boot.accounts[0]!; go('mail'); compose({ ...emptyMail(a.id, a.signature), to }); };
   let letter = '';
   return (
-    <main className={`page split${chosen ? ' reading' : ''}`}>
+    <main className={`page split${(groups ? chosenGroup : chosen) ? ' reading' : ''}`}>
       <section className="list-pane">
         <header className="page-head">
-          <Button kind="main" icon={<Plus size={16} />} onClick={fresh}>{t('New contact')}</Button>
+          <Button kind="main" icon={<Plus size={16} />} onClick={groups ? () => setChange({ id: null, name: '', members: [] }) : fresh}>{groups ? t('New group') : t('New contact')}</Button>
           <span className="push" /><IconButton label={t('Import vCard')} onClick={() => file.current?.click()}><Upload size={17} /></IconButton>
           <a className="icon-btn" href="/api/contacts.vcf" download aria-label={t('Export as vCard')} title={t('Export as vCard')}><Download size={17} /></a>
           <input ref={file} type="file" accept=".vcf,text/vcard" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const r = await ui.attempt(f.text().then((vcf) => api<{ imported: number }>('POST', '/contacts/import', { vcf }))); if (r) ui.toast(t('Contacts imported: {n}', { n: r.imported })); }} />
         </header>
+        <div className="segments" role="group" aria-label={t('View mode')}><button type="button" aria-pressed={!groups} onClick={() => setGroups(false)}>{t('People')}</button><button type="button" aria-pressed={groups} onClick={() => setGroups(true)}>{t('Groups')}</button></div>
         <div className="search"><label><Search size={16} /><input type="search" placeholder={t('Search contacts')} aria-label={t('Search contacts')} value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
-        <div className="list">{list.map((x) => {
+        {groups ? <div className="list">{found.map((x) => <button key={x.id} type="button" className={`row faced${x.id === g?.id ? ' on' : ''}`} onClick={() => setGroup(x.id)}><Avatar name={x.name} address="" /><div className="row-main"><div className="row-1"><span className="who">{x.name}</span></div><div className="row-3">{x.members.map(nameOf).join(', ')}</div></div></button>)}
+          {!found.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No groups yet')} />}</div>
+        : <div className="list">{list.map((x) => {
           const l = (x.name || x.email)[0]?.toUpperCase() ?? '', head = l !== letter && <div className="day">{l}</div>;
           letter = l;
           return <div key={x.id}>{head}<button type="button" className={`row faced${x.id === c?.id ? ' on' : ''}`} onClick={() => setOpen(x.id)}><Avatar name={x.name} address={x.email} /><div className="row-main"><div className="row-1"><span className="who">{x.name || x.email}</span></div><div className="row-3">{x.company && x.company !== x.name ? x.company : x.email}</div></div></button></div>;
-        })}{!list.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No contacts yet')} />}</div>
+        })}{!data ? error ? <Failed error={error} refetch={refetch} /> : Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={2} face />) : !list.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No contacts yet')} />}</div>}
       </section>
-      <section className="read-pane">{c ? (
+      {groups ? <section className="read-pane">{g ? (
+        <article className="card-view">
+          <span className="only-small"><Button onClick={() => setGroup(null)}>{t('Back')}</Button></span>
+          <header className="card-head"><Avatar name={g.name} address="" /><div><h1>{g.name}</h1><p className="soft">{t('{n} people', { n: g.members.length })}</p></div></header>
+          <div className="buttons">
+            {g.members.length > 0 && <Button kind="main" icon={<Mail size={16} />} onClick={() => write(g.members)}>{t('Write email')}</Button>}
+            <Button onClick={() => setChange(g)}>{t('Edit')}</Button>
+            <IconButton label={t('Delete')} onClick={async () => { if (confirm(t('Delete the group “{name}”? The contacts stay.', { name: g.name })) && await ui.attempt(api('DELETE', `/groups/${g.id}`), t('Group deleted'))) { refresh('boot'); setGroup(null); } }}><Trash2 size={17} /></IconButton>
+          </div>
+          <div className="shared"><Block icon={<Users size={16} />} title={t('Members')}>{g.members.map((m) => { const known = all.find((x) => x.email.toLowerCase() === m.address.toLowerCase()); return (
+            <li key={m.address}><button type="button" onClick={() => { if (known) { setGroups(false); setOpen(known.id); } else write([m]); }}><Avatar {...m} /><span><b dir="auto">{nameOf(m)}</b>{m.name && <small>{m.address}</small>}</span></button></li>); })}</Block></div>
+        </article>) : <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No group selected')}>{t('A group is a list of people to whom you often write together.')}</Empty>}</section>
+      : <section className="read-pane">{c ? (
         <article className="card-view">
           <span className="only-small"><Button onClick={() => setOpen(null)}>{t('Back')}</Button></span>
           <header className="card-head"><Avatar name={c.name} address={c.email} /><div><h1>{c.name || c.email}</h1>{about(c) && <p className="soft">{about(c)}</p>}</div></header>
           <div className="buttons">
-            {c.email && <Button kind="main" icon={<Mail size={16} />} onClick={() => { const a = boot.accounts[0]!; go('mail'); compose({ ...emptyMail(a.id, a.signature), to: [{ name: c.name, address: c.email }] }); }}>{t('Write email')}</Button>}
+            {c.email && <Button kind="main" icon={<Mail size={16} />} onClick={() => write([{ name: c.name, address: c.email }])}>{t('Write email')}</Button>}
             <Button onClick={() => setEdit(c)}>{t('Edit')}</Button>
             <IconButton label={t('Delete')} onClick={async () => { if (confirm(t('Delete {name}?', { name: c.name || c.email })) && await ui.attempt(api('DELETE', `/contacts/${c.id}`), t('Contact deleted'))) { refresh('contacts'); setOpen(null); } }}><Trash2 size={17} /></IconButton>
           </div>
-          <dl className="facts">{([[Mail, t('Email'), c.email], [Phone, t('Phone'), c.phone], [Building2, t('Company'), c.company], [MapPin, t('Postal address'), c.address], [StickyNote, t('Notes'), c.notes]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => (
+          <dl className="facts">{([[Mail, t('Email'), c.email], [Phone, t('Phone'), c.phone], [Building2, t('Company'), c.company], [MapPin, t('Postal address'), c.address], [Cake, t('Birthday'), birthday(c.birthday)], [StickyNote, t('Notes'), c.notes]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => (
             <div key={l}><Icon size={17} /><dt>{l}</dt><dd dir="auto">{v}</dd>{(Icon === Mail || Icon === Phone || Icon === MapPin) && <IconButton label={`${t('Copy')}: ${l}`} onClick={() => void ui.attempt(navigator.clipboard.writeText(v), t('Copied'))}><Copy size={15} /></IconButton>}</div>))}</dl>
+          {c.email && boot.settings.aiEnabled && <Overview key={`o${c.id}`} email={c.email} />}
           {c.email && <Shared key={c.id} email={c.email} />}
-        </article>) : <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No contact selected')} />}</section>
+        </article>) : data && <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No contact selected')} />}</section>}
       {edit && <ContactDialog value={edit} onClose={() => setEdit(null)} />}
+      {change && <GroupDialog value={change} onClose={() => setChange(null)} />}
     </main>
   );
 }
+
+function GroupDialog({ value, onClose }: { value: Omit<ContactGroup, 'id'> & { id: number | null }; onClose: () => void }) {
+  const ui = useUi();
+  const [name, setName] = useState(value.name), [members, setMembers] = useState(value.members);
+  return (
+    <Dialog title={value.id ? t('Edit group') : t('New group')} onClose={onClose} footer={<Button kind="main" disabled={!name.trim()} onClick={async () => { if (await ui.attempt(api(value.id ? 'PUT' : 'POST', `/groups${value.id ? `/${value.id}` : ''}`, { name: name.trim(), members: members.map(({ name: n, address }) => ({ name: n, address })) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
+      <Field label={t('Name')}><input value={name} autoFocus onChange={(e) => setName(e.target.value)} /></Field>
+      <div className="field"><span>{t('Members')}</span><People label={t('Members')} placeholder={t('Name or email address')} value={members} onChange={setMembers} /></div>
+    </Dialog>
+  );
+}
+
+/** Where things stand with this person. The AI writes it when asked, and it stays until it is written again. */
+function Overview({ email }: { email: string }) {
+  const { go, want } = useApp();
+  const ui = useUi();
+  const [busy, setBusy] = useState(false);
+  const { data } = useGet<{ note: AiNote | null }>('person', `/ai/person?address=${encodeURIComponent(email)}`);
+  if (!data) return null;
+  const ask = async () => { setBusy(true); await ui.attempt(api('POST', '/ai/person', { address: email })); setBusy(false); refresh('person'); };
+  if (!data.note) return <Button icon={<Sparkles size={15} />} disabled={busy} onClick={() => void ask()}>{busy ? t('Writing …') : t('Where do things stand?')}</Button>;
+  return <Written note={data.note} onOpen={(id) => { want(id); go('mail'); }} actions={<button type="button" className="text-btn" disabled={busy} onClick={() => void ask()}>{busy ? t('Writing …') : t('Summarize again')}</button>} />;
+}
+
+/** "--04-12" if the year is not known. */
+const birthday = (b = '') => (b ? new Date(`${b.startsWith('--') ? `2000${b.slice(1)}` : b}T12:00:00`).toLocaleDateString(locale(), { day: 'numeric', month: 'long', ...(!b.startsWith('--') && { year: 'numeric' }) }) : '');
 
 type Edited = ContactInput & { id: number | null };
 export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onClose: () => void; onSaved?: () => void }) {
@@ -68,11 +116,13 @@ export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onCl
   const books = boot.accounts.filter((a) => a.capabilities.contacts);
   const save = async () => {
     const { id, ...input } = edit;
-    if (await ui.attempt(api(id ? 'PUT' : 'POST', `/contacts${id ? `/${id}` : ''}`, { accountId: input.accountId, name: input.name, email: input.email, phone: input.phone, company: input.company, jobTitle: input.jobTitle, address: input.address, notes: input.notes }), t('Saved'))) { refresh('contacts'); onSaved?.(); onClose(); }
+    if (await ui.attempt(api(id ? 'PUT' : 'POST', `/contacts${id ? `/${id}` : ''}`, { accountId: input.accountId, name: input.name, email: input.email, phone: input.phone, company: input.company, jobTitle: input.jobTitle, address: input.address, notes: input.notes, birthday: input.birthday ?? '' }), t('Saved'))) { refresh('contacts'); onSaved?.(); onClose(); }
   };
   return (
     <Dialog title={edit.id ? t('Edit contact') : t('New contact')} onClose={onClose} footer={<Button kind="main" onClick={() => void save()}>{t('Save')}</Button>}>
         <div className="two">{([['name', t('Name')], ['email', t('Email')], ['phone', t('Phone')], ['company', t('Company')], ['jobTitle', t('Job title')], ['address', t('Postal address')]] as const).map(([k, l], i) => <Field key={k} label={l}><input autoFocus={!i} type={k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></Field>)}</div>
+        <div className="two"><Field label={t('Birthday')}><input type="date" value={edit.birthday?.replace(/^--/, '2000-') ?? ''} onChange={(e) => setEdit({ ...edit, birthday: edit.birthday?.startsWith('--') && e.target.value ? `-${e.target.value.slice(4)}` : e.target.value })} /></Field>
+          {edit.birthday && <Check label={t('Year unknown')} checked={edit.birthday.startsWith('--')} onChange={(no) => setEdit({ ...edit, birthday: no ? `-${edit.birthday!.slice(4)}` : edit.birthday!.replace(/^--/, '2000-') })} />}</div>
         <Field label={t('Notes')}><textarea rows={4} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
         {!edit.id && books.length > 0 && <Field label={t('Save in')}><select value={edit.accountId ?? ''} onChange={(e) => setEdit({ ...edit, accountId: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Only in ChatLook')}</option>{books.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
     </Dialog>

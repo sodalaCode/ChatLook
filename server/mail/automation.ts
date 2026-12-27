@@ -1,5 +1,5 @@
 import { t } from '../../shared/i18n.ts';
-import type { AutoReply, ComposePayload, Rule } from '../../shared/types.ts';
+import type { Address, AutoReply, ComposePayload, Rule } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import { textToHtml } from './html.ts';
 import type { Outbox } from './outbox.ts';
@@ -9,12 +9,23 @@ export function ruleFromRow(r: Row): Rule {
   return { id: r.id, name: r.name, enabled: !!r.enabled, match: r.match, conditions: JSON.parse(r.conditions), actions: JSON.parse(r.actions), stop: !!r.stop };
 }
 
-export function matches(rule: Rule, m: Row): boolean {
+const PREVIEW = 12, NOW = 30, MAX_TOPICS = 20;
+type Condition = Rule['conditions'][number];
+export const topicsOf = (rule: Pick<Rule, 'conditions'>) => rule.conditions.filter((c) => c.field === 'topic' && c.value.trim()).map((c) => c.value.trim());
+
+/** `topics`: what the AI recognized. As long as it was not asked, conditions about a topic do not apply. */
+export function matches(rule: Rule, m: Row, topics?: Set<string>, own: (address: string) => boolean = () => false): boolean {
   if (!rule.conditions.length) return false; // an empty rule must not swallow all mail
-  const test = ({ field, value }: Rule['conditions'][number]) => {
+  // A condition that is not filled in never applies, not even turned around.
+  const empty = (c: Condition) => !['attachment', 'bulk', 'important', 'cc'].includes(c.field) && !c.value.trim();
+  const test = (c: Condition) => !empty(c) && (c.field !== 'topic' || !!topics) && plain(c) !== !!c.not;
+  const plain = ({ field, value }: Condition): boolean => {
     const needle = value.trim().toLowerCase();
+    if (field === 'topic') return topics!.has(value.trim());
     if (field === 'attachment') return !!m.has_attachments;
-    if (!needle) return false;
+    if (field === 'bulk') return isAutomated(m);
+    if (field === 'important') return m.importance === 'high';
+    if (field === 'cc') { const mine = (json: string) => (JSON.parse(json) as Address[]).some((a) => own(a.address)); return !mine(m.to_json) && mine(m.cc_json); }
     const hay = field === 'from' ? `${m.from_name} ${m.from_addr}` : field === 'to' ? `${m.to_json} ${m.cc_json}` : field === 'subject' ? m.subject : m.text;
     return String(hay).toLowerCase().includes(needle);
   };
@@ -22,7 +33,7 @@ export function matches(rule: Rule, m: Row): boolean {
 }
 
 /** Automated senders: never auto-reply, never draft. */
-export function isAutomated(m: Row): boolean {
+export function isAutomated(m: Row | { headers: string; from_addr: string }): boolean {
   const h = JSON.parse(m.headers) as Record<string, string>;
   return !!h['list-unsubscribe'] || !!h['list-id'] || /^(bulk|list|junk)/i.test(h['precedence'] ?? '')
     || (!!h['auto-submitted'] && !/^no\b/i.test(h['auto-submitted'])) || h['return-path'] === '<>'
@@ -31,43 +42,96 @@ export function isAutomated(m: Row): boolean {
 
 export class Automation {
   #db: Db; #mail: MailService; #outbox: Outbox;
+  /** Asks the AI which of these topics a message is about, for trying out rules. Null: it must not or cannot read it. */
+  topics: (m: Row, topics: string[]) => Promise<Set<string> | null> = async () => null;
+  /** Messages a rule has finished with: nothing further applies to them. */
+  #stopped = new Set<number>();
   constructor(db: Db, mail: MailService, outbox: Outbox) { this.#db = db; this.#mail = mail; this.#outbox = outbox; }
 
   rules(): Rule[] { return this.#db.all('SELECT * FROM rules ORDER BY position, id').map(ruleFromRow); }
 
+  #own = (m: Row) => (address: string) => this.#mail.isOwn(m.account_id, address);
+  #enabled(): Rule[] { return this.rules().filter((r) => r.enabled); }
+  /** Topics the AI is to look for while it sorts new mail. */
+  wantedTopics(): string[] { return [...new Set(this.#enabled().flatMap(topicsOf))].slice(0, MAX_TOPICS); }
+
   /** Returns the ids that must not be handed to the AI. */
   async applyRules(ids: number[]): Promise<Set<number>> {
-    const noAi = new Set<number>();
-    const rules = this.rules().filter((r) => r.enabled);
+    const noAi = new Set<number>(), rules = this.#enabled();
     for (const id of ids) {
       for (const rule of rules) {
         const m = this.#mail.store.row(id);
         if (!m) { noAi.add(id); break; }
-        if (!matches(rule, m)) continue;
-        // Moving changes the location, so it goes last.
-        const order = ['noAi', 'category', 'markRead', 'flag', 'move', 'delete'];
-        for (const a of [...rule.actions].sort((x, y) => order.indexOf(x.type) - order.indexOf(y.type))) {
-          try {
-            if (a.type === 'noAi') { noAi.add(id); this.#db.run('UPDATE messages SET no_ai = 1 WHERE id = ?', id); }
-            if (a.type === 'category') await this.#mail.act([id], { type: 'category', categoryId: this.#mail.store.categoryId(a.value) });
-            if (a.type === 'markRead') await this.#mail.act([id], { type: 'read' });
-            if (a.type === 'flag') await this.#mail.act([id], { type: 'flag' });
-            if (a.type === 'move') {
-              const target = this.#db.get('SELECT id FROM folders WHERE account_id = ? AND path = ?', m.account_id, a.value);
-              if (target) await this.#mail.act([id], { type: 'move', folderId: target.id });
-            }
-            if (a.type === 'delete') { noAi.add(id); await this.#mail.act([id], { type: 'delete' }); }
-          } catch (e) { console.error(`Rule “${rule.name}”:`, (e as Error).message); }
-        }
-        if (rule.stop) break;
+        if (!matches(rule, m, undefined, this.#own(m))) continue;
+        if (await this.#carryOut(rule, m)) noAi.add(id);
+        if (rule.stop) { this.#stopped.add(id); if (this.#stopped.size > 1_000) this.#stopped.delete(this.#stopped.values().next().value!); break; }
       }
     }
     return noAi;
   }
+  /** The AI has read a message in the inbox: now the rules about topics can apply, too. */
+  async recognized(id: number, topics: Set<string>) {
+    if (this.#stopped.delete(id)) return;
+    for (const rule of this.#enabled().filter((r) => topicsOf(r).length)) {
+      const m = this.#mail.store.row(id);
+      // Whoever has filed it by now does not want it moved again.
+      if (!m || this.#mail.store.folderRow(m.folder_id)?.role !== 'inbox') return;
+      if (matches(rule, m, undefined, this.#own(m)) || !matches(rule, m, topics, this.#own(m))) continue;
+      await this.#carryOut(rule, m);
+      if (rule.stop) return;
+    }
+  }
+  /** Applies the rules to what is there already. The AI only looks at the newest messages for which the other conditions leave it open. */
+  async applyNow(ids: number[]) {
+    await this.applyRules(ids);
+    const rules = this.#enabled().filter((r) => topicsOf(r).length), topics = this.wantedTopics();
+    let left = NOW;
+    for (const id of rules.length ? ids : []) {
+      const m = this.#mail.store.row(id);
+      if (!m || this.#mail.store.folderRow(m.folder_id)?.role !== 'inbox' || !rules.some((r) => this.#undecided(r, m))) continue;
+      if (left-- <= 0) return;
+      const hits = await this.topics(m, topics);
+      if (hits) await this.recognized(id, hits);
+    }
+  }
+  /** Whether it takes the AI to tell if a rule applies. */
+  #undecided(rule: Rule, m: Row): boolean {
+    const others = rule.conditions.filter((c) => c.field !== 'topic'), local = others.length > 0 && matches({ ...rule, conditions: others }, m, undefined, this.#own(m));
+    return rule.match === 'any' ? !local : !others.length || local;
+  }
 
-  /** Which mail in the inboxes a rule would catch, before it is stored. */
-  preview(rule: Omit<Rule, 'id'>): { total: number; found: number; examples: string[] } {
-    const rows = this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' ORDER BY m.date DESC LIMIT 2000`), found = rows.filter((m) => matches({ id: 0, ...rule }, m));
+  /** Returns true if the message must not go to the AI afterwards. */
+  async #carryOut(rule: Rule, m: Row): Promise<boolean> {
+    const id = m.id as number;
+    let noAi = false;
+    // Moving changes the location, so it goes last.
+    const order = ['noAi', 'category', 'markRead', 'flag', 'move', 'archive', 'delete'];
+    for (const a of [...rule.actions].sort((x, y) => order.indexOf(x.type) - order.indexOf(y.type))) {
+      try {
+        if (a.type === 'noAi') { noAi = true; this.#db.run('UPDATE messages SET no_ai = 1 WHERE id = ?', id); }
+        if (a.type === 'category') await this.#mail.act([id], { type: 'category', categoryId: this.#mail.store.categoryId(a.value) });
+        if (a.type === 'markRead') await this.#mail.act([id], { type: 'read' });
+        if (a.type === 'flag') await this.#mail.act([id], { type: 'flag' });
+        if (a.type === 'move') {
+          const target = this.#db.get('SELECT id FROM folders WHERE account_id = ? AND path = ?', m.account_id, a.value);
+          if (target) await this.#mail.act([id], { type: 'move', folderId: target.id });
+        }
+        if (a.type === 'archive') await this.#mail.act([id], { type: 'archive' });
+        // The text of a message can influence what the AI recognizes, so that alone never deletes anything.
+        if (a.type === 'delete' && !topicsOf(rule).length) { noAi = true; await this.#mail.act([id], { type: 'delete' }); }
+      } catch (e) { console.error(`Rule “${rule.name}”:`, (e as Error).message); }
+    }
+    return noAi;
+  }
+
+  /** Which mail in the inboxes a rule would catch, before it is stored. With the AI only the newest candidates are looked at. */
+  async preview(input: Omit<Rule, 'id'>): Promise<{ total: number; found: number; examples: string[] }> {
+    const rule = { id: 0, ...input }, asks = topicsOf(rule).length > 0;
+    let rows = this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' ORDER BY m.date DESC LIMIT 2000`), found: Row[] = [];
+    if (asks) {
+      rows = rows.slice(0, PREVIEW);
+      for (const m of rows) if (matches(rule, m, this.#undecided(rule, m) ? await this.topics(m, topicsOf(rule)) ?? undefined : undefined, this.#own(m))) found.push(m);
+    } else found = rows.filter((m) => matches(rule, m, undefined, this.#own(m)));
     return { total: rows.length, found: found.length, examples: found.slice(0, 4).map((m) => `${m.from_name || m.from_addr}: ${m.subject || t('(No subject)')}`) };
   }
 

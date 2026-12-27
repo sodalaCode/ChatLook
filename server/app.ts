@@ -18,8 +18,13 @@ import { Helper } from './ai/helper.ts';
 import { Knowledge } from './ai/knowledge.ts';
 import { Mailbox } from './ai/mailbox.ts';
 import { AiPipeline } from './ai/pipeline.ts';
+import { Planner } from './ai/planning.ts';
 import { Suggestions } from './ai/suggestions.ts';
 import { DayView } from './ai/today.ts';
+import type { FeedOptions } from './calendar/feed.ts';
+import { Reading } from './ai/reading.ts';
+import { Topics } from './ai/topics.ts';
+import { Writing } from './ai/writing.ts';
 import { CalendarService } from './calendar/service.ts';
 import { Db } from './db.ts';
 import { fillDemo } from './demo.ts';
@@ -30,6 +35,8 @@ import { Drafts } from './mail/drafts.ts';
 import { Outbox } from './mail/outbox.ts';
 import { MailService } from './mail/service.ts';
 import { MailStore } from './mail/store.ts';
+import { MailTools } from './mail/tools.ts';
+import { isQuiet } from './mail/quiet.ts';
 import { Pim } from './pim.ts';
 import { registerRoutes } from './routes.ts';
 import { SecretBox } from './secrets.ts';
@@ -52,6 +59,7 @@ export interface StartOptions {
   updates?: UpdateOptions;
   /** For tests. */
   chatgpt?: { issuer: string; apiBase: string };
+  feeds?: FeedOptions;
 }
 
 /** Error texts are written for the user; programming errors and system messages are not. */
@@ -76,12 +84,14 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const applyTheme = () => opts.onTheme?.(settings.get().theme);
   applyTheme();
   const store = new MailStore(db);
+  store.sortOld();
   const mail = new MailService(db, box, settings, bus, store);
   const outbox = new Outbox(db, mail, bus);
   const drafts = new Drafts(db, mail, outbox, bus);
   const calendar = new CalendarService(db, mail, outbox, bus);
   const pim = new Pim(db, mail, bus);
   const automation = new Automation(db, mail, outbox);
+  const tools = new MailTools(db, mail, bus);
   const knowledge = new Knowledge(db);
   const claude = new ClaudeEngine(settings, opts.dataDir);
   const engines: Record<'chatgpt' | 'claude', AiEngine> = { chatgpt: new ChatGptEngine(settings, { openExternal, ...opts.chatgpt }), claude };
@@ -93,7 +103,13 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const day = new DayView(db, mail, calendar, pim, settings, followUps, mailbox, ai);
   const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
   const helper = new Helper(db, mail, settings, ai);
+  const reading = new Reading(db, mail, settings, ai, files, mailbox), writing = new Writing(mail, settings, ai), topics = new Topics(db, mail, settings, ai);
+  automation.topics = (m, list) => topics.judge(m, list);
+  ai.topics = { wanted: () => automation.wantedTopics(), found: async (id, list, hits) => { topics.remember(id, list, hits); await automation.recognized(id, hits); } };
   const certificates = new Certificates(db, box, mail);
+  if (opts.feeds) calendar.feeds = opts.feeds;
+  calendar.birthdays = () => settings.get().showBirthdays;
+  const planner = new Planner(db, mail, calendar, pim, settings, followUps, mailbox, knowledge, ai);
   ai.busy = (from, to) => calendar.busy(from, to);
   outbox.protection = (p, sender) => certificates.protection(p, sender);
   outbox.unsealed = async (m) => (await certificates.open(m.id)).inner;
@@ -101,6 +117,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const updater = new Updater(VERSION, opts.dataDir, settings, bus, { ...opts.updates, auto: !!opts.updates?.auto && !opts.demo });
 
   mail.onArrival = async (ids, first) => {
+    if (!first) { const gone = await tools.arrived(ids); ids = ids.filter((i) => !gone.has(i)); }
     calendar.processIncoming(ids);
     // Rules and automatic answers only concern mail that arrives while ChatLook is in use, not the initial import.
     // Answers go first: a rule may move the mail out of reach.
@@ -110,7 +127,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     ai.enqueueArrived(ids.filter((i) => !noAi.has(i)));
     if (first) return;
     followUps.arrived();
-    const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox');
+    const { notifyMail, quietFrom, quietUntil } = settings.get();
+    if (notifyMail === 'none' || isQuiet(quietFrom, quietUntil)) return;
+    const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox' && (notifyMail === 'all' || !store.isOther(m.id)));
     for (const m of fresh.slice(0, fresh.length > 3 ? 0 : 3)) bus.emit({ type: 'notify', kind: 'mail', title: m!.from_name || m!.from_addr, body: m!.subject || t('(No subject)'), messageId: m!.id });
     if (fresh.length > 3) bus.emit({ type: 'notify', kind: 'mail', title: t('New messages'), body: t('{n} new messages', { n: fresh.length }) });
   };
@@ -119,9 +138,10 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     if (p.remindDays) followUps.add({ accountId: p.accountId, rfcId: m.messageId, person: m.to.map((a) => a.name || a.address).join(', '), subject: m.subject, sentAt: Date.now() }, 'waiting', '', remindAt(p.remindDays));
   };
   mail.onFullSync = async (accountId) => {
+    if (mail.davPaused(accountId)) return;
     const results = await Promise.allSettled([calendar.syncRemote(accountId), pim.syncRemote(accountId)]);
     const failed = results.find((r) => r.status === 'rejected');
-    if (mail.account(accountId).dav) mail.setDavError(accountId, failed ? (failed.reason as Error).message : null);
+    if (mail.account(accountId).dav) mail.setDavError(accountId, failed ? failed.reason as Error : null);
     if (failed) throw failed.reason;
   };
 
@@ -153,7 +173,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, certificates, claude, automation, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, planner, reading, writing, certificates, claude, automation, tools, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
@@ -169,7 +189,8 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const tick = () => {
     try {
       for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: t('Snoozed message'), body: m.subject || t('(No subject)'), messageId: m.id });
-      calendar.checkReminders();
+      calendar.checkReminders(); pim.checkReminders();
+      if (!opts.demo) calendar.checkFeeds();
       followUps.check();
     } catch (e) { console.error('Reminders:', (e as Error).message); }
   };

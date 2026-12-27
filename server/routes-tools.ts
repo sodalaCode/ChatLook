@@ -1,0 +1,65 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { attachmentName } from './mail/names.ts';
+import type { ComposePayload } from '../shared/types.ts';
+import type { Services } from './routes.ts';
+
+const id = z.coerce.number().int().positive(), params = z.object({ id });
+const line = z.string().max(2_000), name = line.trim().min(1);
+const address = z.object({ name: line, address: line });
+const lists = z.enum(['blocked', 'images', 'focused', 'other']);
+const steps = z.array(z.object({ type: z.enum(['read', 'unread', 'flag', 'archive', 'delete', 'move', 'category', 'task', 'reply', 'replyAll', 'forward', 'aiReply']), value: line })).min(1).max(12);
+
+/** Tidying up, quick steps, search folders and what the AI does with single messages on request. */
+export function registerToolRoutes(app: FastifyInstance, s: Services, composeShape: z.ZodType<ComposePayload>) {
+  const { mail, tools } = s, ok = { ok: true };
+  const saved = (path: string, table: 'quick_steps' | 'searches' | 'contact_groups', save: (id: number | null, body: unknown) => void) => {
+    app.post(`/api/${path}`, (req) => { save(null, req.body); return ok; });
+    app.put(`/api/${path}/:id`, (req) => { save(params.parse(req.params).id, req.body); return ok; });
+    app.delete(`/api/${path}/:id`, (req) => { tools.remove(table, params.parse(req.params).id); return ok; });
+  };
+  saved('quick-steps', 'quick_steps', (at, body) => { const b = z.object({ name, actions: steps }).parse(body); tools.saveQuickStep(at, b.name, b.actions); });
+  saved('searches', 'searches', (at, body) => { const b = z.object({ name, query: name }).parse(body); tools.saveSearch(at, b.name, b.query); });
+  saved('groups', 'contact_groups', (at, body) => { const b = z.object({ name, members: z.array(address).max(500) }).parse(body); tools.saveGroup(at, b.name, b.members); });
+
+  app.get('/api/senders', () => tools.senders());
+  app.put('/api/senders', (req) => { const b = z.object({ address: line, list: lists, on: z.boolean() }).parse(req.body); tools.setSender(b.address, b.list, b.on); return ok; });
+  app.post('/api/messages/:id/block', async (req) => ({ undo: await tools.block(params.parse(req.params).id) }));
+  app.post('/api/messages/:id/ignore', async (req) => ({ undo: await tools.ignore(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on) }));
+  app.post('/api/messages/:id/cleanup', (req) => tools.cleanUp(params.parse(req.params).id));
+  app.get('/api/messages/:id/sweep', (req) => tools.sweepInfo(params.parse(req.params).id));
+  app.post('/api/messages/:id/sweep', (req) => tools.sweep({ messageId: params.parse(req.params).id, ...z.object({ what: z.enum(['all', 'latest', 'old']), to: z.union([z.enum(['delete', 'archive']), id]), always: z.boolean() }).parse(req.body) }));
+  app.post('/api/folders/:id/read', async (req) => { await tools.readFolder(params.parse(req.params).id); return ok; });
+  app.post('/api/folders/:id/empty', async (req) => ({ undo: await tools.emptyFolder(params.parse(req.params).id) }));
+  app.put('/api/folders/:id/favorite', (req) => { tools.favorite(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on); return ok; });
+  app.get('/api/files', (req) => mail.store.files(z.object({ q: line.optional(), type: line.optional(), limit: z.coerce.number().int().min(1).optional() }).parse(req.query)));
+  app.get('/api/due-flags', () => mail.store.dueFlags('9999-12-31'));
+
+  // ---- the AI on request ----
+  app.get('/api/messages/:id/notes', (req) => s.reading.notes(params.parse(req.params).id));
+  app.post('/api/messages/:id/summary', (req) => s.reading.conversation(params.parse(req.params).id));
+  app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
+  app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
+  app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
+  app.get('/api/digest', () => ({ note: s.reading.digestNote() }));
+  app.post('/api/digest', () => s.reading.digest());
+  app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));
+  app.post('/api/subjects', async (req) => ({ subjects: await s.writing.subjects(composeShape.parse(req.body)) }));
+  app.post('/api/accounts/:id/autoreply/draft', async (req) => {
+    const b = z.object({ from: z.number().nullable(), until: z.number().nullable(), notes: line }).parse(req.body);
+    return { text: await s.writing.away(params.parse(req.params).id, b.from, b.until, b.notes) };
+  });
+  app.post('/api/search/draft', (req) => s.writing.search(z.object({ wish: z.string().trim().min(3).max(500) }).parse(req.body).wish));
+
+  /** The message exactly as it travelled, to keep as a file or to look into. */
+  app.get('/api/messages/:id/source', async (req, reply) => {
+    const m = mail.store.row(params.parse(req.params).id);
+    if (!m) return reply.code(404).send({ error: '' });
+    const source = await mail.source(m);
+    if ('headers' in (req.query as object)) {
+      const end = source.indexOf('\r\n\r\n'), short = end < 0 ? source.indexOf('\n\n') : end;
+      return { headers: source.subarray(0, Math.min(short < 0 ? source.length : short, 200_000)).toString('utf8') };
+    }
+    return reply.header('content-disposition', `attachment; filename*=UTF-8''${attachmentName(m.subject)}`).type('message/rfc822').send(source);
+  });
+}

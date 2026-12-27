@@ -4,7 +4,7 @@ import type { Address, ComposePayload, OutboxItem } from '../../shared/types.ts'
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import { NotSentError, type OutgoingMail } from '../providers/types.ts';
-import { cleanHtml, escapeHtml, htmlToText, textToHtml } from './html.ts';
+import { cleanHtml, escapeHtml, htmlToText, takePictures, textToHtml } from './html.ts';
 import type { MailService } from './service.ts';
 
 export interface SendExtra { ics?: OutgoingMail['ics']; headers?: Record<string, string>; messageId?: string }
@@ -124,8 +124,8 @@ export class Outbox {
     const sent = this.#mail.store.folderByRole(p.accountId, 'sent');
     if (!sent) return;
     const id = this.#mail.store.upsert(p.accountId, sent.id, {
-      ...mail, remoteId: randomUUID(), replyTo: [], date: Date.now(), seen: true, flagged: false, answered: false, isDraft: false, ics: null, headers: {},
-      attachments: mail.attachments.map((a, i) => ({ remoteId: String(i), filename: a.filename, contentType: a.contentType, size: a.content.length, inline: false })),
+      ...mail, html: mail.attachments.reduce((h, a) => (a.cid ? h.replaceAll(`cid:${a.cid}`, `data:${a.contentType};base64,${a.content.toString('base64')}`) : h), mail.html), remoteId: randomUUID(), replyTo: [], date: Date.now(), seen: true, flagged: false, answered: false, isDraft: false, ics: null, headers: {},
+      attachments: mail.attachments.map((a, i) => ({ remoteId: String(i), filename: a.filename, contentType: a.contentType, size: a.content.length, inline: !!a.cid })),
     });
     if (id) this.#mail.onSent([id]);
   }
@@ -138,7 +138,8 @@ export class Outbox {
       filename: a.filename, contentType: a.contentType, content: Buffer.from(a.contentBase64, 'base64'),
     }));
     for (const id of p.forwardAttachmentIds) attachments.push(await this.#mail.attachment(id));
-    let html = p.html, text = htmlToText(p.html);
+    // An empty paragraph has no height in other programs; a blank line should stay one.
+    let html = p.html.replace(/<p(\s[^<>]{0,300})?><\/p>/g, '<p$1><br></p>'), text = htmlToText(p.html);
     if (source && p.includeQuote) {
       const original = this.#mail.store.smime(source) === 'sealed' ? await this.unsealed(source) : { html: source.html as string | null, text: source.text as string };
       const from = people([{ name: source.from_name, address: source.from_addr }]);
@@ -149,12 +150,14 @@ export class Outbox {
         + `<blockquote style="margin:0">${original.html ? cleanHtml(original.html) : textToHtml(original.text)}</blockquote>`;
       text += `\n\n-----${t('Original message')}-----\n${head.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${original.text}`;
     }
+    const body = takePictures(html);
+    attachments.push(...body.pictures);
     // An address that no longer belongs to the account must not be used, so the main one takes over.
     const alias = account.aliases.find((a) => a.address.toLowerCase() === p.from?.toLowerCase());
     const isReply = source && (p.mode === 'reply' || p.mode === 'replyAll');
     return {
       from: { name: alias?.name || account.name, address: alias?.address ?? account.email }, to: p.to, cc: p.cc, bcc: p.bcc, subject: p.subject,
-      html: `<!doctype html><html><body style="font-family:Calibri,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px">${html}</body></html>`, text,
+      html: `<!doctype html><html>${html.includes('class="tbl"') ? '<head><style>.tbl p{margin:0}</style></head>' : ''}<body style="font-family:Calibri,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px">${body.html}</body></html>`, text,
       messageId: extra.messageId ?? `<${randomUUID()}@localhost>`,
       inReplyTo: isReply ? source.message_id : '',
       references: isReply ? [...new Set([...String(source.refs).split(' '), source.message_id].filter(Boolean) as string[])] : [],

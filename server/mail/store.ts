@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type {
-  Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary, Suggestion,
+  Address, AiInfo, Category, FileEntry, Folder, InviteInfo, MessageFull, MessageSummary, SenderList, Suggestion,
 } from '../../shared/types.ts';
 import { marks, type Db, type Row } from '../db.ts';
 import type { FlagUpdate, RemoteFolder, RemoteMessage, SearchTerms } from '../providers/types.ts';
+import { isAutomated } from './automation.ts';
 import { cleanHtml, hasRemoteImages } from './html.ts';
 import { unsubscribeWay, warnings } from './warnings.ts';
 
 const PALETTE = ['#c2410c', '#b45309', '#4d7c0f', '#0f766e', '#0369a1', '#4338ca', '#7e22ce', '#be185d'];
+/** Codes of SQLite that are about the values, not about the database: error in the statement, too big, constraint, mismatch, range. */
+const UNSTORABLE = new Set([1, 18, 19, 20, 25]);
 const MESSAGE_ID = /<[^<>\s]+>/g;
 
 export function aiFromRow(r: Row): AiInfo {
@@ -23,10 +26,23 @@ const suggestion = (r: Row) => ({ id: r.id, messageId: r.message_id, kind: r.kin
 export type MessageQuery = {
   folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai' | 'important'; categoryId?: number;
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
+  /** One half of the inbox. */
+  part?: 'focused' | 'other'; sort?: 'newest' | 'oldest' | 'from' | 'subject';
 };
 
+/**
+ * Whether a message belongs to the less important half of the inbox. What the user decided about the sender counts first,
+ * then the judgement of the AI, then whether it was sent automatically. Everything it needs is on this computer.
+ */
+export const OTHER = `(CASE WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list = 'focused') THEN 0 WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list = 'other') THEN 1
+  WHEN m.flagged THEN 0 ELSE COALESCE((SELECT CASE WHEN ai.priority = 'high' OR ai.status = 'ready' THEN 0 WHEN ai.priority = 'low' THEN 1 END FROM ai WHERE ai.message_id = m.id), m.bulk, 0) END)`;
+const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
+const TYPES: Record<string, string> = { pdf: '%.pdf', word: '%.doc%|%.odt|%.rtf', table: '%.xls%|%.csv|%.ods', slides: '%.ppt%|%.odp', image: '%.png|%.jp%g|%.gif|%.webp|%.heic|%.svg|%.tif%' };
+
 /** Drafts that are not (yet) in the drafts folder; the others are found there. */
-export const UNSEEN_DRAFT = 'NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = d.account_id AND m.remote_id = d.remote_id)';
+export const UNSEEN_DRAFT = `NOT EXISTS (SELECT 1 FROM folders f CROSS JOIN messages m ON m.folder_id = f.id AND m.remote_id = d.remote_id WHERE f.account_id = d.account_id AND f.role = 'drafts')`;
+/** What a line in a list needs. Without the text, which would make long lists slow. */
+const SUMMARY = 'id, account_id, folder_id, thread_id, from_name, from_addr, to_json, subject, date, snippet, seen, flagged, answered, has_attachments, importance, snoozed_until, flag_due';
 
 export class MailStore {
   #db: Db;
@@ -39,7 +55,7 @@ export class MailStore {
       FROM folders f LEFT JOIN folders p ON p.account_id = f.account_id AND p.remote_id = f.parent_remote_id
       LEFT JOIN messages m ON m.folder_id = f.id AND m.snoozed_until IS NULL
       ${accountId ? 'WHERE f.account_id = ?' : ''} GROUP BY f.id ORDER BY f.path COLLATE NOCASE`, ...(accountId ? [accountId] : []));
-    return rows.map((r) => ({ id: r.id, accountId: r.account_id, name: r.name, path: r.path, role: r.role, parentId: r.parent_id, unread: r.unread, total: r.total }));
+    return rows.map((r) => ({ id: r.id, accountId: r.account_id, name: r.name, path: r.path, role: r.role, parentId: r.parent_id, unread: r.unread, total: r.total, favorite: !!r.favorite }));
   }
   folderRow(id: number): Row | undefined { return this.#db.get('SELECT * FROM folders WHERE id = ?', id); }
   folderByRole(accountId: number, role: string): Row | undefined {
@@ -105,19 +121,19 @@ export class MailStore {
       const values = [
         m.from.name, m.from.address, JSON.stringify(m.to), JSON.stringify(m.cc), JSON.stringify(m.bcc), JSON.stringify(m.replyTo),
         m.subject, m.date, snippet, m.text, m.html, Number(m.seen), Number(m.flagged), Number(m.answered), m.importance,
-        Number(visible), m.ics, JSON.stringify(m.headers),
+        Number(visible), m.ics, JSON.stringify(m.headers), Number(isAutomated({ headers: JSON.stringify(m.headers), from_addr: m.from.address })),
       ];
       let id: number;
       if (existing) {
         id = existing.id;
         this.#db.run(`UPDATE messages SET from_name=?, from_addr=?, to_json=?, cc_json=?, bcc_json=?, reply_to_json=?, subject=?, date=?,
-          snippet=?, text=?, html=?, seen=?, flagged=?, answered=?, importance=?, has_attachments=?, ics=?, headers=? WHERE id=?`, ...values, id);
+          snippet=?, text=?, html=?, seen=?, flagged=?, answered=?, importance=?, has_attachments=?, ics=?, headers=?, bulk=? WHERE id=?`, ...values, id);
         this.#db.run('DELETE FROM attachments WHERE message_id = ?', id);
         this.#db.run('DELETE FROM messages_fts WHERE rowid = ?', id);
       } else {
         id = this.#db.run(`INSERT INTO messages (from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, html,
-          seen, flagged, answered, importance, has_attachments, ics, headers, account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id)
-          VALUES (${Array(25).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
+          seen, flagged, answered, importance, has_attachments, ics, headers, bulk, account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id)
+          VALUES (${Array(26).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
       }
       for (const a of m.attachments) {
         this.#db.run('INSERT INTO attachments (message_id, remote_id, filename, content_type, size, inline) VALUES (?, ?, ?, ?, ?, ?)',
@@ -128,6 +144,24 @@ export class MailStore {
       if (m.categories) this.setCategoryNames(id, m.categories);
       return existing ? null : id;
     });
+  }
+
+  /** Like upsert, but a mail that cannot be stored is left out instead of holding up all others. Trouble with the database itself is passed on. */
+  take(accountId: number, folderId: number, m: RemoteMessage): number | null {
+    try { return this.upsert(accountId, folderId, m); }
+    catch (e) {
+      const code = (e as { errcode?: number }).errcode;
+      if (code !== undefined && !UNSTORABLE.has(code & 255)) throw e;
+      this.#db.run('DELETE FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, m.remoteId);
+      console.error('A message could not be stored:', (e as Error).message);
+      return null;
+    }
+  }
+
+  /** Mail from before the inbox was divided. */
+  sortOld() {
+    const rows = this.#db.all('SELECT id, headers, from_addr FROM messages WHERE bulk IS NULL');
+    if (rows.length) this.#db.tx(() => { for (const m of rows) this.#db.run('UPDATE messages SET bulk = ? WHERE id = ?', Number(isAutomated(m)), m.id); });
   }
 
   // ---- categories ----
@@ -161,12 +195,12 @@ export class MailStore {
       from: { name: r.from_name, address: r.from_addr } as Address, to: JSON.parse(r.to_json) as Address[],
       subject: r.subject as string, date: r.date as number, snippet: r.snippet as string,
       seen: !!r.seen, flagged: !!r.flagged, answered: !!r.answered, hasAttachments: !!r.has_attachments,
-      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.#categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null,
+      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.#categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null, flagDue: r.flagged ? r.flag_due as string | null : null,
     };
   }
 
   list(q: MessageQuery): MessageSummary[] {
-    const where: string[] = [], args: (string | number)[] = [];
+    const where: string[] = [], args: (string | number)[] = [], sort = q.sort ?? 'newest';
     const add = (sql: string, ...a: (string | number)[]) => { where.push(sql); args.push(...a); };
     if (q.folderId) add('m.folder_id = ?', q.folderId);
     if (q.view === 'inbox') add(`f.role = 'inbox'`);
@@ -175,6 +209,7 @@ export class MailStore {
     if (q.view === 'important') add(`f.role = 'inbox' AND m.answered = 0 AND m.date > ? AND (m.flagged = 1 OR (m.importance = 'high' AND m.seen = 0)
       OR EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.priority = 'high' AND ai.status NOT IN ('discarded', 'skipped')))`, Date.now() - 14 * 86_400_000);
     if (q.view === 'snoozed') add('m.snoozed_until IS NOT NULL'); else if (!q.q) add('m.snoozed_until IS NULL');
+    if (q.part) add(`${OTHER} = ?`, Number(q.part === 'other'));
     if (q.categoryId) add('EXISTS (SELECT 1 FROM message_categories mc WHERE mc.message_id = m.id AND mc.category_id = ?)', q.categoryId);
     if (q.filter === 'unread') add('m.seen = 0');
     if (q.filter === 'flagged') add('m.flagged = 1');
@@ -183,13 +218,12 @@ export class MailStore {
     if (q.q) for (const c of searchClauses(q.q)) add(c.sql, ...c.args);
     const rows = this.#db.all(`
       WITH hits AS (
-        SELECT m.id, m.date, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
+        SELECT m.id, m.date${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
           COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_count,
           SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
-      ) SELECT m.*, h.thread_count, h.thread_unread FROM (SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY date DESC, id DESC LIMIT ?) h
-        CROSS JOIN messages m ON m.id = h.id ORDER BY h.date DESC, h.id DESC`,
-      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 200));
+      ) SELECT id, thread_count, thread_unread FROM hits WHERE rn = 1 AND date < ? ORDER BY ${ORDER_BY[sort]} LIMIT ?`,
+      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000)).map((h) => ({ ...this.#db.get(`SELECT ${SUMMARY} FROM messages WHERE id = ?`, h.id)!, thread_count: h.thread_count, thread_unread: h.thread_unread }) as Row);
     return rows.map((r) => {
       const ai = this.ai(r.id);
       return {
@@ -224,7 +258,27 @@ export class MailStore {
         .map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, inline: !!a.inline })),
       invite, ai: this.ai(r.id), suggestions: this.#db.all(`SELECT * FROM suggestions WHERE message_id = ? AND state = 'open' ORDER BY id`, r.id).map(suggestion),
       warnings: warnings(r, folder.role, this, this.#db), unsubscribe: folder.role === 'junk' ? null : unsubscribeWay(r), smime: this.smime(r),
+      ignored: !!this.#db.get('SELECT 1 FROM ignored_threads WHERE account_id = ? AND thread_id = ?', r.account_id, r.thread_id), senderLists: this.lists(r.from_addr),
     };
+  }
+  isOther(id: number): boolean { return !!this.#db.get(`SELECT ${OTHER} AS n FROM messages m WHERE m.id = ?`, id)?.n; }
+  /** Lists with this address or its whole domain. */
+  lists(address: string): SenderList[] { return this.#db.all('SELECT DISTINCT list FROM senders WHERE address IN (?, ?)', address, `@${address.split('@').at(-1)}`).map((r) => r.list as SenderList); }
+  /** Flagged messages with a day that has come. */
+  dueFlags(until: string): MessageSummary[] {
+    return this.#db.all(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.flagged = 1 AND m.flag_due <= ? AND f.role IS NOT 'trash' ORDER BY m.flag_due, m.date LIMIT 200`, until)
+      .map((r) => { const ai = this.ai(r.id); return { ...this.#base(r), threadCount: 1, threadUnread: Number(!r.seen), ai: ai && { status: ai.status, priority: ai.priority, summary: ai.summary, topic: ai.topic, confidence: ai.confidence } }; });
+  }
+  /** Attachments of the whole mailbox, newest first. */
+  files(q: { q?: string; type?: string; limit?: number }): FileEntry[] {
+    const where: string[] = [], args: string[] = [], like = `%${(q.q ?? '').trim().replace(/[\\%_]/g, '\\$&')}%`;
+    if (like !== '%%') { where.push(`(a.filename LIKE ? ESCAPE '\\' OR m.subject LIKE ? ESCAPE '\\' OR m.from_name LIKE ? ESCAPE '\\' OR m.from_addr LIKE ? ESCAPE '\\')`); args.push(like, like, like, like); }
+    const type = Object.hasOwn(TYPES, q.type ?? '') ? TYPES[q.type!]!.split('|') : [];
+    if (type.length) { where.push(`(${type.map(() => 'a.filename LIKE ?').join(' OR ')})`); args.push(...type); }
+    return this.#db.all(`SELECT a.*, m.id AS mid, m.from_name, m.from_addr, m.subject, m.date FROM attachments a JOIN messages m ON m.id = a.message_id JOIN folders f ON f.id = m.folder_id
+      WHERE a.inline = 0 AND a.content_type NOT IN ('text/calendar', 'application/pkcs7-signature', 'application/x-pkcs7-signature', 'application/pkcs7-mime') AND (f.role IS NULL OR f.role NOT IN ('trash', 'junk', 'drafts')) ${where.map((w) => `AND ${w}`).join(' ')}
+      ORDER BY m.date DESC, a.id LIMIT ?`, ...args, Math.min(q.limit ?? 100, 500))
+      .map((r) => ({ id: r.id, filename: r.filename, contentType: r.content_type, size: r.size, messageId: r.mid, from: { name: r.from_name, address: r.from_addr }, subject: r.subject, date: r.date }));
   }
   openSuggestions(max: number): (Suggestion & { from: string; subject: string })[] {
     return this.#db.all(`SELECT s.*, m.from_name, m.from_addr, m.subject FROM suggestions s JOIN messages m ON m.id = s.message_id JOIN folders f ON f.id = m.folder_id
@@ -250,6 +304,7 @@ export class MailStore {
       flagged: n(`SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE flagged = 1 AND f.role IS NOT 'trash'`),
       snoozed: n('SELECT COUNT(*) n FROM messages WHERE snoozed_until IS NOT NULL'),
       aiReady: n(`SELECT COUNT(*) n FROM ai JOIN messages m ON m.id = ai.message_id JOIN folders f ON f.id = m.folder_id WHERE ai.status = 'ready' AND f.role IS NOT 'trash'`),
+      other: n(`SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.seen = 0 AND m.snoozed_until IS NULL AND ${OTHER} = 1`),
       outbox: n('SELECT COUNT(*) n FROM outbox'), drafts: n(`SELECT COUNT(*) n FROM drafts d WHERE ${UNSEEN_DRAFT}`),
     };
   }
