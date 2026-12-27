@@ -1,5 +1,6 @@
 import { resolveMx, resolveSrv } from 'node:dns/promises';
 import { msg, t } from '../shared/i18n.ts';
+import { site } from './mail/warnings.ts';
 import type { AccountDefaults } from '../shared/types.ts';
 
 type Found = Omit<AccountDefaults, 'email'>;
@@ -34,6 +35,8 @@ const EXCHANGERS: [RegExp, Found][] = [
   [/posteo\.de$/i, imap('posteo.de', 'posteo.de', 465, '', 'Posteo')],
 ];
 
+const GUESS = msg('The servers are a guess. Please check them against the details of your provider, or choose “Exchange” if the mailbox is on an Exchange server.');
+
 const limit = <T>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p.catch(() => null), new Promise<null>((r) => { setTimeout(r, ms, null).unref(); })]);
 
 /** Reads the autoconfig format used by Thunderbird; only encrypted servers are accepted. */
@@ -52,6 +55,12 @@ export function parseAutoconfig(xml: string, email: string): Found | null {
   return { ...NONE, kind: 'imap', auth: 'password', imapHost: inc.host, imapPort: inc.port, imapSecure: inc.secure, smtpHost: out.host, smtpPort: out.port, smtpSecure: out.secure, username, hint: '', label: '' };
 }
 
+/** Such an answer is not protected: anyone in the same network could name a server of their own. Outside the domain the user has to confirm it (RFC 6186). */
+export function fromSrv(domain: string, i: { name: string; port: number }, s: { name: string; port: number }): Found {
+  const same = [i, s].every((x) => `.${x.name.toLowerCase().replace(/\.$/, '')}`.endsWith(`.${domain}`));
+  return { ...NONE, kind: 'imap', auth: 'password', imapHost: i.name, imapPort: i.port, smtpHost: s.name, smtpPort: s.port, hint: same ? '' : GUESS, label: '', ...(same ? {} : { guessed: true }) };
+}
+
 export async function discover(email: string): Promise<AccountDefaults> {
   const domain = email.split('@')[1]?.trim().toLowerCase() ?? '';
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error(t('Please enter a complete email address.'));
@@ -61,11 +70,11 @@ export async function discover(email: string): Promise<AccountDefaults> {
   for (const [pattern, found] of EXCHANGERS) if (mx.some((h) => pattern.test(h))) return { email, ...found };
   // Only the provider itself and the public directory (which gets just the domain) are asked.
   const xml = await Promise.all([`https://autoconfig.${domain}/mail/config-v1.1.xml`, `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`, `https://autoconfig.thunderbird.net/v1.1/${domain}`]
-    .map((url) => limit(fetch(url, { signal: AbortSignal.timeout(6_000) }).then((r) => (r.ok ? r.text() : null)), 6_500)));
+    .map((url) => limit(fetch(url, { signal: AbortSignal.timeout(6_000) }).then((r) => (r.ok && r.url.startsWith('https:') ? r.text() : null)), 6_500)));
   for (const x of xml) { const found = x && parseAutoconfig(x, email); if (found) return { email, ...found }; }
   const [i, s] = await Promise.all([limit(resolveSrv(`_imaps._tcp.${domain}`), 4_000), limit(resolveSrv(`_submissions._tcp.${domain}`), 4_000)]);
-  if (i?.[0]?.name && s?.[0]?.name) return { email, ...NONE, kind: 'imap', auth: 'password', imapHost: i[0].name, imapPort: i[0].port, smtpHost: s[0].name, smtpPort: s[0].port, hint: '', label: '' };
-  return { email, ...imap(`imap.${domain}`, `smtp.${domain}`, 465, msg('The servers are a guess. Please check them against the details of your provider, or choose “Exchange” if the mailbox is on an Exchange server.')), guessed: true };
+  if (i?.[0]?.name && s?.[0]?.name) return { email, ...fromSrv(domain, i[0], s[0]) };
+  return { email, ...imap(`imap.${domain}`, `smtp.${domain}`, 465, GUESS), guessed: true };
 }
 
 const DAV_HOSTS: [RegExp, string, string][] = [
@@ -77,6 +86,12 @@ const DAV_HOSTS: [RegExp, string, string][] = [
   [/(^|\.)fastmail\.com$/, 'https://caldav.fastmail.com/', 'https://carddav.fastmail.com/'],
   [/(^|\.)yahoo\.com$/, 'https://caldav.calendar.yahoo.com/', 'https://carddav.address.yahoo.com/'],
 ];
+/** Whether a calendar server evidently belongs to the mailbox, so that it may get the same password without being asked. */
+export function belongs(url: string, email: string, imapHost: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const { host, hostname } = new URL(url), mail = imapHost.toLowerCase(), domain = email.split('@')[1]?.toLowerCase();
+  return DAV_HOSTS.some(([re, ...urls]) => re.test(mail) && urls.some((u) => new URL(u).host === host)) || (!!domain && `.${hostname}`.endsWith(`.${domain}`)) || hostname === mail || (mail.split('.').length > 2 && site(hostname) === site(mail));
+}
 /** Where the calendar and address book of an IMAP account probably are. Only a suggestion: the user sees it before a password is sent. */
 export async function discoverDav(email: string, imapHost: string): Promise<{ calendarUrl: string; contactsUrl: string }> {
   const known = DAV_HOSTS.find(([re]) => re.test(imapHost.toLowerCase()));
@@ -84,7 +99,8 @@ export async function discoverDav(email: string, imapHost: string): Promise<{ ca
   const domain = email.split('@')[1] ?? '';
   const at = async (service: string) => {
     const [r] = await limit(resolveSrv(`_${service}._tcp.${domain}`), 4_000) ?? [];
-    return r && /^[a-z0-9.-]+$/i.test(r.name) ? `https://${r.name}${r.port === 443 ? '' : `:${r.port}`}/` : '';
+    const url = r && /^[a-z0-9.-]+$/i.test(r.name) ? `https://${r.name.replace(/\.$/, '')}${r.port === 443 ? '' : `:${r.port}`}/` : '';
+    return belongs(url, email, imapHost) ? url : ''; // the answer is not protected, see above
   };
   const [calendarUrl, contactsUrl] = await Promise.all([at('caldavs'), at('carddavs')]);
   return { calendarUrl, contactsUrl };

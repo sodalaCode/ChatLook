@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { t } from '../../shared/i18n.ts';
@@ -52,6 +52,8 @@ export class ClaudeEngine implements AiEngine {
     this.#dir = dataDir;
     this.#cwd = join(dataDir, 'claude');
     mkdirSync(this.#cwd, { recursive: true });
+    // Left behind if the program was stopped during a request.
+    for (const f of readdirSync(dataDir)) if (/^mcp-[\w-]+\.json$/.test(f)) rmSync(join(dataDir, f), { force: true });
   }
 
   #env(): NodeJS.ProcessEnv {

@@ -10,6 +10,8 @@ import type { MailService } from './service.ts';
 import { canEncryptFor, certificateInfo, openMail, readCertificates, readPkcs12, type Identity } from './smime.ts';
 
 const KEEP = 20;
+/** How far a certificate is trusted. A person's vouches for that person only, even if it calls itself an authority. */
+const SEEN = 0, PERSON = 1, AUTHORITY = 2;
 interface Result { info: SmimeInfo; mime: Buffer; inner: ParsedContent; signer: X509Certificate | null }
 
 /** Own certificates, those of other people, and the mail that needs them. Decrypted content is only kept in memory. */
@@ -19,7 +21,7 @@ export class Certificates {
   constructor(db: Db, box: SecretBox, mail: MailService) { this.#db = db; this.#box = box; this.#mail = mail; }
 
   #own(): Identity[] { return this.#db.all('SELECT * FROM identities ORDER BY id DESC').map((r) => ({ cert: new X509Certificate(r.pem), key: this.#box.open<string>(r.secret), chain: (JSON.parse(r.chain) as string[]).map((p) => new X509Certificate(p)) })); }
-  #others(trusted = false): X509Certificate[] { return this.#db.all(`SELECT pem FROM certificates ${trusted ? 'WHERE trusted = 1' : ''} ORDER BY id DESC`).map((r) => new X509Certificate(r.pem)); }
+  #others(least = SEEN): X509Certificate[] { return this.#db.all('SELECT pem FROM certificates WHERE trusted >= ? ORDER BY id DESC', least).map((r) => new X509Certificate(r.pem)); }
 
   list(): CertificateInfo[] {
     const info = (r: Row, own: boolean): CertificateInfo => { const cert = new X509Certificate(r.pem), i = certificateInfo(cert); return { id: r.id, own, name: i.name, emails: i.emails, issuer: i.issuer, until: i.until, trusted: own || !!r.trusted, encrypts: canEncryptFor(cert) }; };
@@ -32,14 +34,14 @@ export class Certificates {
     this.#db.run('INSERT OR REPLACE INTO identities (pem, chain, secret, fingerprint) VALUES (?, ?, ?, ?)', me.cert.toString(), JSON.stringify(me.chain.map((x) => x.toString())), this.#box.seal(me.key), i.fingerprint);
     this.#opened.clear();
   }
-  #store(cert: X509Certificate, trusted: boolean) {
-    this.#db.run('INSERT INTO certificates (pem, trusted, fingerprint) VALUES (?, ?, ?) ON CONFLICT (fingerprint) DO UPDATE SET trusted = max(trusted, excluded.trusted)', cert.toString(), Number(trusted), certificateInfo(cert).fingerprint);
+  #store(cert: X509Certificate, trusted: number) {
+    this.#db.run('INSERT INTO certificates (pem, trusted, fingerprint) VALUES (?, ?, ?) ON CONFLICT (fingerprint) DO UPDATE SET trusted = max(trusted, excluded.trusted)', cert.toString(), trusted, certificateInfo(cert).fingerprint);
   }
   /** Certificates the user got from someone, or the one of their company's own authority. */
   addOthers(file: Buffer): number {
     const list = readCertificates(file);
     if (!list.length) throw new Error(t('No certificate was found in this file.'));
-    for (const c of list) this.#store(c, true);
+    for (const c of list) this.#store(c, certificateInfo(c).emails.length ? PERSON : AUTHORITY);
     this.#opened.clear();
     return list.length;
   }
@@ -58,10 +60,10 @@ export class Certificates {
   async #open(id: number): Promise<Result> {
     const m = this.#mail.store.row(id);
     if (!m) throw new Error(t('The message no longer exists.'));
-    const opened = openMail(await this.#mail.source(m), m.from_addr, this.#own(), this.#others(true));
+    const opened = openMail(await this.#mail.source(m), m.from_addr, this.#own(), this.#others(AUTHORITY), this.#others(PERSON));
     if (!opened) throw new Error(t('The signature of this message cannot be checked.'));
     const s = opened.signature, inner = await parseMime(opened.content);
-    if (s?.state === 'valid' && s.cert) this.#store(s.cert, false); // so that the user can answer encrypted
+    if (s?.state === 'valid' && s.cert) this.#store(s.cert, SEEN); // so that the user can answer encrypted
     const files = inner.attachments.map((a, index) => ({ index, filename: a.filename, contentType: a.contentType, size: a.size, inline: a.inline })).filter((a) => !a.inline || !inner.html).map(({ inline: _, ...a }) => a);
     return {
       info: {
@@ -76,7 +78,7 @@ export class Certificates {
   async trust(messageId: number) {
     const { signer, info } = await this.open(messageId);
     if (!signer || info.signature?.state !== 'unknown') throw new Error(t('The certificate of the signature is missing.'));
-    this.#store(signer, true);
+    this.#store(signer, PERSON);
     this.#opened.clear();
   }
 

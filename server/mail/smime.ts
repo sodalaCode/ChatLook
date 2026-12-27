@@ -39,10 +39,24 @@ const id = (o: string) => make(Type.OID, asn1.oidToDer(o).getBytes()), int = (n:
 const octets = (b: Buffer) => make(Type.OCTETSTRING, b.toString('latin1')), nil = () => make(Type.NULL, '');
 
 // ---- certificates ----
+const fields = (cert: X509Certificate) => kids(kids(read(cert.raw))[0]);
+function extension(cert: X509Certificate, which: string): Node | null {
+  const all = tagged(fields(cert).slice(6), 3), ext = all && kids(kids(all)[0]).find((e) => oid(kids(e)[0]) === which);
+  return ext ? read(bytes(kids(ext).at(-1)!)) : null;
+}
 function names(cert: X509Certificate): { issuer: Node; serial: Node; keyId: Buffer | null } {
-  const tbs = kids(kids(read(cert.raw))[0]), at = tbs[0]!.tagClass === Class.CONTEXT_SPECIFIC ? 1 : 0, extensions = tagged(tbs.slice(6), 3);
-  const ext = extensions && kids(kids(extensions)[0]).find((e) => oid(kids(e)[0]) === '2.5.29.14');
-  return { serial: tbs[at]!, issuer: tbs[at + 2]!, keyId: ext ? bytes(read(bytes(kids(ext).at(-1)!))) : null };
+  const tbs = fields(cert), at = tbs[0]!.tagClass === Class.CONTEXT_SPECIFIC ? 1 : 0, keyId = extension(cert, '2.5.29.14');
+  return { serial: tbs[at]!, issuer: tbs[at + 2]!, keyId: keyId && bytes(keyId) };
+}
+/** Whether an authority may vouch for these addresses, with so many others between it and the certificate. */
+function allowed(by: X509Certificate, emails: string[], between: number): boolean {
+  const basic = extension(by, '2.5.29.19'), most = basic && kids(basic).find((n) => Number(n.type) === Type.INTEGER);
+  if (most && between > Number.parseInt(bytes(most).toString('hex'), 16)) return false;
+  const limits = extension(by, '2.5.29.30');
+  if (!limits) return true;
+  const list = (n: number) => { const l = tagged(kids(limits), n); return l ? kids(l).map((s) => kids(s)[0]!).filter((s) => Number(s.type) === 1).map((s) => bytes(s).toString('latin1').toLowerCase()) : []; };
+  const [only, never] = [list(0), list(1)], fits = (email: string) => (rule: string) => (rule.includes('@') ? email === rule : rule[0] === '.' ? email.endsWith(rule) : email.endsWith(`@${rule}`));
+  return emails.every((e) => (!only.length || only.some(fits(e))) && !never.some(fits(e)));
 }
 const field = (text: string, key: string) => new RegExp(`^${key}=(.*)$`, 'm').exec(text)?.[1] ?? '';
 export function certificateInfo(cert: X509Certificate) {
@@ -59,16 +73,17 @@ function systemRoots(): X509Certificate[] {
   try { pem = [...pem, ...tls.getCACertificates('system')]; } catch { /* not offered here */ }
   return (roots = [...new Set(pem)].flatMap((p) => { try { return [new X509Certificate(p)]; } catch { return []; } }));
 }
-/** Whether a chain leads from the certificate to one that is trusted. */
-function trusted(leaf: X509Certificate, pool: X509Certificate[], own: X509Certificate[], at: number): boolean {
-  if (own.some((x) => x.fingerprint256 === leaf.fingerprint256)) return true;
-  const use = leaf.keyUsage as string[] | undefined;
-  if (use?.length && !use.includes('1.3.6.1.5.5.7.3.4') && !use.includes('2.5.29.37.0')) return false;
-  let cert = leaf;
-  const issued = (by: X509Certificate) => { try { return by.ca && cert.checkIssued(by) && cert.verify(by.publicKey); } catch { return false; } };
-  for (let depth = 0; depth < 8; depth++) {
+const forMail = (cert: X509Certificate) => { const use = cert.keyUsage as string[] | undefined; return !use?.length || use.includes('1.3.6.1.5.5.7.3.4') || use.includes('2.5.29.37.0'); };
+/** Whether a chain leads from the certificate to one that is trusted. A certificate in `people` vouches for nobody but itself. */
+function trusted(leaf: X509Certificate, pool: X509Certificate[], own: X509Certificate[], people: X509Certificate[], at: number): boolean {
+  if ([...own, ...people].some((x) => x.fingerprint256 === leaf.fingerprint256)) return true;
+  if (!forMail(leaf)) return false;
+  const { emails } = certificateInfo(leaf);
+  let cert = leaf, depth = 0;
+  const issued = (by: X509Certificate) => { try { return by.ca && cert.checkIssued(by) && cert.verify(by.publicKey) && allowed(by, emails, depth); } catch { return false; } };
+  for (; depth < 8; depth++) {
     if ([...own, ...systemRoots()].some((r) => within(r, at) && (r.fingerprint256 === cert.fingerprint256 || issued(r)))) return true;
-    const next = pool.find((p) => p.fingerprint256 !== cert.fingerprint256 && within(p, at) && issued(p));
+    const next = pool.find((p) => p.fingerprint256 !== cert.fingerprint256 && within(p, at) && forMail(p) && issued(p));
     if (!next) return false;
     cert = next;
   }
@@ -113,12 +128,12 @@ function sign(content: Buffer, me: Identity): Buffer {
   return der(seq(id(OID.signed), context(0, [seq(int(1), set(seq(id(OID.sha256), nil())), seq(id(OID.data)), context(0, [me.cert, ...me.chain].map((x) => read(x.raw))), set(signer))])));
 }
 
-function check(signedData: Node[], content: Buffer, sender: string, own: X509Certificate[]): Signature {
+function check(signedData: Node[], content: Buffer, sender: string, own: X509Certificate[], people: X509Certificate[]): Signature {
   const none = { name: '', emails: [], issuer: '', cert: null };
   const pool = certificatesIn(signedData), signer = kids(signedData.at(-1))[0];
   if (!signer) return { ...none, state: 'changed', reason: t('The signature is incomplete.') };
   const parts = kids(signer), attributes = parts[3]!.tagClass === Class.CONTEXT_SPECIFIC ? parts[3] : undefined, [algorithm, value] = parts.slice(attributes ? 4 : 3), who = parts[1]!;
-  const cert = [...pool, ...own].find((x) => {
+  const cert = [...pool, ...own, ...people].find((x) => {
     const n = names(x);
     return who.tagClass === Class.CONTEXT_SPECIFIC ? !!n.keyId?.equals(bytes(who)) : der(n.issuer).equals(der(kids(who)[0]!)) && der(n.serial).equals(der(kids(who)[1]!));
   });
@@ -140,7 +155,7 @@ function check(signedData: Node[], content: Buffer, sender: string, own: X509Cer
   try { good = verifyData(hash, signed, pss ? { key: cert.publicKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_AUTO } : cert.publicKey, bytes(value!)); } catch { /* does not fit the key */ }
   if (!good) return { ...result, state: 'changed', reason: t('The message was changed after signing.') };
   if (!within(cert, at)) return { ...result, state: 'unknown', reason: t('The certificate was not valid at the time of signing.') };
-  if (!trusted(cert, pool, own, at)) return { ...result, state: 'unknown', reason: t('ChatLook does not know who issued the certificate.') };
+  if (!trusted(cert, pool, own, people, at)) return { ...result, state: 'unknown', reason: t('ChatLook does not know who issued the certificate.') };
   if (!info.emails.includes(sender.toLowerCase())) return { ...result, state: 'other', reason: t('The certificate belongs to {email}, not to the sender.', { email: info.emails.join(', ') || info.name }) };
   return { ...result, state: 'valid', reason: '' };
 }
@@ -204,8 +219,8 @@ function signedParts(e: ReturnType<typeof entity>): [Buffer, Buffer] | null {
 }
 
 export interface Opened { encrypted: boolean; signature: Signature | null; /** What was inside, as MIME. */ content: Buffer }
-/** Takes the wrapping off a mail. Returns null if it is not an S/MIME mail. */
-export function openMail(raw: Buffer, sender: string, mine: Identity[], own: X509Certificate[]): Opened | null {
+/** Takes the wrapping off a mail. Returns null if it is not an S/MIME mail. Certificates in `own` are trusted with all they issued, those in `people` only for themselves. */
+export function openMail(raw: Buffer, sender: string, mine: Identity[], own: X509Certificate[], people: X509Certificate[] = []): Opened | null {
   let content = raw, encrypted = false, signature: Signature | null = null, found = false;
   for (let depth = 0; depth < 4; depth++) {
     const e = entity(content), type = e.header('content-type');
@@ -213,7 +228,7 @@ export function openMail(raw: Buffer, sender: string, mine: Identity[], own: X50
       const parts = signedParts(e);
       if (!parts) throw new Error(t('The signature is incomplete.'));
       const crlf = Buffer.from(parts[0].toString('latin1').replace(/\r?\n/g, '\r\n'), 'latin1');
-      signature ??= check(kids(kids(kids(read(parts[1]))[1])[0]), crlf, sender, own);
+      signature ??= check(kids(kids(kids(read(parts[1]))[1])[0]), crlf, sender, own, people);
       content = parts[0];
     } else if (/^application\/(x-)?pkcs7-mime/i.test(type) || /\.p7m$/i.test(parameter(type, 'name'))) {
       const [kind, wrapped] = kids(read(decoded(e))), what = oid(kind), data = kids(kids(wrapped)[0]);
@@ -221,7 +236,7 @@ export function openMail(raw: Buffer, sender: string, mine: Identity[], own: X50
         const inner = kids(data[2])[1];
         if (!inner) throw new Error(t('The signature is incomplete.'));
         content = bytes(kids(inner)[0]!);
-        signature ??= check(data, content, sender, own);
+        signature ??= check(data, content, sender, own, people);
       } else if (what === OID.enveloped || what === OID.authEnveloped) { content = decrypt(data, what === OID.authEnveloped, mine); encrypted = true; } else throw new Error(t('The message is encrypted with a method ChatLook does not support.'));
     } else break;
     found = true;

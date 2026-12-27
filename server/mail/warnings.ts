@@ -1,5 +1,6 @@
 import { domainToUnicode } from 'node:url';
 import { isIP } from 'node:net';
+import sanitizeHtml from 'sanitize-html';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageFull } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
@@ -13,19 +14,20 @@ export function site(host: string): string {
   const parts = host.toLowerCase().replace(/\.$/, '').split('.');
   return parts.slice(parts.length > 2 && parts.at(-1)!.length === 2 && parts.at(-2)!.length <= 3 ? -3 : -2).join('.');
 }
-const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').trim();
 /** Letters of different alphabets in one word pass for a well-known name. */
 const mixed = (host: string) => domainToUnicode(host).split('.').some((l) => /\p{Script=Latin}/u.test(l) && /\p{Script=Cyrillic}|\p{Script=Greek}/u.test(l));
 
 function links(html: string): string[] {
   const out: string[] = [];
-  for (const [, href, inner] of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']?(https?:[^"'\s>]+)["']?[^>]*>([\s\S]{0,500}?)<\/a>/gi)) {
-    let host: string;
-    try { host = new URL(href!.replace(/&amp;/gi, '&')).hostname; } catch { continue; }
-    if (isIP(host.replace(/^\[|\]$/g, '')) || mixed(host)) { out.push(t('A link leads to an address that hides its owner: {address}', { address: host })); continue; }
-    const shown = /^(?:https?:\/\/)?((?:[\p{L}\d-]+\.)+[a-z]{2,})(?:[/?#:]\S*)?$/iu.exec(plain(inner!))?.[1];
+  const look = (href: string, text: string) => {
+    if (!/^\s*https?:/i.test(href) || !URL.canParse(href)) return;
+    const host = new URL(href).hostname;
+    if (isIP(host.replace(/^\[|\]$/g, '')) || mixed(host)) { out.push(t('A link leads to an address that hides its owner: {address}', { address: host })); return; }
+    const shown = text.length < 2_000 ? /^(?:https?:\/\/)?((?:[\p{L}\d-]+\.)+[a-z]{2,})(?:[/?#:]\S*)?$/iu.exec(text)?.[1] : null;
     if (shown && site(shown) !== site(host)) out.push(t('A link shows {shown}, but leads to {address}.', { shown, address: host }));
-  }
+  };
+  // A real parser instead of a pattern: it cannot be tricked by odd spelling and does not take longer for crafted mail.
+  if (/<a\b/i.test(html)) sanitizeHtml(html, { allowedTags: ['a'], allowedAttributes: { a: ['href'] }, exclusiveFilter: (f) => { if (f.tag === 'a' && out.length < 5) look(f.attribs.href ?? '', f.text.trim()); return false; } });
   return out;
 }
 
@@ -36,7 +38,7 @@ export function warnings(m: Row, role: string | null, store: MailStore, db: Db):
   const auth = headers['authentication-results'] ?? '', list = !!headers['list-unsubscribe'] && !/\bdmarc\s*=\s*fail/i.test(auth);
   if (/\bdmarc\s*=\s*fail/i.test(auth)) out.push(t('Your mail server could not confirm that this message really comes from {domain}.', { domain }));
   if (mixed(domain)) out.push(t('The address of the sender mixes letters of different alphabets: {address}', { address }));
-  const inName = /[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})/i.exec(m.from_name);
+  const inName = /[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})/i.exec(String(m.from_name).slice(0, 300));
   if (inName && site(inName[1]!) !== site(domain)) out.push(t('The name of the sender shows {shown}, but the message comes from {address}.', { shown: inName[0], address }));
   if (!list && !store.knows(address)) {
     const name = String(m.from_name).trim();

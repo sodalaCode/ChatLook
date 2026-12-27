@@ -1,3 +1,4 @@
+import { chmodSync, closeSync, openSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 import { t } from '../shared/i18n.ts';
@@ -154,6 +155,11 @@ export class Db {
   #depth = 0;
 
   constructor(file: string) {
+    if (file !== ':memory:') {
+      // All mail is in here, and the folder may be one that other users of the computer can open.
+      closeSync(openSync(file, 'a', 0o600));
+      for (const f of [file, `${file}-wal`, `${file}-shm`]) { try { chmodSync(f, 0o600); } catch { /* not there, or a file system without permissions */ } }
+    }
     this.raw = new DatabaseSync(file);
     this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA recursive_triggers = ON;');
     const { user_version } = this.get('PRAGMA user_version')!;

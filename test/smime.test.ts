@@ -51,6 +51,26 @@ test('S/MIME: only suitable certificates vouch for a sender', async () => {
   assert.equal(state(certificate('anna@company.test')), 'unknown');
 });
 
+test('S/MIME: trusting a person is not trusting an authority, and authorities keep to their limits', async () => {
+  const mime = await buildMime(mail), sent = (by: ReturnType<typeof certificate>) => protectMail(mime, { sign: readPkcs12(certificate('anna@company.test', by).p12('x'), 'x') });
+  const state = (raw: Buffer, own: X509Certificate[], people: X509Certificate[] = []) => openMail(raw, 'anna@company.test', [], own, people)!.signature!.state;
+  // Tools like "openssl req -x509" make a personal certificate that may issue others.
+  const eve = certificate('Eve', undefined, { ca: true, address: 'eve@company.test' });
+  assert.equal(state(sent(eve), roots, [x(eve)]), 'unknown');
+  const own = protectMail(mime, { sign: readPkcs12(eve.p12('x'), 'x') });
+  assert.equal(openMail(own, 'eve@company.test', [], roots, [x(eve)])!.signature!.state, 'valid');
+
+  const between = (more: object, by = ca) => certificate('Department', by, { ca: true, ...more });
+  assert.equal(state(sent(between({})), roots), 'valid');
+  assert.equal(state(sent(between({ use: 'serverAuth' })), roots), 'unknown', 'an authority for websites only');
+  assert.equal(state(sent(between({ only: 'company.test' })), roots), 'valid');
+  assert.equal(state(sent(between({ only: '.company.test' })), roots), 'unknown', 'only for hosts below');
+  assert.equal(state(sent(between({ only: 'other.test' })), roots), 'unknown');
+  const strict = certificate('Strict CA', undefined, { ca: true, most: 0 });
+  assert.equal(state(sent(strict), [x(strict)]), 'valid');
+  assert.equal(state(sent(between({}, strict)), [x(strict)]), 'unknown', 'no further authorities below');
+});
+
 test('S/MIME: signed and encrypted, readable for both sides only', async () => {
   const secret = protectMail(await buildMime(mail), { sign: me, encrypt: [me.cert, you.cert] });
   assert.doesNotMatch(secret.toString('latin1'), /Preise|text\/csv|multipart/);

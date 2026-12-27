@@ -4,8 +4,13 @@ import { generateKeyPairSync } from 'node:crypto';
 
 const { pki } = forge;
 let serial = 1;
+/** Name constraints: only addresses in this domain. */
+const only = (domain: string) => {
+  const { asn1 } = forge, { UNIVERSAL, CONTEXT_SPECIFIC } = asn1.Class, node = (cls: number, type: number, v: unknown) => asn1.create(cls as never, type as never, typeof v !== 'string', v as never);
+  return asn1.toDer(node(UNIVERSAL, asn1.Type.SEQUENCE, [node(CONTEXT_SPECIFIC, 0, [node(UNIVERSAL, asn1.Type.SEQUENCE, [node(CONTEXT_SPECIFIC, 1, domain)])])])).getBytes();
+};
 export interface TestCert { cert: forge.pki.Certificate; key: forge.pki.rsa.PrivateKey; pem: string; keyPem: string; p12(password: string, algorithm?: '3des' | 'aes256'): Buffer }
-export function certificate(email: string, issuer?: TestCert, more: { ca?: boolean; from?: Date; until?: Date; use?: 'emailProtection' | 'serverAuth' } = {}): TestCert {
+export function certificate(email: string, issuer?: TestCert, more: { ca?: boolean; from?: Date; until?: Date; use?: 'emailProtection' | 'serverAuth'; /** For authorities. */ most?: number; only?: string; address?: string } = {}): TestCert {
   const pair = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs1', format: 'pem' } });
   const key = pki.privateKeyFromPem(pair.privateKey), cert = pki.createCertificate();
   cert.publicKey = pki.publicKeyFromPem(pair.publicKey);
@@ -15,7 +20,11 @@ export function certificate(email: string, issuer?: TestCert, more: { ca?: boole
   const name = [{ name: 'commonName', value: more.ca ? email : email.split('@')[0]! }, { name: 'organizationName', value: 'Test Trust' }];
   cert.setSubject(name);
   cert.setIssuer(issuer ? issuer.cert.subject.attributes : name);
-  cert.setExtensions(more.ca ? [{ name: 'basicConstraints', cA: true, critical: true }, { name: 'keyUsage', keyCertSign: true, critical: true }, { name: 'subjectKeyIdentifier' }]
+  cert.setExtensions(more.ca ? [
+    { name: 'basicConstraints', cA: true, critical: true, ...(more.most !== undefined && { pathLenConstraint: more.most }) }, { name: 'keyUsage', keyCertSign: true, digitalSignature: true, critical: true }, { name: 'subjectKeyIdentifier' },
+    ...(more.use ? [{ name: 'extKeyUsage', [more.use]: true }] : []), ...(more.address ? [{ name: 'subjectAltName', altNames: [{ type: 1, value: more.address }] }] : []),
+    ...(more.only ? [{ id: '2.5.29.30', critical: true, value: only(more.only) }] : []),
+  ]
     : [{ name: 'basicConstraints', cA: false }, { name: 'extKeyUsage', [more.use ?? 'emailProtection']: true }, { name: 'subjectAltName', altNames: [{ type: 1, value: email }] }, { name: 'subjectKeyIdentifier' }]);
   cert.sign(issuer?.key ?? key, forge.md.sha256.create());
   return {

@@ -21,8 +21,9 @@ export function cleanHtml(html: string): string {
   });
 }
 
+/** Two simple questions instead of one pattern across the tag: that takes far too long for a crafted mail. */
 export const hasRemoteImages = (html: string) =>
-  /<img[^>]+src\s*=\s*["']?https?:|\bbackground\s*=\s*["']?https?:|url\(\s*["']?https?:/i.test(html);
+  (/<img\b/i.test(html) && /\bsrc\s*=\s*["']?https?:/i.test(html)) || /\bbackground\s*=\s*["']?https?:|url\(\s*["']?https?:/i.test(html);
 
 export const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -32,13 +33,30 @@ export function textToHtml(text: string): string {
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+/** Removes everything from one mark to the other. As a single pattern this takes quadratic time if the end is missing. */
+export function dropBetween(html: string, open: RegExp, close: RegExp): string {
+  const from = new RegExp(open, 'gi'), to = new RegExp(close, 'gi');
+  let out = '', at = 0;
+  for (let hit = from.exec(html); hit; hit = from.exec(html)) {
+    to.lastIndex = from.lastIndex;
+    if (!to.exec(html)) break;
+    out += html.slice(at, hit.index);
+    at = from.lastIndex = to.lastIndex;
+  }
+  return out + html.slice(at);
+}
+export const dropElements = (html: string, names: string[]) => names.reduce((s, n) => dropBetween(s, new RegExp(`<${n}\\b`), new RegExp(`</${n}\\s*>`)), html);
+/** Replaces tags. What follows the last ">" cannot contain one, and looking there takes quadratic time. */
+export function replaceTag(html: string, tag: RegExp, by: string): string {
+  const end = html.lastIndexOf('>') + 1;
+  return html.slice(0, end).replace(tag, by) + html.slice(end);
+}
+
 /** Small HTML to text conversion for bodies the user typed in the editor. */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, '')
-    .replace(/\r?\n/g, ' ')
-    .replace(/<br\s*\/?>/gi, '\n').replace(/<li[^>]*>/gi, '\n- ').replace(/<\/(p|div|h[1-6]|tr|ul|ol|blockquote)>/gi, '\n')
-    .replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
+  const lines = replaceTag(dropElements(html, ['style', 'script', 'head']).replace(/\r?\n/g, ' ').replace(/<br\s{0,20}\/?>/gi, '\n'), /<li[^>]*>/gi, '\n- ')
+    .replace(/<\/(p|div|h[1-6]|tr|ul|ol|blockquote)>/gi, '\n');
+  return replaceTag(lines, /<[^>]+>/g, '')
     .replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e: string) => {
       if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
       const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);

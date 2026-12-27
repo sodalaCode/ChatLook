@@ -13,7 +13,7 @@ import type { Suggestions } from './ai/suggestions.ts';
 import type { DayView } from './ai/today.ts';
 import type { CalendarService } from './calendar/service.ts';
 import type { Db } from './db.ts';
-import { discover, discoverDav } from './discovery.ts';
+import { belongs, discover, discoverDav } from './discovery.ts';
 import type { EventBus } from './events.ts';
 import type { Automation } from './mail/automation.ts';
 import type { Certificates } from './mail/certificates.ts';
@@ -302,11 +302,11 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/accounts/:id/dav', async (req) => { const a = mail.account(params.parse(req.params).id); return a.dav ?? { username: '', ...await discoverDav(a.email, a.imapHost) }; });
   app.put('/api/accounts/:id/dav', async (req) => {
     const b = z.object({ calendarUrl: line, contactsUrl: line, username: line, password: line.nullable() }).parse(req.body), accountId = params.parse(req.params).id;
-    const calendarUrl = b.calendarUrl.trim(), contactsUrl = b.contactsUrl.trim(), old = mail.account(accountId).dav;
+    const calendarUrl = b.calendarUrl.trim(), contactsUrl = b.contactsUrl.trim(), { dav: old, email, imapHost } = mail.account(accountId);
     const host = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
     // As with mail: a stored password only goes to another server if the user enters it again.
     const known = [old?.calendarUrl, old?.contactsUrl].map((u) => host(u ?? ''));
-    if (old && !b.password && [calendarUrl, contactsUrl].some((u) => u && !known.includes(host(u)))) throw new Error(t('Please enter the password again for a different server.'));
+    if (!b.password && [calendarUrl, contactsUrl].some((u) => u && !known.includes(host(u)) && (old || !belongs(u, email, imapHost)))) throw new Error(t('Please enter the password again for a different server.'));
     await mail.saveDav(accountId, calendarUrl || contactsUrl ? { calendarUrl, contactsUrl, username: b.username.trim() } : null, b.password || null);
     return ok;
   });
