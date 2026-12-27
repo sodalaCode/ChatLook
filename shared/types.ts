@@ -1,0 +1,213 @@
+// Types shared between server and web UI. This file is the API contract.
+
+export type AccountKind = 'imap' | 'graph' | 'ews' | 'demo';
+export type AuthKind = 'password' | 'microsoft' | 'google' | 'none';
+export type FolderRole = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive' | 'outbox' | null;
+
+export interface Address { name: string; address: string }
+
+/** What a provider can do on the server side. Everything else is emulated locally. */
+export interface Capabilities {
+  calendar: boolean;
+  contacts: boolean;
+  tasks: boolean;
+  /** Out-of-office replies are sent by the server, even while the app is closed. */
+  autoReply: boolean;
+  /** Categories roam with the mailbox. */
+  categories: boolean;
+}
+
+export interface Account {
+  id: number;
+  kind: AccountKind;
+  auth: AuthKind;
+  email: string;
+  name: string;
+  signature: string; // HTML
+  imapHost: string; imapPort: number; imapSecure: boolean;
+  smtpHost: string; smtpPort: number; smtpSecure: boolean;
+  ewsUrl: string;
+  username: string;
+  state: 'connecting' | 'online' | 'offline' | 'auth-error';
+  error: string | null;
+  capabilities: Capabilities;
+}
+
+export interface Folder {
+  id: number; accountId: number; name: string; path: string; role: FolderRole;
+  parentId: number | null; unread: number; total: number;
+}
+
+export interface Category { id: number; name: string; color: string }
+
+export interface AttachmentInfo {
+  id: number; filename: string; contentType: string; size: number; inline: boolean;
+}
+
+export type AiStatus =
+  | 'queued' | 'triaging' | 'drafting'
+  | 'ready'        // draft available
+  | 'not-needed'   // triaged, no reply expected
+  | 'skipped'      // never sent to OpenAI (excluded sender, bulk mail, limit reached)
+  | 'discarded' | 'error';
+
+export interface AiSource { kind: 'file' | 'mcp'; title: string; snippet: string; score: number | null }
+
+export interface AiInfo {
+  status: AiStatus;
+  priority: 'high' | 'normal' | 'low' | null;
+  topic: string | null;
+  summary: string | null;
+  reason: string | null;
+  draft: string | null; // plain text
+  confidence: 'high' | 'medium' | 'low' | null;
+  openQuestions: string[];
+  sources: AiSource[];
+  model: string | null;
+  error: string | null;
+  isExample: boolean;
+  updatedAt: number;
+}
+
+export interface MessageSummary {
+  id: number; accountId: number; folderId: number; threadId: string;
+  from: Address; to: Address[]; subject: string; date: number; snippet: string;
+  seen: boolean; flagged: boolean; answered: boolean; hasAttachments: boolean;
+  importance: 'high' | 'normal' | 'low';
+  categoryIds: number[]; snoozedUntil: number | null;
+  /** Number of messages in the conversation, within the listed scope. */
+  threadCount: number; threadUnread: number;
+  ai: Pick<AiInfo, 'status' | 'priority' | 'summary' | 'topic' | 'confidence'> | null;
+}
+
+export interface InviteInfo {
+  method: string; uid: string; title: string; start: number; end: number; allDay: boolean;
+  location: string; organizer: Address | null; recurring: boolean; myStatus: AttendeeStatus | null;
+}
+
+export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threadUnread' | 'ai'> {
+  cc: Address[]; bcc: Address[]; replyTo: Address[]; folderRole: FolderRole; folderName: string;
+  html: string | null; text: string; hasRemoteImages: boolean;
+  attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null;
+}
+
+export type ComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
+
+export interface OutgoingAttachment { filename: string; contentType: string; contentBase64: string }
+
+export interface ComposePayload {
+  accountId: number;
+  mode: ComposeMode;
+  to: Address[]; cc: Address[]; bcc: Address[];
+  subject: string;
+  html: string;                 // user-written body incl. signature, without the quote
+  relatedMessageId: number | null;
+  includeQuote: boolean;
+  /** Attachment ids of the related message to carry over when forwarding. */
+  forwardAttachmentIds: number[];
+  attachments: OutgoingAttachment[];
+  importance: 'high' | 'normal' | 'low';
+  requestReadReceipt: boolean;
+}
+
+export interface LocalDraft { id: number; updatedAt: number; payload: ComposePayload }
+
+export interface OutboxItem {
+  id: number; sendAt: number; status: 'queued' | 'sending' | 'failed' | 'uncertain';
+  error: string | null; subject: string; to: Address[];
+}
+
+export type AttendeeStatus = 'accepted' | 'tentative' | 'declined' | 'needs-action';
+export interface Attendee { name: string; address: string; status: AttendeeStatus }
+
+/** One concrete occurrence, ready to be placed on the calendar grid. */
+export interface CalendarOccurrence {
+  key: string; eventId: number; accountId: number | null;
+  title: string; location: string; description: string;
+  start: number; end: number; // epoch ms; all-day: UTC midnights, end exclusive
+  allDay: boolean; recurring: boolean; rrule: string | null; tz: string;
+  reminderMinutes: number | null; showAs: 'busy' | 'free' | 'tentative' | 'oof';
+  organizer: Address | null; attendees: Attendee[]; isOrganizer: boolean; myStatus: AttendeeStatus | null;
+}
+
+export interface EventInput {
+  accountId: number | null; // null: local calendar
+  title: string; location: string; description: string;
+  /** Wall clock in `tz`: "2026-12-27T10:00". All-day: "2026-12-27", end exclusive. */
+  start: string; end: string; tz: string; allDay: boolean;
+  /** RFC 5545 RRULE value without the "RRULE:" prefix. */
+  rrule: string | null;
+  reminderMinutes: number | null;
+  showAs: 'busy' | 'free' | 'tentative' | 'oof';
+  attendees: Address[];
+}
+export type EventScope = 'occurrence' | 'series';
+
+export interface ContactInput {
+  accountId: number | null;
+  name: string; email: string; phone: string; company: string; jobTitle: string; address: string; notes: string;
+}
+export interface Contact extends ContactInput { id: number }
+
+export interface TaskInput {
+  accountId: number | null;
+  title: string; notes: string; due: string | null; // YYYY-MM-DD
+  priority: 'high' | 'normal' | 'low'; done: boolean; messageId: number | null;
+}
+export interface Task extends TaskInput { id: number; createdAt: number }
+
+export interface AutoReply {
+  enabled: boolean; from: number | null; until: number | null; text: string;
+}
+
+export interface RuleCondition {
+  field: 'from' | 'to' | 'subject' | 'body' | 'attachment'; value: string;
+}
+export interface RuleAction {
+  type: 'move' | 'category' | 'markRead' | 'flag' | 'delete' | 'noAi'; value: string;
+}
+export interface Rule {
+  id: number; name: string; enabled: boolean; match: 'all' | 'any';
+  conditions: RuleCondition[]; actions: RuleAction[]; stop: boolean;
+}
+
+export interface McpServer {
+  id: string; label: string; url: string; enabled: boolean; hasToken: boolean;
+  /** Empty: every tool the server marks as read-only. */
+  allowedTools: string[];
+}
+
+export interface Settings {
+  aiEnabled: boolean;
+  hasApiKey: boolean;
+  aiAuto: boolean;                 // draft on arrival; otherwise only on click
+  triageModel: string; draftModel: string;
+  vectorStoreIds: string[];
+  mcpServers: McpServer[];
+  aiAboutMe: string;               // role, company …
+  aiStyle: string;                 // tone and rules
+  aiExcluded: string[];            // addresses or @domains never sent to OpenAI
+  aiCalendarContext: boolean;      // share busy times (no titles)
+  aiDailyLimit: number;
+  undoSeconds: number;
+  syncDays: number;
+  loadRemoteImages: boolean;
+  theme: 'system' | 'light' | 'dark';
+  microsoftClientId: string; microsoftTenant: string;
+  googleClientId: string; hasGoogleClientSecret: boolean;
+}
+
+export interface Bootstrap {
+  accounts: Account[]; folders: Folder[]; categories: Category[]; settings: Settings;
+  counts: { flagged: number; snoozed: number; aiReady: number; outbox: number; drafts: number };
+  demo: boolean; version: string;
+}
+
+export interface VectorStoreInfo { id: string; name: string; files: number; bytes: number; status: string }
+export interface VectorFileInfo { id: string; name: string; bytes: number; status: string; error: string | null }
+
+export type ServerEvent =
+  | { type: 'mail' } | { type: 'accounts' } | { type: 'outbox' } | { type: 'calendar' }
+  | { type: 'contacts' } | { type: 'tasks' } | { type: 'settings' }
+  | { type: 'ai'; messageId: number }
+  | { type: 'notify'; kind: 'mail' | 'reminder' | 'snooze' | 'error' | 'ai'; title: string; body: string; messageId?: number };

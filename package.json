@@ -1,0 +1,48 @@
+{
+  "name": "chatlook",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "E-Mail, Kalender, Kontakte und Aufgaben – mit ChatGPT-Antwortentwürfen, bevor du die Mail öffnest.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web \"node --watch server/index.ts\" \"vite\"",
+    "build": "vite build",
+    "start": "node server/index.ts",
+    "demo": "vite build && node server/index.ts --demo",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "ical.js": "^2.2.1",
+    "imapflow": "^2.15.2",
+    "mailparser": "^3.15.15",
+    "nodemailer": "^11.4.1",
+    "openai": "^7.82.1",
+    "sanitize-html": "^2.19.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.108.11",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/sanitize-html": "^2.16.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
