@@ -46,11 +46,12 @@ export async function smaller<F extends { filename: string; contentType: string;
   if (!heavy(f)) return f;
   const img = document.createElement('img');
   img.src = `data:${f.contentType};base64,${f.contentBase64}`;
-  await img.decode();
-  const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight)), canvas = Object.assign(document.createElement('canvas'), { width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale) });
+  // A damaged one goes along as it is and does not hold up the others.
+  if (!await img.decode().then(() => true, () => false)) return f;
+  const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight)), canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(img.naturalWidth * scale)), height: Math.max(1, Math.round(img.naturalHeight * scale)) });
   canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const contentBase64 = canvas.toDataURL(f.contentType, 0.85).split(',')[1]!;
-  return contentBase64.length < f.contentBase64.length * 0.9 ? { ...f, contentBase64 } : f;
+  const contentBase64 = canvas.toDataURL(f.contentType, 0.85).split(',')[1];
+  return contentBase64 && contentBase64.length < f.contentBase64.length * 0.9 ? { ...f, contentBase64 } : f;
 }
 /** More than 1 MB, and of a kind that can be written again. */
 export const heavy = (f: { contentType: string; contentBase64: string }) => /^image\/(jpeg|png|webp)$/.test(f.contentType) && f.contentBase64.length > 1_400_000;
