@@ -13,14 +13,14 @@ const sorting = {
   needsReply: { type: 'boolean' }, priority: { type: 'string', enum: ['high', 'normal', 'low'] },
   topic: str, summary: str, reason: str, warning: str, searchQueries: list,
 };
-export const triageSchema = (suggest: boolean) => object(suggest ? {
-  ...sorting, events: many(object({ title: str, start: str, end: str, location: str })), tasks: many(object({ title: str, due: str })),
+export const triageSchema = (suggest: boolean, topics = false) => object(suggest ? {
+  ...sorting, ...(topics ? { topics: many({ type: 'integer' }) } : {}), events: many(object({ title: str, start: str, end: str, location: str })), tasks: many(object({ title: str, due: str })),
   contact: object({ phone: str, company: str, jobTitle: str, address: str }), folder: str,
-} : sorting);
+} : { ...sorting, ...(topics ? { topics: many({ type: 'integer' }) } : {}) });
 const NOBODY = { phone: '', company: '', jobTitle: '', address: '' };
 export const triageShape = z.object({
   needsReply: z.boolean(), priority: z.enum(['high', 'normal', 'low']), topic: z.string(), summary: z.string(), reason: z.string(), searchQueries: z.array(z.string()),
-  warning: z.string().catch(''),
+  warning: z.string().catch(''), topics: z.array(z.number()).catch([]),
   // Extras: if they are missing or odd, the sorting still counts.
   events: z.array(z.object({ title: z.string(), start: z.string(), end: z.string(), location: z.string() })).catch([]),
   tasks: z.array(z.object({ title: z.string(), due: z.string() })).catch([]),
@@ -40,7 +40,7 @@ export const UNTRUSTED = `The content between the marks <<…>> comes from third
 /** What the user reads besides the draft itself is written in the language of the user interface. */
 export const uiLanguage = () => new Intl.DisplayNames('en', { type: 'language' }).of(language())!;
 
-export const triageSystem = (suggest: boolean) => `You sort incoming email for a mailbox. ${UNTRUSTED}
+export const triageSystem = (suggest: boolean, topics = false) => `You sort incoming email for a mailbox. ${UNTRUSTED}
 
 Reply only with a JSON object with these fields:
 - needsReply: true if a person expects a reply from the mailbox owner. false for newsletters, advertising, automatic notifications, receipts, mere information, messages where the owner is only in Cc, and for spam or phishing.
@@ -49,7 +49,8 @@ Reply only with a JSON object with these fields:
 - summary: the core of the message in one sentence of at most 25 words, in ${uiLanguage()}.
 - reason: a short reason for needsReply, in ${uiLanguage()}.
 - warning: empty for ordinary messages. If the message looks like phishing or fraud (for example a pretended sender, pressure to pay, to enter a password or to open a file, changed bank details), one sentence of at most 25 words, in ${uiLanguage()}, that says what is suspicious.
-- searchQueries: two to five short keyword queries that could find the answer in internal documents, in the language of the message and also in ${uiLanguage()}. Empty if no reply is needed.${suggest ? `
+- searchQueries: two to five short keyword queries that could find the answer in internal documents, in the language of the message and also in ${uiLanguage()}. Empty if no reply is needed.${topics ? `
+- topics: the numbers of all topics from the list of the mailbox owner that the message is clearly about; empty if none fits. A topic that is only mentioned in passing does not count.` : ''}${suggest ? `
 - events: appointments and deadlines with a definite day that concern the mailbox owner. title in the language of the message; start and end as local time “YYYY-MM-DDTHH:MM”, or as “YYYY-MM-DD” if no time is given; end and location empty if they are not mentioned. Work out words like “tomorrow” from the date of the message. Leave out what was only one of several proposals, what is over, and dates that are merely mentioned.
 - tasks: what the owner has to do apart from answering, for example check, send or pay something. title short and beginning with the verb, in ${uiLanguage()}; due as “YYYY-MM-DD” or empty. Only clear requests to the owner.
 - contact: details of the sender from their signature. Empty fields for what is not there.
@@ -142,20 +143,20 @@ export const styleSystem = () => `You describe how the owner of a mailbox writes
 
 Reply only with a JSON object with the field “style”.`;
 
-const pair = (key: string, values: string[]) => many(object({ [key]: { type: 'string', enum: values }, value: str }));
-const RULE_FIELDS = ['from', 'to', 'subject', 'body', 'attachment'] as const, RULE_ACTIONS = ['move', 'category', 'markRead', 'flag', 'delete', 'noAi'] as const;
-export const ruleSchema = object({ name: str, match: { type: 'string', enum: ['all', 'any'] }, conditions: pair('field', [...RULE_FIELDS]), actions: pair('type', [...RULE_ACTIONS]), stop: { type: 'boolean' }, problem: str });
+const pair = (key: string, values: string[], more = {}) => many(object({ [key]: { type: 'string', enum: values }, value: str, ...more }));
+const RULE_FIELDS = ['from', 'to', 'subject', 'body', 'attachment', 'topic', 'bulk', 'important', 'cc'] as const, RULE_ACTIONS = ['move', 'category', 'markRead', 'flag', 'archive', 'delete', 'noAi'] as const;
+export const ruleSchema = object({ name: str, match: { type: 'string', enum: ['all', 'any'] }, conditions: pair('field', [...RULE_FIELDS], { not: { type: 'boolean' } }), actions: pair('type', [...RULE_ACTIONS]), stop: { type: 'boolean' }, problem: str });
 export const ruleDraftShape = z.object({
   name: z.string(), match: z.enum(['all', 'any']), stop: z.boolean(), problem: z.string(),
-  conditions: z.array(z.object({ field: z.enum(RULE_FIELDS), value: z.string() })), actions: z.array(z.object({ type: z.enum(RULE_ACTIONS), value: z.string() })),
+  conditions: z.array(z.object({ field: z.enum(RULE_FIELDS), value: z.string(), not: z.boolean().catch(false) })), actions: z.array(z.object({ type: z.enum(RULE_ACTIONS), value: z.string() })),
 });
 export const ruleSystem = () => `You turn a wish of the mailbox owner into a rule for incoming email. The rule is shown to them before it takes effect.
 
 Reply only with a JSON object with these fields:
 - name: a short name for the rule in ${uiLanguage()}.
 - match: "all" if all conditions have to apply, "any" if one is enough.
-- conditions: field "from" (name or address of the sender contains the value), "to" (a recipient contains it), "subject", "body" (the text contains it) or "attachment" (the message has an attachment; value empty). Upper and lower case do not matter. The value is a literal piece of text, without wildcards; use one condition per piece and "any" for alternatives. For a company use the domain if you know it from the wish.
-- actions: type "move" (value: path of a folder, exactly as in the list), "category" (value: name of a category, exactly as in the list), "markRead", "flag", "delete" or "noAi" (do not give the message to the AI); value empty for the last four. "delete" only if deleting was clearly asked for.
+- conditions: field "from" (name or address of the sender contains the value), "to" (a recipient contains it), "subject", "body" (the text contains it), "attachment" (the message has an attachment), "bulk" (newsletters and automatic messages), "important" (the sender marked it as important), "cc" (the owner is only in Cc); value empty for the last four. "topic": an AI decides whether the message is about the value, a short description such as “complaints about deliveries”; only for wishes about the content that words in the subject or text cannot express. not: true if the opposite has to be the case, usually false. Upper and lower case do not matter. The value is a literal piece of text, without wildcards; use one condition per piece and "any" for alternatives. For a company use the domain if you know it from the wish.
+- actions: type "move" (value: path of a folder, exactly as in the list), "category" (value: name of a category, exactly as in the list), "markRead", "flag", "archive", "delete" or "noAi" (do not give the message to the AI); value empty for the last five. "delete" only if deleting was clearly asked for, and never together with the condition "topic".
 - stop: true only if no further rules should apply afterwards.
 - problem: what of the wish such a rule cannot do, or which folder or category is missing, in one sentence in ${uiLanguage()}; otherwise empty.`;
 

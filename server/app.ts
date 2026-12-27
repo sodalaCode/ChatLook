@@ -22,6 +22,9 @@ import { Planner } from './ai/planning.ts';
 import { Suggestions } from './ai/suggestions.ts';
 import { DayView } from './ai/today.ts';
 import type { FeedOptions } from './calendar/feed.ts';
+import { Reading } from './ai/reading.ts';
+import { Topics } from './ai/topics.ts';
+import { Writing } from './ai/writing.ts';
 import { CalendarService } from './calendar/service.ts';
 import { Db } from './db.ts';
 import { fillDemo } from './demo.ts';
@@ -33,6 +36,7 @@ import { Outbox } from './mail/outbox.ts';
 import { MailService } from './mail/service.ts';
 import { MailStore } from './mail/store.ts';
 import { MailTools } from './mail/tools.ts';
+import { isQuiet } from './mail/quiet.ts';
 import { Pim } from './pim.ts';
 import { registerRoutes } from './routes.ts';
 import { SecretBox } from './secrets.ts';
@@ -99,6 +103,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const day = new DayView(db, mail, calendar, pim, settings, followUps, mailbox, ai);
   const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
   const helper = new Helper(db, mail, settings, ai);
+  const reading = new Reading(db, mail, settings, ai, files, mailbox), writing = new Writing(mail, settings, ai), topics = new Topics(db, mail, settings, ai);
+  automation.topics = (m, list) => topics.judge(m, list);
+  ai.topics = { wanted: () => automation.wantedTopics(), found: async (id, list, hits) => { topics.remember(id, list, hits); await automation.recognized(id, hits); } };
   const certificates = new Certificates(db, box, mail);
   if (opts.feeds) calendar.feeds = opts.feeds;
   calendar.birthdays = () => settings.get().showBirthdays;
@@ -120,7 +127,9 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     ai.enqueueArrived(ids.filter((i) => !noAi.has(i)));
     if (first) return;
     followUps.arrived();
-    const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox');
+    const { notifyMail, quietFrom, quietUntil } = settings.get();
+    if (notifyMail === 'none' || isQuiet(quietFrom, quietUntil)) return;
+    const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox' && (notifyMail === 'all' || !store.isOther(m.id)));
     for (const m of fresh.slice(0, fresh.length > 3 ? 0 : 3)) bus.emit({ type: 'notify', kind: 'mail', title: m!.from_name || m!.from_addr, body: m!.subject || t('(No subject)'), messageId: m!.id });
     if (fresh.length > 3) bus.emit({ type: 'notify', kind: 'mail', title: t('New messages'), body: t('{n} new messages', { n: fresh.length }) });
   };
@@ -163,7 +172,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, planner, certificates, claude, automation, tools, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, helper, planner, reading, writing, certificates, claude, automation, tools, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,

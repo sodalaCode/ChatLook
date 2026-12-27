@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { attachmentName } from './mail/names.ts';
+import type { ComposePayload } from '../shared/types.ts';
 import type { Services } from './routes.ts';
 
 const id = z.coerce.number().int().positive(), params = z.object({ id });
@@ -10,9 +11,8 @@ const lists = z.enum(['blocked', 'images', 'focused', 'other']);
 const steps = z.array(z.object({ type: z.enum(['read', 'unread', 'flag', 'archive', 'delete', 'move', 'category', 'task', 'reply', 'replyAll', 'forward', 'aiReply']), value: line })).min(1).max(12);
 
 /** Tidying up, quick steps, search folders and what the AI does with single messages on request. */
-export function registerToolRoutes(app: FastifyInstance, s: Services, composeShape: z.ZodType) {
+export function registerToolRoutes(app: FastifyInstance, s: Services, composeShape: z.ZodType<ComposePayload>) {
   const { mail, tools } = s, ok = { ok: true };
-  void composeShape;
   const saved = (path: string, table: 'quick_steps' | 'searches' | 'contact_groups', save: (id: number | null, body: unknown) => void) => {
     app.post(`/api/${path}`, (req) => { save(null, req.body); return ok; });
     app.put(`/api/${path}/:id`, (req) => { save(params.parse(req.params).id, req.body); return ok; });
@@ -34,6 +34,22 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.put('/api/folders/:id/favorite', (req) => { tools.favorite(params.parse(req.params).id, z.object({ on: z.boolean() }).parse(req.body).on); return ok; });
   app.get('/api/files', (req) => mail.store.files(z.object({ q: line.optional(), type: line.optional(), limit: z.coerce.number().int().min(1).optional() }).parse(req.query)));
   app.get('/api/due-flags', () => mail.store.dueFlags('9999-12-31'));
+
+  // ---- the AI on request ----
+  app.get('/api/messages/:id/notes', (req) => s.reading.notes(params.parse(req.params).id));
+  app.post('/api/messages/:id/summary', (req) => s.reading.conversation(params.parse(req.params).id));
+  app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
+  app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
+  app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
+  app.get('/api/digest', () => ({ note: s.reading.digestNote() }));
+  app.post('/api/digest', () => s.reading.digest());
+  app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));
+  app.post('/api/subjects', async (req) => ({ subjects: await s.writing.subjects(composeShape.parse(req.body)) }));
+  app.post('/api/accounts/:id/autoreply/draft', async (req) => {
+    const b = z.object({ from: z.number().nullable(), until: z.number().nullable(), notes: line }).parse(req.body);
+    return { text: await s.writing.away(params.parse(req.params).id, b.from, b.until, b.notes) };
+  });
+  app.post('/api/search/draft', (req) => s.writing.search(z.object({ wish: z.string().trim().min(3).max(500) }).parse(req.body).wish));
 
   /** The message exactly as it travelled, to keep as a file or to look into. */
   app.get('/api/messages/:id/source', async (req, reply) => {

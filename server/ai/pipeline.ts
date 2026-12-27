@@ -31,6 +31,8 @@ export class AiPipeline {
   #timer: NodeJS.Timeout | undefined;
   #stopped = false;
   pauseReason: string | null = null;
+  /** What the rules of the user want to know about new mail; answered along with the sorting, without another request. */
+  topics: { wanted: () => string[]; found: (id: number, topics: string[], hits: Set<string>) => Promise<void> } = { wanted: () => [], found: async () => {} };
   /** Busy intervals of the calendar, without titles. */
   busy: (from: number, to: number) => { start: number; end: number }[] = () => [];
 
@@ -132,10 +134,12 @@ export class AiPipeline {
       if (!job.instruction || !job.draft) {
         this.#set(id, { status: 'triaging' });
         const suggest = this.#settings.get().aiSuggestions || job.forced === SORT_ONLY;
-        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(suggest), user: await this.#triageInput(m, suggest), schema: triageSchema(suggest), validate: triageShape });
+        const topics = job.forced ? [] : this.topics.wanted();
+        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(suggest, topics.length > 0), user: await this.#triageInput(m, suggest, topics), schema: triageSchema(suggest, topics.length > 0), validate: triageShape });
         if (!this.#mail.store.row(id)) return;
         this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, warning: t.value.warning.trim().slice(0, 300) || null, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
         if (suggest) this.#suggestions.found(m, t.value);
+        if (topics.length) await this.topics.found(id, topics, new Set(topics.filter((_, i) => t.value.topics.includes(i + 1))));
         if ((!t.value.needsReply && !job.forced) || job.forced === SORT_ONLY) return this.#set(id, { status: 'not-needed' });
         queries = t.value.searchQueries;
       } else queries = [m.subject, job.instruction, job.summary ?? ''];
@@ -179,10 +183,10 @@ export class AiPipeline {
     if (!m.has_attachments || !this.#settings.get().aiAttachments) return '';
     return (await this.#files.ofMessage(m.id)).map((f) => mark(`Attachment ${f.name.replace(/[<>\n]/g, ' ')}`, limit(f.text, chars))).join('\n\n');
   }
-  async #triageInput(m: Row, suggest: boolean): Promise<string> {
+  async #triageInput(m: Row, suggest: boolean, topics: string[]): Promise<string> {
     const mark = fence(), files = await this.#fileTexts(m, mark, FILE_GLANCE);
     const folders = suggest ? this.#suggestions.folders(m.account_id) : [];
-    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
+    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', topics.length ? `Topics:\n${topics.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
   }
   /** Earlier mail with the same people and nobody else, so that a letter cannot ask for the contents of another. */
   #related(accountId: number, people: string[], queries: string[], exceptThread: string | undefined, mark: Mark): string {

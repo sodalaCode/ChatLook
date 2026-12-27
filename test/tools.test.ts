@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { matches } from '../server/mail/automation.ts';
+import { isQuiet } from '../server/mail/quiet.ts';
+import { meetingLink } from '../shared/meeting.ts';
+import type { AiNote, FileEntry, MessageFull, MessageSummary, Rule } from '../shared/types.ts';
+import { demo } from './support/demo.ts';
+
+const nothing = () => ({ json: {} });
+const seen = (t: { ai: { requests: unknown[] } }) => JSON.stringify(t.ai.requests);
+
+test('the inbox has two halves; the user decides about senders', async () => {
+  const t = await demo(nothing);
+  try {
+    const part = (p: string) => t.api<MessageSummary[]>('GET', `/messages?view=inbox&part=${p}`), all = await t.api<MessageSummary[]>('GET', '/messages?view=inbox');
+    const [focused, other] = [await part('focused'), await part('other')];
+    assert.equal(focused.length + other.length, all.length);
+    const m = focused[0]!;
+    await t.api('PUT', '/senders', { address: m.from.address.toUpperCase(), list: 'other', on: true });
+    assert.ok((await part('other')).some((x) => x.id === m.id));
+    // The other list takes its place, a whole domain counts as well.
+    await t.api('PUT', '/senders', { address: m.from.address, list: 'focused', on: true });
+    assert.ok((await part('focused')).some((x) => x.id === m.id));
+    await t.api('PUT', '/senders', { address: m.from.address, list: 'focused', on: false });
+    await t.api('PUT', '/senders', { address: `@${m.from.address.split('@')[1]}`, list: 'other', on: true });
+    assert.ok((await part('other')).some((x) => x.id === m.id));
+    await assert.rejects(t.api('PUT', '/senders', { address: 'nonsense', list: 'other', on: true }));
+  } finally { await t.stop(); }
+});
+
+test('blocking, sweeping and ignoring can be undone and spare flagged mail', async () => {
+  const t = await demo(nothing);
+  try {
+    const m = await t.find(/Question about quote/), folder = async (id: number) => (await t.api<MessageFull>('GET', `/messages/${id}`)).folderRole;
+    const undo = (n: number | null) => t.api('POST', '/messages/undo', { undo: n });
+    const { undo: a } = await t.api('POST', `/messages/${m.id}/block`);
+    assert.equal(await folder(m.id), 'junk');
+    assert.deepEqual((await t.api<MessageFull>('GET', `/messages/${m.id}`)).senderLists, ['blocked']);
+    await undo(a); assert.equal(await folder(m.id), 'inbox');
+
+    const info = await t.api('GET', `/messages/${m.id}/sweep`);
+    assert.ok(info.all >= 1);
+    const r = await t.api('POST', `/messages/${m.id}/sweep`, { what: 'all', to: 'archive', always: true });
+    assert.equal(r.moved, info.all); assert.equal(await folder(m.id), 'archive');
+    assert.equal((await t.api<Rule[]>('GET', '/rules'))[0]!.actions[0]!.type, 'archive');
+    await undo(r.undo); assert.equal(await folder(m.id), 'inbox');
+    await t.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'flag' } });
+    await t.api('POST', `/messages/${m.id}/sweep`, { what: 'all', to: 'delete', always: false });
+    assert.equal(await folder(m.id), 'inbox');
+
+    const { undo: c } = await t.api('POST', `/messages/${m.id}/ignore`, { on: true });
+    assert.equal(await folder(m.id), 'trash'); assert.equal((await t.api<MessageFull>('GET', `/messages/${m.id}`)).ignored, true);
+    await t.api('POST', `/messages/${m.id}/ignore`, { on: false }); await undo(c);
+    assert.equal(await folder(m.id), 'inbox'); assert.equal((await t.api<MessageFull>('GET', `/messages/${m.id}`)).ignored, false);
+  } finally { await t.stop(); }
+});
+
+test('clean up only removes what a later message quotes in full', async () => {
+  const t = await demo(nothing);
+  try {
+    const { id: folder, accountId } = (await t.boot()).folders.find((f) => f.role === 'inbox')!;
+    const put = (n: number, text: string, files = 0) => t.sql(`INSERT INTO messages (account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, seen, flagged, answered, importance, has_attachments, headers)
+      VALUES (?, ?, ?, ?, '', '', 'clean', 'Ann', 'ann@example.org', '[]', '[]', '[]', '[]', 'Plan', ?, '', ?, 1, 0, 0, 'normal', ?, '{}')`, accountId, folder, `c${n}`, `<c${n}@x>`, 1_700_000_000_000 + n * 1000, text, files);
+    put(1, 'Shall we meet on Tuesday at ten?'); put(2, 'This one is not quoted anywhere.'); put(3, 'Here is the plan as a file.', 1);
+    put(4, 'Yes, Tuesday suits me.\n\nOn Monday Ann wrote:\n> Shall we meet on\n> Tuesday at ten?\n> Here is the plan as a file.');
+    const ids = t.sql(`SELECT id FROM messages WHERE thread_id = 'clean' ORDER BY date`).map((r: any) => r.id as number);
+    assert.equal((await t.api('POST', `/messages/${ids[3]}/cleanup`)).moved, 1);
+    const left = await Promise.all(ids.map(async (id) => (await t.api<MessageFull>('GET', `/messages/${id}`)).folderRole));
+    assert.deepEqual(left, ['trash', 'inbox', 'inbox', 'inbox']);
+  } finally { await t.stop(); }
+});
+
+test('days for flags, files, sorting, quick steps and search folders', async () => {
+  const t = await demo(nothing);
+  try {
+    const m = await t.find(/Question about quote/), get = () => t.api<MessageFull>('GET', `/messages/${m.id}`);
+    await t.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'due', day: '2020-01-02' } });
+    assert.deepEqual([(await get()).flagged, (await get()).flagDue], [true, '2020-01-02']);
+    assert.ok((await t.api('GET', '/today')).flagged.some((x: MessageSummary) => x.id === m.id));
+    await t.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'unflag' } });
+    assert.equal((await get()).flagDue, null);
+
+    const files = await t.api<FileEntry[]>('GET', '/files'), pdf = await t.api<FileEntry[]>('GET', '/files?type=pdf');
+    assert.ok(files.length > pdf.length && pdf.length > 0 && pdf.every((f) => /\.pdf$/i.test(f.filename)));
+    assert.deepEqual(await t.api('GET', '/files?q=%25'), []);
+    const dates = (await t.api<MessageSummary[]>('GET', '/messages?view=inbox&sort=oldest')).map((x) => x.date);
+    assert.deepEqual(dates, [...dates].sort((a, b) => a - b));
+
+    await t.api('POST', '/quick-steps', { name: 'Done', actions: [{ type: 'read', value: '' }, { type: 'archive', value: '' }] });
+    await t.api('POST', '/searches', { name: 'Big ones', query: 'has:attachment' });
+    const boot = await t.boot();
+    assert.equal(boot.quickSteps.at(-1)!.name, 'Done'); assert.ok(boot.searches.some((s) => s.query === 'has:attachment'));
+    await t.api('DELETE', `/quick-steps/${boot.quickSteps.at(-1)!.id}`);
+    assert.ok(!(await t.boot()).quickSteps.some((s) => s.name === 'Done'));
+  } finally { await t.stop(); }
+});
+
+test('conditions: turned around, automatic mail, only in copy, topics', () => {
+  const m = (more: object = {}) => ({ headers: '{}', from_addr: 'a@b.example', from_name: 'Ann', subject: 'Order', text: '', to_json: '[{"name":"","address":"x@y.example"}]', cc_json: '[{"name":"","address":"me@z.example"}]', importance: 'normal', has_attachments: 0, ...more });
+  const rule = (field: string, value = '', not = false) => ({ id: 1, name: '', enabled: true, match: 'all', stop: false, actions: [], conditions: [{ field, value, not }] }) as unknown as Rule;
+  assert.ok(matches(rule('subject', 'invoice', true), m())); assert.ok(!matches(rule('subject', 'order', true), m()));
+  assert.ok(!matches(rule('subject', ' ', true), m()), 'an empty condition never applies');
+  assert.ok(matches(rule('bulk'), m({ headers: '{"list-unsubscribe":"<https://x.example>"}' }))); assert.ok(!matches(rule('bulk'), m()));
+  assert.ok(matches(rule('cc'), m(), undefined, (a) => a === 'me@z.example')); assert.ok(!matches(rule('cc'), m()));
+  // Unless the AI has judged, neither the topic nor its opposite applies.
+  assert.ok(!matches(rule('topic', 'orders'), m())); assert.ok(!matches(rule('topic', 'orders', true), m()));
+  assert.ok(matches(rule('topic', 'orders'), m(), new Set(['orders']))); assert.ok(matches(rule('topic', 'orders', true), m(), new Set()));
+});
+
+test('rules about topics: only undecided mail goes to the AI, never excluded senders, never deleting', async () => {
+  const t = await demo((r: any) => ({ json: { topics: /Question about quote/.test(JSON.stringify(r)) ? [1] : [] } }), { aiExcluded: ['@lakeview-hotel.example'] });
+  try {
+    const topic = { name: 'Quotes', enabled: true, match: 'all', stop: false, conditions: [{ field: 'topic', value: 'questions about quotes' }, { field: 'subject', value: 'quote' }], actions: [{ type: 'flag', value: '' }] };
+    await assert.rejects(t.api('PUT', '/rules', [{ ...topic, actions: [{ type: 'delete', value: '' }] }]));
+    await t.api('PUT', '/rules', [topic]);
+    await t.api('POST', '/rules/run');
+    assert.doesNotMatch(seen(t), /lakeview-hotel/); assert.doesNotMatch(seen(t), /School internship/);
+    await t.api('PATCH', '/settings', { aiExcluded: [] });
+    await t.api('POST', '/rules/run');
+    const m = await t.find(/Question about quote/);
+    assert.equal(m.flagged, true); assert.match(seen(t), /questions about quotes/);
+    const n = t.ai.requests.length;
+    await t.api('POST', '/rules/run');
+    assert.equal(t.ai.requests.length, n, 'known answers are not asked for again');
+  } finally { await t.stop(); }
+});
+
+test('summary and translation: sources are real, excluded senders never reach the AI', async () => {
+  const t = await demo(() => ({ json: { answer: 'She wants a quote [M1] and an answer [M999999].' } }));
+  try {
+    const m = await t.find(/Question about quote/);
+    await t.api('PATCH', '/settings', { aiExcluded: [m.from.address] });
+    for (const path of ['summary', 'translate']) await assert.rejects(t.api('POST', `/messages/${m.id}/${path}`), /excluded/);
+    assert.doesNotMatch(seen(t), /Question about quote/);
+    await t.api('PATCH', '/settings', { aiExcluded: [] });
+    const note = await t.api<AiNote>('POST', `/messages/${m.id}/summary`);
+    assert.doesNotMatch(note.text, /999999/); assert.match(seen(t), /Question about quote/);
+    await t.api('POST', `/messages/${m.id}/translate`);
+    assert.deepEqual((await t.api<AiNote[]>('GET', `/messages/${m.id}/notes`)).map((n) => n.kind), ['conversation', 'translation']);
+    t.sql(`UPDATE messages SET no_ai = 1`);
+    await assert.rejects(t.api('POST', '/digest'));
+  } finally { await t.stop(); }
+});
+
+test('advice on a text: only passages that are in it; excluded recipients stay out', async () => {
+  const t = await demo(() => ({ json: { verdict: 'Friendly.', hints: [{ quote: 'here is the quote', better: 'here is our quote', why: 'warmer' }, { quote: 'not in the text', better: 'x', why: 'y' }] } }));
+  try {
+    const { accounts } = await t.boot(), p = { accountId: accounts[0]!.id, mode: 'new', to: [{ name: '', address: 'boss@secret.example' }], cc: [], bcc: [], subject: 'Quote', html: '<p>Hello, here is the quote.</p>', relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false };
+    assert.deepEqual((await t.api('POST', '/advice', p)).hints.map((h: any) => h.better), ['here is our quote']);
+    await t.api('PATCH', '/settings', { aiExcluded: ['@secret.example'] });
+    const n = t.ai.requests.length;
+    await assert.rejects(t.api('POST', '/advice', p)); await assert.rejects(t.api('POST', '/subjects', p));
+    assert.equal(t.ai.requests.length, n);
+  } finally { await t.stop(); }
+});
+
+test('quiet hours and links to online meetings', () => {
+  const at = (h: number) => new Date(2026, 0, 5, h);
+  assert.ok(isQuiet('22:00', '07:00', at(23))); assert.ok(isQuiet('22:00', '07:00', at(3))); assert.ok(!isQuiet('22:00', '07:00', at(12))); assert.ok(isQuiet('09:00', '17:00', at(9))); assert.ok(!isQuiet('', '', at(9)));
+  assert.equal(meetingLink('', 'Join: <https://teams.microsoft.com/l/meetup-join/19%3a>.'), 'https://teams.microsoft.com/l/meetup-join/19%3a');
+  assert.equal(meetingLink('https://zoom.us.evil.example/j/1', 'http://zoom.us/j/1'), null);
+});
