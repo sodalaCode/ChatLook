@@ -15,7 +15,7 @@ import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
 import { Avatar, Button, Check, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
 
 const PickFiles = lazy(() => import('./files.tsx').then((m) => ({ default: m.PickFiles })));
-export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
+export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null; unsaved?: boolean }
 /** Replies start next to the original where there is room, new messages in the corner; the last choice counts. */
 const sizeKey = (p: ComposePayload) => (p.mode === 'new' ? 'compose-new' : 'compose-reply');
 const startsLarge = (p: ComposePayload) => innerWidth >= 1000 && (localStorage.getItem(sizeKey(p)) ?? (p.mode === 'new' ? 'small' : 'large')) === 'large';
@@ -35,7 +35,10 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const [format, setFormat] = useState(() => localStorage.getItem('compose-format') !== 'off');
   const [keep, setKeep] = useState<string | null>(null);
   const templates = useTemplates();
-  const draftId = useRef(state.draftId), touched = useRef(false), closed = useRef(false), saving = useRef<Promise<unknown>>(Promise.resolve());
+  const draftId = useRef(state.draftId), touched = useRef(!!state.unsaved), closed = useRef(false), saving = useRef<Promise<boolean>>(Promise.resolve(true));
+  // While a mail is looked through and handed over, nothing in it may change. Closing stops it until the very last moment.
+  const under = useRef<'' | 'way' | 'stopped' | 'gone'>(''), sheet = useRef<HTMLElement>(null);
+  useEffect(() => { for (const c of sheet.current!.children) (c as HTMLElement).inert = busy && c.tagName !== 'HEADER'; if (busy) sheet.current!.focus(); }, [busy]);
   const files = useRef<HTMLInputElement>(null);
   // The large view covers the page, so it steps aside as soon as someone wants to see something there.
   const searched = useRef(query);
@@ -70,18 +73,24 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   latest.current = p;
   // Every change is kept; a crash or a closed window loses nothing.
   const save = useCallback((payload: ComposePayload, done = false) => {
-    saving.current = saving.current.then(async () => { if (closed.current) return; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload, done }); draftId.current = r.id; if (latest.current === payload) { touched.current = false; setSaved(true); } }).catch(() => {});
-    return saving.current;
+    const run = saving.current.then(async () => { if (closed.current) return true; const r = await api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload, done }); draftId.current = r.id; if (latest.current === payload) { touched.current = false; setSaved(true); } return true; });
+    saving.current = run.catch(() => false);
+    return run;
   }, []);
-  useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p), 1200); return () => clearTimeout(timer); }, [p, save]);
+  useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p).catch(() => {}), 1200); return () => clearTimeout(timer); }, [p, save]);
   // A window that closes waits for nobody. This way out only carries 64 KB; what is larger was saved a second ago.
   useEffect(() => {
     const last = () => { if (touched.current && !closed.current) fetch('/api/drafts', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: draftId.current, payload: latest.current }) }).catch(() => {}); };
-    addEventListener('pagehide', last);
-    return () => removeEventListener('pagehide', last);
-  }, []);
+    // The desktop app asks before it stops the server, and waits for the answer.
+    const quit = (e: Event) => {
+      if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } // not handed over yet, so it stays a draft
+      if (touched.current && !closed.current) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current));
+    };
+    addEventListener('pagehide', last); addEventListener('quit', quit);
+    return () => { removeEventListener('pagehide', last); removeEventListener('quit', quit); };
+  }, [save]);
   // Another message takes the place of this one.
-  useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot')); }, [save]);
+  useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }, [save]);
 
   /** Pictures into the text, everything else next to it. */
   const place = useRef<(list: File[], at?: number) => void>(() => {});
@@ -89,13 +98,22 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const attach = async (list: Iterable<File>) => {
     const added = await ui.attempt(Promise.all([...list].map(async (f) => ({ filename: f.name, contentType: f.type || 'application/octet-stream', contentBase64: await readBase64(f) }))));
     if (!added) return;
-    const all = [...p.attachments, ...added];
-    if (tooLarge(all, p.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
-    change({ attachments: all });
+    // Another file may have arrived while this one was read.
+    if (tooLarge([...latest.current.attachments, ...added], latest.current.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
+    change({}); setP((x) => ({ ...x, attachments: [...x.attachments, ...added] }));
   };
   place.current = (list, at) => { const [inside, beside] = [list.filter(isPicture), list.filter((f) => !isPicture(f))]; if (inside.length) void ui.attempt(insertPictures(editor!, inside, at)); if (beside.length) void attach(beside); };
 
   const submit = async (sendAt: number | null = null) => {
+    if (under.current) return;
+    under.current = 'way';
+    try { await hand(sendAt); } finally { under.current = ''; }
+  };
+  const hand = async (sendAt: number | null) => {
+    // An address that is still being typed belongs to the message.
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.closest('.people')) { field.blur(); await new Promise((r) => setTimeout(r)); }
+    const p = latest.current;
     const all = [...p.to, ...p.cc, ...p.bcc], bad = all.find((a) => !validAddress(a.address));
     if (bad) return ui.toast(t('“{address}” is not a valid address.', { address: bad.address }), { error: true });
     if (!all.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
@@ -105,10 +123,16 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back
-    if (await send({ ...p, sign, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current })) onClose();
-    else { closed.current = false; setBusy(false); }
+    if (await send({ ...p, sign, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current, alive: (last) => { if (under.current === 'stopped') return false; if (last) under.current = 'gone'; return true; } })) return onClose();
+    if (under.current as string === 'stopped') return; // closed in the meantime
+    closed.current = false; setBusy(false);
   };
-  const close = async () => { if (touched.current || draftId.current) await save(touched.current ? { ...p, html: editor?.getHTML() ?? p.html } : p, true); closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved as a draft')); };
+  const close = async () => {
+    if (under.current === 'gone') return;
+    if (under.current) { under.current = 'stopped'; closed.current = false; }
+    // What could not be saved must not be closed as if it had been.
+    if ((touched.current || draftId.current) && !await ui.attempt(save(touched.current ? { ...p, html: editor?.getHTML() ?? p.html } : p, true))) { if (under.current) closed.current = true; return; }
+    closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) ui.toast(t('Saved as a draft')); };
   const discard = async () => {
     if (touched.current || draftId.current) { if (!confirm(t('Discard this message?'))) return; }
     await saving.current; closed.current = true;
@@ -119,7 +143,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     if (!editor || !ai.prompt.trim()) return;
     setAi({ ...ai, busy: true, note: '' });
     const before = editor.getHTML(), signature = splitSignature(before, account).signature || (p.mode === 'new' ? account.signature : replySignature(account));
-    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc, ...p.bcc].map((a) => a.address), encrypt: !!p.encrypt }));
+    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc].map((a) => a.address), hidden: p.bcc.map((a) => a.address), encrypt: !!p.encrypt }));
     if (editor.isDestroyed) return;
     // What was written in the meantime stays, below the text of the AI.
     const now = editor.getHTML(), kept = now !== before;
@@ -131,7 +155,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const pair = large && p.mode !== 'new' && source;
   return (<>
     {large && <div className="compose-desk">{pair && <aside className="original" aria-label={t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}><h2 className="subject" dir="auto">{source.subject || t('(No subject)')}</h2><MessageView m={source} open single onToggle={() => {}} /></aside>}</div>}
-    <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}`} role="dialog" aria-label={title}
+    <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}`} ref={sheet} tabIndex={-1} role="dialog" aria-label={title}
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver([...e.dataTransfer.items].every(isPicture) ? 'pictures' : 'files'); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
       onDropCapture={(e) => { setOver(null); const list = [...e.dataTransfer.files]; if (!list.length) return; e.preventDefault(); e.stopPropagation(); if ((e.target as Element).closest('.into')) { (e.target as Element).closest<HTMLElement>('.drop-hint')!.style.display = 'none'; place.current(list, editor?.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos); } else void attach(list); }}>
@@ -213,9 +237,11 @@ export function People({ label, value, onChange, autoFocus, placeholder }: { lab
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const groups = useApp().boot.groups;
-  const found = useGet<Address[]>('suggest', text.trim().length > 1 ? `/suggest?q=${encodeURIComponent(text.trim())}` : null).data ?? [];
+  const { data, isPlaceholderData } = useGet<Address[]>('suggest', text.trim().length > 1 ? `/suggest?q=${encodeURIComponent(text.trim())}` : null);
   const fresh = (l: Address[]) => l.filter((f) => !value.some((v) => v.address.toLowerCase() === f.address.toLowerCase()));
   const asked = text.trim().toLocaleLowerCase();
+  // Until the answer is there, only those of the last one count that fit what is written now.
+  const found = (data ?? []).filter((a) => !isPlaceholderData || `${a.name} ${a.address}`.toLocaleLowerCase().includes(asked));
   // A group stands for its members; everyone sees who else gets the message.
   const list: { key: string; group: string; people: Address[] }[] = asked.length > 1 ? [
     ...groups.filter((g) => g.name.toLocaleLowerCase().includes(asked) && fresh(g.members).length).map((g) => ({ key: `g${g.id}`, group: g.name, people: fresh(g.members) })),

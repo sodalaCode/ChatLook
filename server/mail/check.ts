@@ -35,10 +35,12 @@ export function localProblems(p: ComposePayload, mail: MailService): string[] {
   if (ATTACHED.test(text) && !p.attachments.length && !p.forwardAttachmentIds.length) out.push(t('The text mentions an attachment, but nothing is attached.'));
   const gap = /\[[^\]\n]{2,120}\]/.exec(text);
   if (gap) out.push(t('The text still contains a placeholder: {gap}', { gap: gap[0] }));
-  const open = [...p.to, ...p.cc];
-  if (open.length > MANY && !p.separately) out.push(t('{n} recipients can see each other’s addresses. “Bcc” hides them.', { n: open.length }));
+  const people = [...p.to, ...p.cc], first = p.separately && p.to.length > 1 ? p.to.find((a) => a.name.trim().length > 2 && text.toLowerCase().includes(a.name.trim().toLowerCase())) : undefined;
+  if (!p.separately && /\{name\}/.test(p.subject + text)) out.push(t('The text still contains a placeholder: {gap}', { gap: '{name}' }));
+  if (first) out.push(t('Everyone gets a message of their own, but the text names {name}.', { name: first.name }));
+  if (people.length > MANY && !p.separately) out.push(t('{n} recipients can see each other’s addresses. “Bcc” hides them.', { n: people.length }));
   let known: { name: string; address: string }[] | undefined;
-  for (const { address } of [...open, ...p.bcc]) {
+  for (const { address } of [...people, ...p.bcc]) {
     const a = address.toLowerCase();
     if (mail.isOwn(p.accountId, a) || mail.store.knows(a)) continue;
     const near = (known ??= mail.store.known()).find((k) => k.address.length > 7 && distance(a, k.address.toLowerCase(), a.length > 14 ? 2 : 1) <= (a.length > 14 ? 2 : 1));

@@ -190,3 +190,29 @@ test('The outbox is shown without reading attachments', () => {
   assert.deepEqual(outbox.items().map((x) => ({ ...x, id: 0 })), [1, 2].map((at) => ({ id: 0, sendAt: at, status: 'queued', error: null, subject: `“${at}”`, to })));
   assert.match(plans.join(), /COVERING INDEX outbox_items/);
 });
+
+test('A message taken back while its files are being fetched is not sent', async () => {
+  const { db, store, folder } = box(), sent: unknown[] = [], id = store.upsert(1, folder, mail('1'))!;
+  let release = () => {};
+  const service = { store, account: () => ({ name: 'Me', email: 'me@example.org', aliases: [], kind: 'imap' }), attachment: () => new Promise((ok) => { release = () => ok({ filename: 'a', contentType: 'text/plain', content: Buffer.from('a') }); }),
+    provider: () => ({ send: async (m: unknown) => { sent.push(m); }, setFlags: async () => {} }), sync: async () => {}, onSent() {} };
+  const outbox = new Outbox(db, service as never, new EventBus(), { get: () => ({}) } as never);
+  const payload = { accountId: 1, mode: 'forward', to: [{ name: '', address: 'a@example.org' }], cc: [], bcc: [], subject: 'x', html: '<p>x</p>', attachments: [], relatedMessageId: id, includeQuote: false, forwardAttachmentIds: [1], importance: 'normal', requestReadReceipt: false } as never;
+  outbox.start?.();
+  const one = outbox.enqueue(payload, Date.now());
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(outbox.cancel(one)); release();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(sent.length, 0); assert.deepEqual(outbox.items(), []);
+  await outbox.stop();
+});
+
+test('The number of a deleted message is never used again, and files keep theirs', () => {
+  const { db, store, folder } = box(), file = { remoteId: '2', filename: 'a.pdf', contentType: 'application/pdf', size: 9, inline: false };
+  store.upsert(1, folder, mail('1')); const last = store.upsert(1, folder, mail('2', { attachments: [file] }))!, files = () => db.all('SELECT id FROM attachments').map((r) => r.id);
+  const [first] = files();
+  store.upsert(1, folder, mail('2', { attachments: [file], seen: true })); assert.deepEqual(files(), [first]);
+  store.upsert(1, folder, mail('2', { attachments: [{ ...file, size: 10 }] })); assert.ok(files().length === 1 && files()[0]! > first!);
+  db.run('DELETE FROM messages WHERE id = ?', last);
+  assert.ok(store.upsert(1, folder, mail('3'))! > last);
+});

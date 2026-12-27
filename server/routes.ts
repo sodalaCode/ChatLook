@@ -55,7 +55,7 @@ const occurrence = z.object({ scope: z.enum(['occurrence', 'series']), occurrenc
 
 const composeShape = z.object({
   accountId: id, from: line.nullish(), mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
-  subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), separately: z.boolean().optional(), forwardAttachmentIds: z.array(id),
+  subject: line, html: z.string().max(36_000_000 /* 25 MB of pictures */), relatedMessageId: nullableId, includeQuote: z.boolean(), separately: z.boolean().optional(), forwardAttachmentIds: z.array(id),
   attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(), remindDays: z.number().int().min(1).max(365).nullish(),
   sign: z.boolean().optional(), encrypt: z.boolean().optional(),
 });
@@ -432,8 +432,8 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.patch('/api/messages/:id/ai', (req) => { ai.edit(params.parse(req.params).id, z.object({ draft: text }).parse(req.body).draft); return ok; });
   app.delete('/api/messages/:id/ai', (req) => { ai.discard(params.parse(req.params).id); return ok; });
   app.post('/api/ai/compose', (req) => {
-    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(500).default([]), encrypt: z.boolean().default(false) }).parse(req.body);
-    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients, b.encrypt);
+    const b = z.object({ accountId: id, prompt: z.string().min(1).max(4_000), current: text, relatedMessageId: nullableId, recipients: z.array(line).max(500).default([]), hidden: z.array(line).max(500).default([]), encrypt: z.boolean().default(false) }).parse(req.body);
+    return ai.compose(b.accountId, b.prompt, b.current, b.relatedMessageId, b.recipients, b.encrypt, b.hidden);
   });
   app.post('/api/ai/style', async () => { const aiLearnedStyle = await s.helper.style(); settings.update({ aiLearnedStyle }); bus.emit({ type: 'settings' }); return { style: aiLearnedStyle }; });
   app.get('/api/ask', () => assistant.chats());

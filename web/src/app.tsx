@@ -27,11 +27,12 @@ export interface AppState {
   boot: Bootstrap;
   go: (page: Page, detail?: string) => void;
   detail: string;
-  compose: (payload: ComposePayload, draftId?: number | null) => void;
+  /** `unsaved`: the text exists nowhere else, so it is kept as a draft at once. */
+  compose: (payload: ComposePayload, draftId?: number | null, unsaved?: boolean) => void;
   /** Looks for slips, asks if there are any, and hands the mail over. False: it stays where it is. */
-  send: (payload: ComposePayload, options?: { sendAt?: number | null; draftId?: number | null }) => Promise<boolean>;
+  send: (payload: ComposePayload, options?: { sendAt?: number | null; draftId?: number | null; /** Asked after waiting and, with `last`, right before the mail is handed over: false stops it. */ alive?: (last: boolean) => boolean }) => Promise<boolean>;
   /** Shows what stands out in a mail. With `sending` the user decides whether it goes out nevertheless. */
-  check: (payload: ComposePayload, sending: boolean) => Promise<boolean>;
+  check: (payload: ComposePayload, sending: boolean, alive?: (last: boolean) => boolean) => Promise<boolean>;
   /** Message to open, e.g. after a click on a notification. */
   wanted: number | null; want: (id: number | null) => void;
   /** Mail search in the title bar. */
@@ -64,7 +65,7 @@ export function App() {
   bootRef.current = boot;
 
   const go = useCallback((page: Page, detail = '') => { location.hash = `/${page}${detail ? `/${encodeURIComponent(detail)}` : ''}`; }, []);
-  const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null) => setCompose({ key: Date.now(), payload, draftId }), []);
+  const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null, unsaved = false) => setCompose({ key: Date.now(), payload, draftId, unsaved }), []);
 
   const loaded = !!boot;
   // The editor is large: it loads after the mail is on the screen, but before anyone needs it.
@@ -123,17 +124,17 @@ export function App() {
   useEffect(() => { if (!alone()) document.title = unread ? `(${unread}) ChatLook` : 'ChatLook'; }, [unread]);
 
   const [found, setFound] = useState<{ problems: string[]; sending: boolean; decide: (go: boolean) => void } | null>(null);
-  const check = useCallback<AppState['check']>(async (payload, sending) => {
+  const check = useCallback<AppState['check']>(async (payload, sending, alive) => {
     const s = bootRef.current!.settings, ai = !sending || (s.aiEnabled && s.aiCheckSending);
     if (!sending || ai) ui.toast(t('Reading the message once more …'), { ms: 2500 });
     const r = await ui.attempt(api<{ problems: string[]; error: string | null }>('POST', '/check', { payload, ai }));
-    if (!r) return false;
+    if (!r || alive?.(false) === false) return false;
     if (r.error && !sending) ui.toast(r.error, { error: true });
     if (!r.problems.length) { if (!sending && !r.error) ui.toast(t('Nothing stands out.')); return true; }
     return new Promise((ok) => setFound({ problems: r.problems, sending, decide: (yes) => { setFound(null); ok(yes); } }));
   }, [ui]);
-  const send = useCallback<AppState['send']>(async (payload, { sendAt = null, draftId = null } = {}) => {
-    if (!await check(payload, true)) return false;
+  const send = useCallback<AppState['send']>(async (payload, { sendAt = null, draftId = null, alive } = {}) => {
+    if (!await check(payload, true, alive) || alive?.(true) === false) return false;
     const r = await ui.attempt(api<{ id: number; ids: number[] }>('POST', '/send', { payload, sendAt, draftId }));
     if (!r) return false;
     const seconds = bootRef.current?.settings.undoSeconds ?? 0;
@@ -141,7 +142,7 @@ export function App() {
       const back: ComposePayload[] = [];
       for (const id of [...r.ids].reverse()) { const { payload: p } = await api<{ payload: ComposePayload | null }>('POST', `/outbox/${id}/cancel`); if (p) back.push(p); }
       // Of messages to each person separately, only those that have not left yet come back.
-      if (back.length) openCompose(r.ids.length > 1 ? { ...payload, to: back.reverse().flatMap((p) => p.to) } : back[0]!); else ui.toast(t('The message is already on its way.'), { error: true });
+      if (back.length) openCompose(r.ids.length > 1 ? { ...payload, to: back.reverse().flatMap((p) => p.to) } : back[0]!, null, true); else ui.toast(t('The message is already on its way.'), { error: true });
     };
     ui.toast(sendAt ? t('Sending scheduled') : seconds ? t('Sending …') : t('Sent'), seconds || sendAt ? { ms: sendAt ? 8000 : seconds * 1000, action: { label: t('Undo'), run: () => void ui.attempt(undo()) } } : {});
     refresh('outbox', 'boot', 'drafts', 'thread');

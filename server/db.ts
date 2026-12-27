@@ -184,6 +184,10 @@ export const ANSWERS = `(CASE WHEN json_extract(payload, '$.mode') NOT IN ('new'
  * the program: lists, counters and the search for a conversation must get by with an index.
  */
 const INDEXES = `
+  -- SQLite gives the highest number out again after its row is gone. A draft that answers such a mail would then quote another one.
+  CREATE TABLE IF NOT EXISTS used_ids (kind TEXT PRIMARY KEY, id INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS used_messages AFTER DELETE ON messages BEGIN INSERT INTO used_ids VALUES ('messages', old.id) ON CONFLICT (kind) DO UPDATE SET id = MAX(id, excluded.id); END;
+  CREATE TRIGGER IF NOT EXISTS used_attachments AFTER DELETE ON attachments BEGIN INSERT INTO used_ids VALUES ('attachments', old.id) ON CONFLICT (kind) DO UPDATE SET id = MAX(id, excluded.id); END;
   CREATE INDEX IF NOT EXISTS messages_list ON messages (folder_id, date DESC, account_id, thread_id, snoozed_until, seen, flagged, has_attachments, bulk, from_addr, pinned);
   DROP INDEX IF EXISTS messages_folder;
   CREATE INDEX IF NOT EXISTS messages_reply ON messages (account_id, in_reply_to) WHERE in_reply_to <> '';

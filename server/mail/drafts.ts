@@ -76,7 +76,7 @@ export class Drafts {
     }
     const source = m.in_reply_to ? this.#db.get('SELECT id FROM messages WHERE account_id = ? AND message_id = ? LIMIT 1', m.account_id, m.in_reply_to) : undefined;
     const payload: ComposePayload = {
-      accountId: m.account_id, mode: source ? 'reply' : 'new', to: JSON.parse(m.to_json), cc: JSON.parse(m.cc_json), bcc: JSON.parse(m.bcc_json), subject: m.subject,
+      accountId: m.account_id, from: this.#mail.account(m.account_id).aliases.find((a) => a.address.toLowerCase() === String(m.from_addr).toLowerCase())?.address ?? null, mode: source ? 'reply' : 'new', to: JSON.parse(m.to_json), cc: JSON.parse(m.cc_json), bcc: JSON.parse(m.bcc_json), subject: m.subject,
       html: m.html ? cleanHtml(m.html) : textToHtml(m.text), relatedMessageId: source?.id ?? null, includeQuote: false, forwardAttachmentIds: [], attachments, importance: m.importance, requestReadReceipt: false,
     };
     return this.#db.tx(() => {
