@@ -60,7 +60,7 @@ const composeShape = z.object({
   sign: z.boolean().optional(), encrypt: z.boolean().optional(),
 });
 const actionShape = z.discriminatedUnion('type', [
-  z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'delete', 'unsnooze']) }),
+  z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'unsnooze']) }), z.object({ type: z.literal('delete'), forever: z.boolean().optional() }),
   z.object({ type: z.enum(['pin', 'unpin']) }), z.object({ type: z.literal('due'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }), z.object({ type: z.literal('move'), folderId: id }), z.object({ type: z.literal('snooze'), until: z.number() }),
   z.object({ type: z.enum(['category', 'uncategory']), categoryId: id }),
 ]);
@@ -141,10 +141,12 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     return { found: r.ids.length, complete: r.complete };
   });
   app.post('/api/messages/actions', async (req) => {
-    const { ids, action } = z.object({ ids: z.array(id).max(1000), action: actionShape }).parse(req.body);
+    const { ids, action } = z.object({ ids: z.array(id).max(50_000), action: actionShape }).parse(req.body), trouble: string[] = [];
     // Taking a category back must spare the messages that had it before.
     const fresh = action.type === 'category' ? ids.filter((x) => !mail.store.categoryIds(x).includes(action.categoryId)) : undefined;
-    return { ok: true, undo: mail.remember(await mail.act(ids, action)), fresh };
+    const moved = await mail.act(ids, action, trouble);
+    if (trouble.length && !moved.length) throw new Error(trouble[0]);
+    return { ok: true, undo: mail.remember(moved), fresh, error: trouble[0] };
   });
   app.post('/api/messages/undo', async (req) => { await mail.undo(z.object({ undo: id }).parse(req.body).undo); return ok; });
   app.post('/api/messages/:id/invite', async (req) => {
@@ -250,7 +252,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.post('/api/rules/preview', (req) => s.automation.preview(ruleShape.parse(req.body)));
   /** Applies all active rules to the mail already in the inboxes. */
   app.post('/api/rules/run', async () => {
-    const ids = db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' ORDER BY m.date DESC`).map((r) => r.id as number);
+    const ids = db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.snoozed_until IS NULL ORDER BY m.date DESC`).map((r) => r.id as number);
     await s.automation.applyNow(ids);
     return { checked: ids.length };
   });

@@ -13,14 +13,17 @@ import { Digest } from './notes.tsx';
 import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, offerRule, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Marked, Menu, Slide, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Marked, Menu, Slide, useUi, type UiState } from './ui.tsx';
 
-export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'pin' | 'unpin' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
+export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'pin' | 'unpin' | 'archive' | 'junk' | 'unsnooze' } | { type: 'delete'; forever?: boolean } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { q: string } | { local: 'drafts' | 'outbox' };
 type Part = 'focused' | 'other';
 type Sort = 'newest' | 'oldest' | 'important' | 'from' | 'subject';
 type Filter = '' | 'unread' | 'flagged' | 'attachments' | 'ai';
 const PAGE = 60, MOST = 2000;
+/** From the trash a message goes for good, so the question comes first. Null if it is to stay. */
+const certain = async (ui: UiState, rows: MessageSummary[], action: Action, folders: Folder[]): Promise<Action | null> => action.type !== 'delete' || !rows.some((r) => folders.find((f) => f.id === r.folderId)?.role === 'trash') ? action
+  : await ui.ask(t('Delete for good? This cannot be undone.'), t('Delete')) ? { ...action, forever: true } : null;
 const LEAVES: Action['type'][] = ['archive', 'junk', 'delete', 'move', 'snooze'];
 
 /** Like `RANK` in the store. */
@@ -79,25 +82,35 @@ export function MailPage() {
   const days = useMemo(() => rows.map((r) => (r.pinned && pins ? t('Pinned') : sort === 'newest' || sort === 'oldest' ? dayGroup(r.date) : sort === 'important' ? [t('Important'), t('Normal'), t('Can wait')][rankOf(r)]! : '')), [rows, today, sort, pins]);
 
   const choose = (p: Place) => { setPlace(p); setQuery(''); setSearch(''); setFilter(''); setLimit(PAGE); setMarked(new Set()); setOpen(null); setDrawer(false); listRef.current?.scrollTo(0, 0); };
-  useEffect(() => { if (wanted) { setOpen(wanted); want(null); } }, [wanted, want]);
+  useEffect(() => { if (wanted) { setMarked(new Set()); setOpen(wanted); want(null); } }, [wanted, want]);
 
+  /** Where the open message is in the list, or was before it left. */
+  const spot = useRef(0);
+  useEffect(() => { const at = rows.findIndex((r) => r.id === open); if (at >= 0 || !open) spot.current = Math.max(at, 0); }, [rows, open]);
   /** The open message goes with those that leave the list; the next one takes its place. */
   const goOn = (ids: number[]) => {
-    const gone = new Set(ids), at = rows.findIndex((r) => r.id === open);
-    if (open && gone.has(open)) setOpen(boot.settings.afterMove === 'list' ? null : rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
+    const gone = new Set(ids), here = rows.findIndex((r) => r.id === open), at = here < 0 ? spot.current - 1 : here;
+    if (!open || !gone.has(open)) return;
+    // With nothing open, the keys act on the line that has the focus. That must not be one from earlier.
+    if (boot.settings.afterMove === 'list' && focused()) (document.activeElement as HTMLElement).blur();
+    setOpen(boot.settings.afterMove === 'list' ? null : rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
   };
   const latest = useRef(goOn);
   latest.current = goOn;
   useEffect(() => { const channel = new BroadcastChannel('left'); channel.onmessage = (e: MessageEvent<Left>) => { if (e.data.ids) latest.current(e.data.ids); }; return () => channel.close(); }, []);
-  const act = async (targets: MessageSummary[], action: Action, done?: string) => {
-    if (!targets.length) return;
-    if (LEAVES.includes(action.type)) { goOn(targets.map((x) => x.id)); setMarked(new Set()); }
+  const act = async (targets: MessageSummary[], wish: Action, done?: string) => {
+    const action = targets.length ? await certain(ui, targets, wish, boot.folders) : null;
+    if (!action) return;
+    if (LEAVES.includes(action.type)) { latest.current(targets.map((x) => x.id)); setMarked(new Set()); }
     const ok = await change(ui, idsOf(targets), action, done);
     if (ok && action.type === 'move') void offerRule(ui, targets, action.folderId, boot.folders);
   };
   const steps = useSteps(act);
   const current = rows.find((r) => r.id === open);
-  const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : current ? [current] : [];
+  // Read under the filter “Unread” or opened from a notification, the open message is not in the list. The keys still belong to it.
+  const full = useGet<MessageFull[]>('thread', open && !current ? `/messages/${open}/thread` : null).data?.find((m) => m.id === open);
+  const shown: MessageSummary | undefined = current ?? (full && { ...full, threadCount: 1, threadUnread: Number(!full.seen), ai: null });
+  const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : shown ? [shown] : [];
 
   const openRow = (r: MessageSummary) => {
     setMarked(new Set()); setOpen(r.id);
@@ -105,14 +118,14 @@ export function MailPage() {
   };
   // Whoever only looks in and moves on has not read it.
   const read = useRef(() => {});
-  read.current = () => { if (current?.threadUnread) void act([current], { type: 'read' }); };
+  read.current = () => { if (shown?.threadUnread) void act([shown], { type: 'read' }); };
   useEffect(() => { if (!open || boot.settings.markRead !== 'delay') return; const timer = setTimeout(() => read.current(), 4000); return () => clearTimeout(timer); }, [open, boot.settings.markRead]);
   // Without a reading pane the message covers the list; on the way back the focus returns to its row.
   const back = () => { setOpen(null); requestAnimationFrame(() => document.getElementById(`m${open}`)?.focus()); };
   const write = () => { const a = mainAccount(boot, 'folderId' in place ? place.folderId : undefined); compose(emptyMail(a.id, a.signature)); };
   const reply = async (mode: 'reply' | 'replyAll' | 'forward') => {
-    if (!current) return;
-    const m = await ui.attempt(api<MessageFull>('GET', `/messages/${current.id}`));
+    if (!shown) return;
+    const m = await ui.attempt(api<MessageFull>('GET', `/messages/${shown.id}`));
     if (m) compose(answer(m, mode, boot));
   };
   const step = (by: number) => {
@@ -121,8 +134,8 @@ export function MailPage() {
       document.getElementById(`m${next?.id}`)?.focus();
       return;
     }
-    const i = rows.findIndex((r) => r.id === open), next = rows[Math.min(Math.max(i + by, 0), rows.length - 1)];
-    if (next) { openRow(next); document.getElementById(`m${next.id}`)?.scrollIntoView({ block: 'nearest' }); }
+    const i = rows.findIndex((r) => r.id === open), at = i >= 0 ? i + by : by > 0 ? spot.current : spot.current - 1, next = rows[Math.min(Math.max(at, 0), rows.length - 1)];
+    if (next) { openRow(next); document.getElementById(`m${next.id}`)?.focus(); }
   };
 
   useEffect(() => {
@@ -140,7 +153,7 @@ export function MailPage() {
       if (mod || e.altKey) return;
       if (e.key === 'ArrowDown') return run(() => step(1));
       if (e.key === 'ArrowUp') return run(() => step(-1));
-      const at = selection.length ? -1 : rows.findIndex((r) => r.id === focused()), chosen = at < 0 ? selection : [rows[at]!];
+      const at = selection.length || open ? -1 : rows.findIndex((r) => r.id === focused()), chosen = at < 0 ? selection : [rows[at]!];
       const leave = (a: Action, done: string) => { if (at >= 0) document.getElementById(`m${(rows[at + 1] ?? rows[at - 1])?.id}`)?.focus(); return act(chosen, a, done); };
       if (e.key === 'Delete') return run(() => leave({ type: 'delete' }, t('Deleted')));
       if (key === 'e') return run(() => leave({ type: 'archive' }, t('Archived')));
@@ -234,11 +247,13 @@ export function MailWindow({ id }: { id: number }) {
   const leave = () => { if (!document.querySelector('.compose')) window.close(); };
   const mail = useGet<MessageFull[]>('thread', `/messages/${id}/thread`).data?.find((m) => m.id === id), subject = mail?.subject;
   useEffect(() => { document.title = subject || 'ChatLook'; }, [subject]);
-  const act = async (rows: MessageSummary[], action: Action, done?: string) => {
+  const act = async (rows: MessageSummary[], wish: Action, done?: string) => {
+    const action = await certain(ui, rows, wish, boot.folders);
+    if (!action) return;
     if (!LEAVES.includes(action.type)) return void await change(ui, idsOf(rows), action, done);
-    const r = await ui.attempt(api<{ undo: number | null }>('POST', '/messages/actions', { ids: idsOf(rows), action }));
+    const r = await ui.attempt(api<{ undo: number | null; error?: string }>('POST', '/messages/actions', { ids: idsOf(rows), action }));
     if (!r) return;
-    tell({ ids: idsOf(rows), done, undo: r.undo }); leave();
+    tell({ ids: idsOf(rows), done, error: r.error, undo: r.undo }); leave();
   };
   // The same keys as in the main window.
   useEffect(() => {

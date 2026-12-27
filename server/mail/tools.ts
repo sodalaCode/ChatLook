@@ -4,9 +4,9 @@ import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
 import type { MailService, Moved } from './service.ts';
 
-/** Servers get the messages of large jobs in portions. */
-const PORTION = 500, OLD = 10 * 86_400_000;
+const OLD = 10 * 86_400_000;
 const flat = (s: string) => s.replace(/^[\s>]+/gm, '').replace(/\s+/g, ' ').trim();
+export interface Done { undo: number | null; error?: string }
 export interface Sweep { messageId: number; what: 'all' | 'latest' | 'old'; to: 'delete' | 'archive' | number; always: boolean }
 
 /** Tidying up on request: whole senders, conversations and folders at once, and the lists behind it. */
@@ -16,10 +16,10 @@ export class MailTools {
 
   #row(id: number): Row { const m = this.#mail.store.row(id); if (!m) throw new Error(t('The message no longer exists.')); return m; }
   #changed() { this.#bus.emit({ type: 'mail' }); }
-  async #actAll(ids: number[], action: Parameters<MailService['act']>[1]): Promise<Moved[]> {
-    const moved: Moved[] = [];
-    for (let i = 0; i < ids.length; i += PORTION) moved.push(...await this.#mail.act(ids.slice(i, i + PORTION), action));
-    return moved;
+  /** What went wrong on the way is told together with the way back for the rest. */
+  async #actAll(ids: number[], action: Parameters<MailService['act']>[1]): Promise<{ moved: Moved[]; error?: string }> {
+    const trouble: string[] = [], moved = await this.#mail.act(ids, action, trouble);
+    return { moved, ...(trouble[0] && { error: trouble[0] }) };
   }
 
   // ---- quick steps, search folders, groups ----
@@ -57,12 +57,13 @@ export class MailTools {
     return this.#mail.store.lists(a);
   }
   /** Blocks a sender and puts what is in the inbox into junk. */
-  async block(messageId: number): Promise<number | null> {
+  async block(messageId: number): Promise<Done> {
     const m = this.#row(messageId);
     if (this.#mail.isOwn(m.account_id, m.from_addr)) throw new Error(t('This is your own address.'));
     const before = this.#mail.store.lists(m.from_addr).includes('blocked');
     this.setSender(m.from_addr, 'blocked', true);
-    return this.#mail.remember(await this.#actAll(this.#fromSender(m, true).map((r) => r.id), { type: 'junk' }), before ? undefined : () => this.setSender(m.from_addr, 'blocked', false));
+    const { moved, error } = await this.#actAll(this.#fromSender(m, true).map((r) => r.id), { type: 'junk' });
+    return { error, undo: this.#mail.remember(moved, before ? undefined : () => this.setSender(m.from_addr, 'blocked', false)) };
   }
 
   /** New mail of blocked senders and ignored conversations. Returns what is no longer in the inbox. */
@@ -132,26 +133,28 @@ export class MailTools {
     if (!f) throw new Error(t('The folder no longer exists on the server.'));
     this.#rule(address, name, { type: 'move', value: f.path });
   }
-  async sweep(o: Sweep): Promise<{ moved: number; undo: number | null }> {
+  async sweep(o: Sweep): Promise<Done & { moved: number }> {
     const m = this.#row(o.messageId), all = this.#fromSender(m);
     const folder = typeof o.to === 'number' ? this.#mail.store.folderRow(o.to) : null;
     if (typeof o.to === 'number' && !folder) throw new Error(t('The folder no longer exists on the server.'));
     const rows = o.what === 'latest' ? all.slice(1) : o.what === 'old' ? all.filter((r) => r.date < Date.now() - OLD) : all;
-    const moved = await this.#actAll(rows.map((r) => r.id), typeof o.to === 'number' ? { type: 'move', folderId: o.to } : { type: o.to });
+    const { moved, error } = await this.#actAll(rows.map((r) => r.id), typeof o.to === 'number' ? { type: 'move', folderId: o.to } : { type: o.to });
+    if (error && !moved.length) throw new Error(error);
     const back = o.always && o.what === 'all' ? this.#rule(m.from_addr, m.from_name, folder ? { type: 'move', value: folder.path } : { type: String(o.to), value: '' }) : null;
-    return { moved: rows.length, undo: this.#mail.remember(moved, back ?? undefined) };
+    return { moved: error ? moved.length : rows.length, error, undo: this.#mail.remember(moved, back ?? undefined) };
   }
 
   /** The conversation goes to the trash, and so does everything that still comes. */
-  async ignore(messageId: number, on: boolean): Promise<number | null> {
+  async ignore(messageId: number, on: boolean): Promise<Done> {
     const m = this.#row(messageId);
     const listen = () => { for (const table of ['ignored_threads', 'ignored_mails']) this.#db.run(`DELETE FROM ${table} WHERE account_id = ? AND thread_id = ?`, m.account_id, m.thread_id); this.#changed(); };
-    if (!on) { listen(); return null; }
+    if (!on) { listen(); return { undo: null }; }
     this.#db.run('INSERT OR IGNORE INTO ignored_threads VALUES (?, ?)', m.account_id, m.thread_id);
     // Once the trash is empty, only these tell that a reply belongs to it.
     this.#db.run(`INSERT OR IGNORE INTO ignored_mails SELECT account_id, message_id, thread_id FROM messages WHERE account_id = ? AND thread_id = ? AND message_id <> ''`, m.account_id, m.thread_id);
     const ids = this.#db.all(`SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.account_id = ? AND m.thread_id = ? AND (f.role = 'inbox' OR f.id = ?) AND f.role IS NOT 'trash'`, m.account_id, m.thread_id, m.folder_id).map((r) => r.id as number);
-    return this.#mail.remember(await this.#actAll(ids, { type: 'delete' }), listen);
+    const { moved, error } = await this.#actAll(ids, { type: 'delete' });
+    return { error, undo: this.#mail.remember(moved, listen) };
   }
 
   /** Messages whose whole text, also what stands between quotes, is quoted in a later one. Flagged ones and those with attachments stay. */
@@ -161,15 +164,15 @@ export class MailTools {
     const rows = this.#mail.store.thread(m.id).map((r) => ({ r, all: flat(String(r.text).slice(0, 200_000)), own: flat(String(r.text).slice(0, 100_000).replace(/^[^\S\n]*>.*$/gm, '')) }));
     return rows.filter(({ r, own }, i) => r.folder_id === m.folder_id && !r.flagged && !r.has_attachments && own.length > 15 && rows.slice(i + 1).some((later) => later.all.length > own.length && later.all.includes(own))).map(({ r }) => r.id as number);
   }
-  async cleanUp(messageId: number): Promise<{ moved: number; undo: number | null }> {
-    const ids = this.redundant(messageId);
-    return { moved: ids.length, undo: this.#mail.remember(await this.#actAll(ids, { type: 'delete' })) };
+  async cleanUp(messageId: number): Promise<Done & { moved: number }> {
+    const { moved, error } = await this.#actAll(this.redundant(messageId), { type: 'delete' });
+    return { moved: moved.length, error, undo: this.#mail.remember(moved) };
   }
 
   // ---- folders ----
   #inFolder(id: number, where = '1'): number[] { return this.#db.all(`SELECT id FROM messages WHERE folder_id = ? AND ${where}`, id).map((r) => r.id as number); }
-  readFolder(id: number) { return this.#actAll(this.#inFolder(id, 'seen = 0'), { type: 'read' }); }
+  readFolder(id: number) { return this.#mail.act(this.#inFolder(id, 'seen = 0'), { type: 'read' }); }
   /** From the trash for good, from everywhere else into the trash. */
-  async emptyFolder(id: number): Promise<number | null> { return this.#mail.remember(await this.#actAll(this.#inFolder(id), { type: 'delete' })); }
+  async emptyFolder(id: number): Promise<Done> { const { moved, error } = await this.#actAll(this.#inFolder(id), { type: 'delete', forever: true }); return { error, undo: this.#mail.remember(moved) }; }
   favorite(id: number, on: boolean) { this.#db.run('UPDATE folders SET favorite = ? WHERE id = ?', Number(on), id); this.#changed(); }
 }

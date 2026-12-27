@@ -3,7 +3,7 @@ import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
 import { splitMbox } from '../../shared/mbox.ts';
 import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderCount, SenderList } from '../../shared/types.ts';
-import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet, when, openWindow } from './api.ts';
+import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, tell, textToHtml, useGet, when, openWindow } from './api.ts';
 import { alone, useApp } from './app.tsx';
 import { languageOf } from './lang.ts';
 import type { Action } from './mail.tsx';
@@ -15,8 +15,13 @@ type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
 export type Asked = 'meeting' | 'due' | 'snooze' | 'sender' | 'headers' | null;
 const seen = () => refresh('list', 'boot', 'thread', 'today');
 /** Says what happened and offers to take it back. */
-export function undoable(ui: UiState, text: string, undo: number | null) {
-  ui.toast(text, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(() => { seen(); refresh('rules', 'sweep'); }) } } : {});
+export function undoable(ui: UiState, text: string, undo: number | null, error?: string) {
+  ui.toast(error ?? text, undo ? { error: !!error, ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(() => { seen(); refresh('rules', 'sweep'); }) } } : { error: !!error });
+}
+/** Like undoable, for what takes the open message away. Its own window closes, so the main window says it. */
+function taken(ui: UiState, m: MessageFull, onGone: () => void, text: string, r: { undo: number | null; error?: string }) {
+  if (alone()) tell({ ids: [m.id], done: text, undo: r.undo, error: r.error }); else undoable(ui, text, r.undo, r.error);
+  onGone();
 }
 
 /** Runs the steps in a sensible order: what opens an editor needs the message before it moves away. */
@@ -74,14 +79,14 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
   const item = (icon: ReactNode, label: string, run: () => unknown) => <button type="button" onClick={() => { close(); void run(); }}>{icon}{label}</button>;
   const ai = boot.settings.aiEnabled && m.smime !== 'sealed', account = boot.accounts.find((a) => a.id === m.accountId)!, incoming = m.folderRole !== 'sent' && m.folderRole !== 'drafts';
   const ignore = async () => {
-    const r = await ui.attempt(api<{ undo: number | null }>('POST', `/messages/${m.id}/ignore`, { on: !m.ignored }));
+    const r = await ui.attempt(api<{ undo: number | null; error?: string }>('POST', `/messages/${m.id}/ignore`, { on: !m.ignored }));
     if (!r) return;
-    if (m.ignored) ui.toast(t('New replies arrive in the inbox again')); else { onGone(); undoable(ui, t('Conversation ignored. New replies go to the trash.'), r.undo); }
+    if (m.ignored) ui.toast(t('New replies arrive in the inbox again')); else taken(ui, m, onGone, t('Conversation ignored. New replies go to the trash.'), r);
     seen();
   };
   const clean = async () => {
-    const r = await ui.attempt(api<{ moved: number; undo: number | null }>('POST', `/messages/${m.id}/cleanup`));
-    if (r) undoable(ui, r.moved ? t('{n} messages removed that are quoted in later ones', { n: r.moved }) : t('Nothing to clean up here'), r.undo);
+    const r = await ui.attempt(api<{ moved: number; undo: number | null; error?: string }>('POST', `/messages/${m.id}/cleanup`));
+    if (r) undoable(ui, r.moved ? t('{n} messages removed that are quoted in later ones', { n: r.moved }) : t('Nothing to clean up here'), r.undo, r.error);
     seen();
   };
   const attached = async () => {
@@ -179,14 +184,14 @@ function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; o
   };
   const sweep = async () => {
     onClose();
-    const r = await ui.attempt(api<{ moved: number; undo: number | null }>('POST', `/messages/${m.id}/sweep`, { what, to: Number(to) || to, always: always && what === 'all' }));
-    if (r) { onGone(); undoable(ui, t('{n} messages cleaned up', { n: r.moved }), r.undo); }
+    const r = await ui.attempt(api<{ moved: number; undo: number | null; error?: string }>('POST', `/messages/${m.id}/sweep`, { what, to: Number(to) || to, always: always && what === 'all' }));
+    if (r) taken(ui, m, onGone, t('{n} messages cleaned up', { n: r.moved }), r);
     seen(); refresh('sweep', 'rules');
   };
   const block = async () => {
     onClose();
-    const r = await ui.attempt(api<{ undo: number | null }>('POST', `/messages/${m.id}/block`));
-    if (r) { onGone(); undoable(ui, t('Blocked. Messages from {name} go to junk.', { name: m.from.address }), r.undo); }
+    const r = await ui.attempt(api<{ undo: number | null; error?: string }>('POST', `/messages/${m.id}/block`));
+    if (r) taken(ui, m, onGone, t('Blocked. Messages from {name} go to junk.', { name: m.from.address }), r);
     seen();
   };
   const place = lists.includes('focused') ? 'focused' : lists.includes('other') ? 'other' : '';
@@ -267,7 +272,7 @@ async function bring(ui: UiState, folder: Folder, files: File[]) {
 export function FolderItems({ folder, close, onEdit }: { folder: Folder; close: () => void; onEdit: () => void }) {
   const { boot } = useApp();
   const ui = useUi();
-  const post = async (path: string, done: string) => { close(); const r = await ui.attempt(api<{ undo?: number | null }>('POST', `/folders/${folder.id}/${path}`)); if (r) undoable(ui, done, r.undo ?? null); seen(); };
+  const post = async (path: string, done: string) => { close(); const r = await ui.attempt(api<{ undo?: number | null; error?: string }>('POST', `/folders/${folder.id}/${path}`)); if (r) undoable(ui, done, r.undo ?? null, r.error); seen(); };
   return <>
     <button type="button" disabled={!folder.unread} onClick={() => void post('read', t('All marked as read'))}>{t('Mark all as read')}</button>
     <button type="button" onClick={() => { close(); void ui.attempt(api('PUT', `/folders/${folder.id}/favorite`, { on: !folder.favorite })).then(() => refresh('boot')); }}>{folder.favorite ? t('Remove from favorites') : t('Add to favorites')}</button>
