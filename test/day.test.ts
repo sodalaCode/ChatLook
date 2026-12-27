@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ComposePayload, MessageFull, Today } from '../shared/types.ts';
-import { until } from './support/app.ts';
+import { app, until } from './support/app.ts';
 import { demo } from './support/demo.ts';
 
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('sv-SE');
@@ -87,4 +87,24 @@ test('the day: what is due, and a summary only on request', async () => {
     await t.api('POST', '/today/brief');
     assert.doesNotMatch(t.ai.requests.at(-1).input[0].content, /@lakeview-hotel|@brandt-timber|Brandt Timber: /);
   } finally { await t.stop(); }
+});
+
+test('the overview in the morning: only with a time in the settings, and once a day', async () => {
+  const t = await demo(() => ({ json: { answer: 'A quiet day.' } }));
+  const again = () => app({ dataDir: t.dataDir, chatgpt: { issuer: t.ai.base, apiBase: `${t.ai.base}/v1` } });
+  await t.close();
+  let a = await again();
+  try {
+    assert.equal((await a.api<Today>('GET', '/today')).brief, null);
+    for (const at of ['23:59:00', '8']) await assert.rejects(a.api('PATCH', '/settings', { aiBriefAt: at }));
+    await a.api('PATCH', '/settings', { aiBriefAt: '00:00' });
+    await a.close();
+    a = await again();
+    assert.equal((await until('overview', async () => (await a.api<Today>('GET', '/today')).brief)).text, 'A quiet day.');
+    const count = t.ai.requests.length;
+    await a.close();
+    a = await again();
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.equal(t.ai.requests.length, count);
+  } finally { await a.stop(); t.ai.close(); }
 });

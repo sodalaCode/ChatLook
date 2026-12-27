@@ -191,6 +191,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
       calendar.checkReminders(); pim.checkReminders();
       if (!opts.demo) calendar.checkFeeds();
       followUps.check();
+      void day.morning().then((b) => { if (b) { bus.emit({ type: 'tasks' }); bus.emit({ type: 'notify', kind: 'ai', title: t('Your day'), body: b.text.replace(/\s*\[M\d+\]/g, '').split('\n')[0]!.slice(0, 200) }); } }, (e: Error) => console.error('Overview:', e.message));
     } catch (e) { console.error('Reminders:', (e as Error).message); }
   };
   const timer = setInterval(tick, 30_000);
