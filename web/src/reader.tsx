@@ -1,4 +1,4 @@
-import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
@@ -150,11 +150,13 @@ function Invite({ m }: { m: MessageFull }) {
   const i = m.invite!;
   const [busy, setBusy] = useState(false);
   const respond = async (status: 'accepted' | 'tentative' | 'declined') => { setBusy(true); await ui.attempt(api('POST', `/messages/${m.id}/invite`, { status, comment: '' }), t('{status}. The organizer will be informed.', { status: t(STATUS[status]) })); setBusy(false); refresh('thread', 'calendar'); };
-  const date = new Date(i.start).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', ...(i.allDay ? { timeZone: 'UTC' } : {}) });
+  const day = (o: Intl.DateTimeFormatOptions) => new Date(i.start).toLocaleDateString(locale(), { ...o, ...(i.allDay ? { timeZone: 'UTC' } : {}) });
+  const off = i.method === 'CANCEL' || i.myStatus === 'declined';
   return (
-    <div className="invite">
-      <div><b>{i.title || t('Event')}</b><span>{date}{!i.allDay && `, ${time(i.start)} – ${time(i.end)}`}{i.recurring && `, ${t('recurring')}`}</span>{i.location && <span>{i.location}</span>}</div>
-      {i.method === 'REQUEST' ? <div className="invite-actions">{i.myStatus && i.myStatus !== 'needs-action' && <span className="chip">{t(STATUS[i.myStatus])}</span>}
+    <div className={`invite${off ? ' off' : ''}`}>
+      <span className="leaf" aria-hidden><i>{day({ month: 'short' })}</i><b>{day({ day: 'numeric' })}</b></span>
+      <div><b dir="auto">{i.title || t('Event')}</b><span><Clock size={14} aria-hidden />{day({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{!i.allDay && `, ${time(i.start)} – ${time(i.end)}`}{i.recurring && `, ${t('recurring')}`}</span>{i.location && <span dir="auto"><MapPin size={14} aria-hidden />{i.location}</span>}</div>
+      {i.method === 'REQUEST' ? <div className="invite-actions">{i.myStatus && i.myStatus !== 'needs-action' && <span className={`chip ${i.myStatus}`}>{t(STATUS[i.myStatus])}</span>}
         <Button kind={i.myStatus ? 'plain' : 'main'} disabled={busy} onClick={() => void respond('accepted')}>{t('Accept')}</Button><Button disabled={busy} onClick={() => void respond('tentative')}>{t('Maybe')}</Button><Button disabled={busy} onClick={() => void respond('declined')}>{t('Decline')}</Button></div>
         : <span className="chip">{i.method === 'CANCEL' ? t('Event cancelled') : i.method === 'REPLY' ? t('Reply to an invitation') : t('Event')}</span>}
     </div>
@@ -172,8 +174,8 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const [wish, setWish] = useState('');
   // An answer to a suspicious mail is not put forward.
   const wary = m.warnings.length > 0;
-  // In a small window the message comes first; the draft is one tap away.
-  const [open, setOpen] = useState(!wary && !matchMedia('(max-width: 760px)').matches);
+  // In a small or low window the message comes first; the draft is one tap away.
+  const [open, setOpen] = useState(!wary && !matchMedia('(max-width: 760px), (max-height: 740px)').matches);
   const [toAll, setToAll] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false);
   const stamp = ai?.updatedAt;
@@ -210,7 +212,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
       </header>
       {open && <>
         <div className="dock-scroll">
-          {ai.openQuestions.length > 0 && <div className="questions"><b>{t('What the AI does not know:')}</b><ul>{ai.openQuestions.map((q) => <li key={q}>{q}</li>)}</ul></div>}
+          {ai.openQuestions.length > 0 && <div className="questions"><b>{t('What the AI does not know:')}</b><ul>{ai.openQuestions.map((q) => <li key={q}><bdi>{q}</bdi></li>)}</ul></div>}
           <textarea ref={area} dir="auto" aria-label={t('Text of the draft')} value={text} onChange={(e) => { dirty.current = true; setText(e.target.value); }} spellCheck />
           {ai.sources.length > 0 && <div className="sources">{ai.sources.map((s, i) => <details key={i}><summary><FileText size={13} />{s.title}</summary><p>{s.snippet}</p></details>)}</div>}
         </div>

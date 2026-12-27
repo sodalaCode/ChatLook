@@ -17,7 +17,13 @@ export const useUi = () => useContext(UiContext);
 
 export function UiProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const next = useRef(1);
+  const next = useRef(1), box = useRef<HTMLDivElement>(null);
+  // An open dialog lies above the whole page. Shown anew, the messages lie above the dialog.
+  useEffect(() => {
+    const el = box.current!;
+    if (!el.matches(':popover-open')) el.showPopover();
+    else if (toasts.length && document.querySelector('dialog[open]')) { el.hidePopover(); el.showPopover(); }
+  }, [toasts]);
   const drop = (id: number) => setToasts((all) => all.filter((x) => x.id !== id));
   const [ui] = useState<UiState>(() => {
     const toast: UiState['toast'] = (text, { ms, ...more } = {}) => {
@@ -35,7 +41,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   return (
     <UiContext.Provider value={ui}>
       {children}
-      <div className="toasts" role="status">
+      <div className="toasts" role="status" popover="manual" ref={box}>
         {toasts.map((item) => (
           <div key={item.id} className={`toast${item.error ? ' error' : ''}`}>
             <span>{item.text}</span>
