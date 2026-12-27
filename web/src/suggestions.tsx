@@ -2,7 +2,7 @@ import { CalendarPlus, FolderInput, ListPlus, UserPlus, X } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Suggestion } from '../../shared/types.ts';
-import { api, isoDay, isoLocal, refresh } from './api.ts';
+import { api, change, isoDay, isoLocal, refresh } from './api.ts';
 import { useApp } from './app.tsx';
 import { useUi } from './ui.tsx';
 
@@ -34,7 +34,7 @@ export function Suggestions({ list, onMoved }: { list: Suggestion[]; onMoved?: (
       return;
     }
     await close(s, 'done');
-    if (await ui.attempt(api('POST', '/messages/actions', { ids: [s.messageId], action: { type: 'move', folderId: s.folderId } }), t('Moved to “{folder}”', { folder: s.path }))) { refresh('list', 'boot', 'thread'); onMoved?.(); }
+    if (await change(ui, [s.messageId], { type: 'move', folderId: s.folderId }, t('Moved to “{folder}”', { folder: s.path }))) onMoved?.();
   };
   if (!list.length && !open) return null;
   return (

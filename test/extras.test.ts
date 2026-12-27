@@ -15,6 +15,33 @@ const payload = (accountId: number, more: Partial<ComposePayload> = {}): Compose
 });
 const nothing = () => ({ json: {} });
 
+test('undo: moved mail returns to where it was, permanent deletion stays', async () => {
+  const t = await demo(nothing);
+  try {
+    const place = async (id: number) => { const m = await t.api<MessageFull>('GET', `/messages/${id}`); return m.folderName; };
+    const act = (ids: number[], action: object) => t.api<{ undo: number | null }>('POST', '/messages/actions', { ids, action }), undo = (n: number | null) => t.api('POST', '/messages/undo', { undo: n });
+    const { folders } = await t.boot(), named = (name: string) => folders.find((f: any) => f.name === name)!.id;
+    const [a, b, c] = (await t.api('GET', `/messages?folderId=${named('Inbox')}`)).map((m: any) => m.id) as number[];
+    await act([b!], { type: 'move', folderId: named('Projects') });
+    const later = Date.now() + 3_600_000;
+    await act([c!], { type: 'snooze', until: later });
+    // From two folders at once, one of them snoozed.
+    const gone = await act([a!, b!, c!], { type: 'delete' });
+    assert.deepEqual(await Promise.all([a!, b!, c!].map(place)), ['Trash', 'Trash', 'Trash']);
+    const other = await act([a!], { type: 'move', folderId: named('Archive') });
+    await undo(gone.undo);
+    assert.deepEqual(await Promise.all([a!, b!, c!].map(place)), ['Inbox', 'Projects', 'Inbox'], 'also what was moved once more since');
+    assert.equal(t.sql('SELECT snoozed_until AS s FROM messages WHERE id = ?', c)[0]!.s, later);
+    await assert.rejects(undo(gone.undo), /no longer exists/, 'only once');
+    await undo(other.undo);
+    assert.equal(await place(a!), 'Trash');
+
+    assert.equal((await act([a!], { type: 'read' })).undo, null);
+    assert.equal((await act([b!], { type: 'move', folderId: named('Projects') })).undo, null, 'it is there already');
+    assert.equal((await act([a!], { type: 'delete' })).undo, null, 'deleted for good');
+  } finally { await t.stop(); }
+});
+
 test('warnings: pretended sender and disguised link, nothing for ordinary mail', async () => {
   const t = await demo(nothing);
   try {

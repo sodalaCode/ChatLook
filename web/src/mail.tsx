@@ -5,7 +5,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { isRtl, locale, t } from '../../shared/i18n.ts';
 import type { Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
-import { answer, api, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
+import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
@@ -65,8 +65,7 @@ export function MailPage() {
       if (open && gone.has(open)) setOpen(rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
       setMarked(new Set());
     }
-    await ui.attempt(idsOf(targets).then((ids) => api('POST', '/messages/actions', { ids, action })), done);
-    refresh('list', 'boot', 'thread');
+    await change(ui, idsOf(targets), action, done);
   };
   const current = rows.find((r) => r.id === open);
   const selection = marked.size ? rows.filter((r) => marked.has(r.id)) : current ? [current] : [];
