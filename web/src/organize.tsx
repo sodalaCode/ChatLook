@@ -1,4 +1,4 @@
-import { AlarmClock, AppWindow, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, MessageCircleQuestion, Send, ShieldQuestion, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
+import { AlarmClock, AppWindow, TextSearch, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, MessageCircleQuestion, Send, ShieldQuestion, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
 import { splitMbox } from '../../shared/mbox.ts';
@@ -107,6 +107,7 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     {ai && item(<MessageCircleQuestion size={15} />, t('Ask about this conversation'), () => askAbout(m.id))}
     <MenuRest>
     {!alone() && item(<AppWindow size={15} />, t('Open in a new window'), () => openWindow(m.id))}
+    {item(<TextSearch size={15} />, t('Find in this message'), () => dispatchEvent(new Event('find')))}
     {ai && incoming && item(<ShieldQuestion size={15} />, t('Check for fraud'), () => askAbout(m.id, true))}
     {'speechSynthesis' in window && item(reading ? <VolumeX size={15} /> : <Volume2 size={15} />, reading ? t('Stop reading aloud') : t('Read aloud'), () => (reading ? speechSynthesis.cancel() : speak(m)))}
     {item(<Forward size={15} />, t('Forward as attachment'), attached)}
