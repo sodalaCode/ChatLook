@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F 或 /',
+  'Ctrl+K or /': 'Ctrl+K 或 /',
   'Previous or next message': '上一封或下一封邮件',
   'Del': 'Del',
   'Overdue': '已逾期',

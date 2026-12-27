@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, CheckSquare, Mail, Search, Settings as Cog, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CheckSquare, Mail, Settings as Cog, Users } from 'lucide-react';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
@@ -7,6 +7,7 @@ import { Compose, type ComposeState } from './compose.tsx';
 import { TitleBar } from './frame.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
+import { Find } from './palette.tsx';
 import { useUi } from './ui.tsx';
 
 const CalendarPage = lazy(() => import('./calendar.tsx'));
@@ -50,7 +51,6 @@ export function App() {
   const [compose, setCompose] = useState<ComposeState | null>(null);
   const [wanted, want] = useState<number | null>(null);
   const [query, setQuery] = useState('');
-  const searchRef = useRef<HTMLInputElement>(null);
   const bootRef = useRef(boot);
   bootRef.current = boot;
 
@@ -81,17 +81,6 @@ export function App() {
       note.onclick = () => { window.focus(); open?.(); };
     } else ui.toast(`${n.title}: ${n.body}`, { error: n.kind === 'error', ms: n.kind === 'reminder' ? 20_000 : 7_000, action: open && { label: t('Open'), run: open } });
   }), [go, ui]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
-      if (mod ? e.key.toLowerCase() !== 'f' || e.shiftKey : e.key !== '/' || e.altKey) return;
-      e.preventDefault(); searchRef.current?.focus();
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, []);
 
   useEffect(() => { if (route.page !== 'mail') setQuery(''); }, [route.page]);
 
@@ -129,11 +118,7 @@ export function App() {
     <Context.Provider value={state}>
       <div className="app" key={boot.language}>
         <TitleBar>
-          <label className="find" role="search"><Search size={16} />
-            <input ref={searchRef} type="search" placeholder={t('Search, e.g. from:smith has:attachment')} aria-label={t('Search')} value={query}
-              title={t('from: to: subject: text: has:attachment is:unread is:flagged\nbefore:2026-01-31 after:2026-01-01 "exact phrase"')}
-              onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && route.page !== 'mail') go('mail'); }} />
-            <kbd aria-hidden>/</kbd></label>
+          <Find onMail={route.page === 'mail'} />
         </TitleBar>
         <nav className="rail" aria-label={t('Sections')}>
           {PAGES.map(([page, label, Icon]) => (

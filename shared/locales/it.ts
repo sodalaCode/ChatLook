@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Maiusc+R',
   'Ctrl+Shift+F': 'Ctrl+Maiusc+F',
   'Ctrl+Enter': 'Ctrl+Invio',
-  'Ctrl+F or /': 'Ctrl+F o /',
+  'Ctrl+K or /': 'Ctrl+K o /',
   'Previous or next message': 'Messaggio precedente o successivo',
   'Del': 'Canc',
   'Overdue': 'In ritardo',

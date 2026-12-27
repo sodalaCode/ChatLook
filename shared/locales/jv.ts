@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F utawa /',
+  'Ctrl+K or /': 'Ctrl+K utawa /',
   'Previous or next message': 'Pesen sadurunge utawa sabanjure',
   'Del': 'Del',
   'Overdue': 'Kliwat wektu',

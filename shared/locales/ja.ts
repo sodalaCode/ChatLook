@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F または /',
+  'Ctrl+K or /': 'Ctrl+K または /',
   'Previous or next message': '前または次のメッセージ',
   'Del': 'Del',
   'Overdue': '期限超過',

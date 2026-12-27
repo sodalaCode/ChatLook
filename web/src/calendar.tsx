@@ -23,7 +23,7 @@ function isoWeek(d: Date): number {
 interface Editing { event: EventInput; from: CalendarOccurrence | null }
 
 export default function CalendarPage() {
-  const { boot } = useApp();
+  const { boot, detail } = useApp();
   const ui = useUi();
   const [view, setView] = useState<View>(() => (innerWidth < 760 ? 'day' : (localStorage.getItem('calendarView') as View | null) ?? 'week'));
   const [day, setDay] = useState(() => midnight(new Date()));
@@ -48,6 +48,9 @@ export default function CalendarPage() {
     const end = new Date(at.getTime() + 30 * 60_000);
     setEditing({ from: null, event: { accountId: calendars.at(-1)!.id, title: '', location: '', description: '', start: allDay ? isoDay(at) : isoLocal(at), end: allDay ? isoDay(addDays(at, 1)) : isoLocal(end), tz: TZ, allDay, rrule: null, reminderMinutes: allDay ? null : 15, showAs: 'busy', attendees: [] } });
   };
+  const fresh = () => create(day.getTime() === midnight(new Date()).getTime() ? next() : new Date(day.getTime() + 9 * 3_600_000));
+  // From the search in the title bar; the address goes back so that it works a second time.
+  useEffect(() => { if (detail === 'new') { location.replace('#/calendar'); fresh(); } /* eslint-disable-next-line */ }, [detail]);
   const edit = (e: CalendarOccurrence) => setEditing({ from: e, event: { accountId: e.accountId, title: e.title, location: e.location, description: e.description, start: e.allDay ? isoDay(startOf(e)) : isoLocal(new Date(e.start)), end: e.allDay ? isoDay(endOf(e)) : isoLocal(new Date(e.end)), tz: TZ, allDay: e.allDay, rrule: e.rrule, reminderMinutes: e.reminderMinutes, showAs: e.showAs, attendees: e.attendees.map(({ name, address }) => ({ name, address })) } });
   const next = () => { const d = new Date(); d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0); return d; };
 
@@ -56,7 +59,7 @@ export default function CalendarPage() {
   return (
     <main className="page calendar">
       <header className="page-head">
-        <Button kind="main" icon={<Plus size={16} />} onClick={() => create(day.getTime() === midnight(new Date()).getTime() ? next() : new Date(day.getTime() + 9 * 3_600_000))}>{t('New event')}</Button>
+        <Button kind="main" icon={<Plus size={16} />} onClick={fresh}>{t('New event')}</Button>
         <Button onClick={() => setDay(midnight(new Date()))}>{t('Today')}</Button>
         <div className="pair"><IconButton label={t('Back')} onClick={() => move(-1)}><ChevronLeft size={19} /></IconButton><IconButton label={t('Continue')} onClick={() => move(1)}><ChevronRight size={19} /></IconButton></div>
         <h1>{head}{view !== 'month' && <small>{t('Week {n}', { n: isoWeek(days[0]!) })}</small>}</h1>

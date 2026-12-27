@@ -1,5 +1,5 @@
 import { Building2, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, StickyNote, Trash2, Upload, Users } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { CalendarOccurrence, Contact, ContactInput, MessageSummary } from '../../shared/types.ts';
 import { api, emptyMail, endOf, refresh, startOf, useGet, when } from './api.ts';
@@ -10,7 +10,7 @@ import { Avatar, Button, Dialog, Empty, Field, IconButton, useUi } from './ui.ts
 const EMPTY: ContactInput = { accountId: null, name: '', email: '', phone: '', company: '', jobTitle: '', address: '', notes: '' };
 
 export default function ContactsPage() {
-  const { boot, compose, go } = useApp();
+  const { boot, compose, go, detail } = useApp();
   const ui = useUi();
   const all = useGet<Contact[]>('contacts', '/contacts').data ?? [];
   const [q, setQ] = useState('');
@@ -22,6 +22,9 @@ export default function ContactsPage() {
   // Next to the list there is room for a card, so the first one is shown until another is chosen.
   const c = chosen ?? (innerWidth > 760 ? list[0] : undefined);
   const books = boot.accounts.filter((a) => a.capabilities.contacts);
+  const fresh = () => setEdit({ ...EMPTY, accountId: books[0]?.id ?? null, id: null });
+  // From the search in the title bar; the address goes back so that it works a second time.
+  useEffect(() => { if (detail === 'new') { location.replace('#/contacts'); fresh(); } /* eslint-disable-next-line */ }, [detail]);
   const save = async () => {
     const { id, ...input } = edit!;
     if (await ui.attempt(api(id ? 'PUT' : 'POST', `/contacts${id ? `/${id}` : ''}`, { accountId: input.accountId, name: input.name, email: input.email, phone: input.phone, company: input.company, jobTitle: input.jobTitle, address: input.address, notes: input.notes }), t('Saved'))) { refresh('contacts'); setEdit(null); }
@@ -31,7 +34,7 @@ export default function ContactsPage() {
     <main className={`page split${chosen ? ' reading' : ''}`}>
       <section className="list-pane">
         <header className="page-head">
-          <Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ ...EMPTY, accountId: books[0]?.id ?? null, id: null })}>{t('New contact')}</Button>
+          <Button kind="main" icon={<Plus size={16} />} onClick={fresh}>{t('New contact')}</Button>
           <span className="push" /><IconButton label={t('Import vCard')} onClick={() => file.current?.click()}><Upload size={17} /></IconButton>
           <a className="icon-btn" href="/api/contacts.vcf" download aria-label={t('Export as vCard')} title={t('Export as vCard')}><Download size={17} /></a>
           <input ref={file} type="file" accept=".vcf,text/vcard" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const r = await ui.attempt(f.text().then((vcf) => api<{ imported: number }>('POST', '/contacts/import', { vcf }))); if (r) ui.toast(t('Contacts imported: {n}', { n: r.imported })); }} />

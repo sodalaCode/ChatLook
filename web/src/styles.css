@@ -118,7 +118,7 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 .bar :is(button, input, label) { -webkit-app-region: no-drag; }
 .bar .logo { width: 26px; height: 26px; margin: 0 auto; }
 .find { position: relative; display: flex; align-items: center; color: var(--soft); }
-.find > svg { position: absolute; inset-inline-start: 12px; pointer-events: none; }
+.find > svg { position: absolute; z-index: 1; inset-inline-start: 12px; pointer-events: none; }
 .find input { min-height: 34px !important; padding: 5px 38px !important; font-size: 14px; color: var(--ink); text-overflow: ellipsis; background: light-dark(#ffffff8c, #ffffff12) !important; transition: background .15s, box-shadow .15s; }
 .find input:hover { background: light-dark(#ffffffbf, #ffffff1a) !important; }
 .find input:focus-visible { background: var(--paper) !important; box-shadow: 0 6px 24px light-dark(#2b17301f, #0006); }
@@ -131,6 +131,16 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 .rail a[aria-current] { color: var(--plum); font-weight: 650; } .rail a[aria-current] i { background: light-dark(#6d2c6624, #dc9fd02e); }
 .rail a b { position: absolute; top: 0; inset-inline-start: calc(50% + 6px); min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; background: var(--plum); color: var(--on-plum); box-shadow: 0 0 0 2px var(--desk); }
 .rail .last { margin-top: auto; }
+/* The mark glides to the section one goes to. */
+@supports (anchor-name: --here) {
+  .rail { position: relative; } .rail a[aria-current] i { anchor-name: --here; background: none; }
+  .rail::before { content: ''; position: absolute; position-anchor: --here; inset: anchor(top) auto auto anchor(left); width: anchor-size(width); height: anchor-size(height); border-radius: 16px; background: light-dark(#6d2c6624, #dc9fd02e); transition: top .32s var(--out), left .32s var(--out); }
+}
+.page, .mail { animation: appear .2s ease-out; } @keyframes appear { from { opacity: 0; } }
+/* what the search finds */
+.found { position: absolute; z-index: 40; top: calc(100% + 6px); inset-inline: 0; max-height: min(560px, calc(100vh - var(--bar) - 24px)); overflow: auto; padding: 6px; border-radius: 16px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow); animation: rise .16s var(--out); --from: -5px; -webkit-app-region: no-drag; }
+.found h3 { padding: 10px 12px 4px; font-size: 12.5px; font-weight: 600; color: var(--soft); } .found button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 5px 12px; border-radius: 10px; font-size: 14.5px; text-align: start; } .found [aria-selected='true'] { background: var(--tint); }
+.found i { display: grid; place-items: center; width: 28px; flex: none; color: var(--soft); } .found [aria-selected='true'] i > svg { color: var(--plum); } .found .avatar { width: 28px; height: 28px; font-size: 12px; font-style: normal; } .found span:not(.avatar) { flex: 1; min-width: 0; display: grid; } .found :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .found b { font-weight: 550; } .found em { flex: none; font-size: 13px; font-style: normal; color: var(--soft); }
 .page, .list-pane, .read-pane { border-radius: var(--sheet); background: var(--paper); box-shadow: var(--edge); }
 .page { overflow: auto; min-width: 0; }
 .page.narrow { padding: 32px max(28px, calc((100% - 760px) / 2)) 60px; display: flex; flex-direction: column; gap: 20px; }
@@ -385,6 +395,6 @@ mark { border-radius: 4px; padding: 0 2px; margin: 0 -2px; background: var(--mar
 [dir=rtl] :is(.lucide-chevron-left, .lucide-chevron-right, .lucide-reply, .lucide-reply-all, .lucide-forward) { scale: -1 1; }
 [dir=rtl] * { letter-spacing: 0 !important; }
 .text-body, .settings textarea { unicode-bidi: plaintext; }
-[dir=rtl] :is(.row-2, .row-3, .facts dd, .block b, .block small) { text-align: right; }
+[dir=rtl] :is(.found b, .found small, .row-2, .row-3, .facts dd, .block b, .block small) { text-align: right; }
 .hours span { white-space: nowrap; }
 @media (max-width: 1180px) { [dir=rtl] .folders:not(.open) { translate: 110% 0; } }

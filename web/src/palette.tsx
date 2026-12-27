@@ -1,0 +1,96 @@
+import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Mail, Moon, PenLine, RefreshCw, Search, Sun, SunMoon, UserPlus, Users } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { t } from '../../shared/i18n.ts';
+import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
+import { api, emptyMail, nameOf, refresh, useGet, when } from './api.ts';
+import { useApp } from './app.tsx';
+import { Avatar, useUi } from './ui.tsx';
+
+interface Item { id: string; group: string; icon: ReactNode; title: string; note?: string; side?: string; run: () => void }
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Every word typed begins a word of the text. */
+const fits = (text: string, query: string) => { const words = plain(text).split(/[^\p{L}\p{N}]+/u); return plain(query).split(/\s+/).filter(Boolean).every((q) => words.some((w) => w.startsWith(q))); };
+
+/** Search in the title bar: finds messages, people and everything ChatLook can do. */
+export function Find({ onMail }: { onMail: boolean }) {
+  const { boot, go, compose, want, query, setQuery } = useApp();
+  const ui = useUi();
+  const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const [asked, setAsked] = useState('');
+  const q = query.trim();
+  useEffect(() => { const timer = setTimeout(() => setAsked(q), 160); return () => clearTimeout(timer); }, [q]);
+  useEffect(() => setActive(0), [q, open]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
+      if (mod ? !['f', 'k'].includes(e.key.toLowerCase()) || e.shiftKey || e.altKey : e.key !== '/' || e.altKey) return;
+      e.preventDefault(); input.current?.focus(); input.current?.select();
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+
+  const look = open && asked.length > 1 && asked === q;
+  const mails = useGet<MessageSummary[]>('list', look ? `/messages?limit=5&q=${encodeURIComponent(asked)}` : null).data;
+  const people = useGet<Address[]>('suggest', look && !asked.includes(':') ? `/suggest?q=${encodeURIComponent(asked)}` : null).data;
+
+  const commands = useMemo<Item[]>(() => {
+    const account = boot.accounts[0], theme = async (value: Settings['theme']) => { await ui.attempt(api('PATCH', '/settings', { theme: value })); refresh('boot'); };
+    const make = (id: string, icon: ReactNode, title: string, run: () => void): Item => ({ id, group: '', icon, title, run });
+    return [
+      ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)))] : []),
+      make('event', <CalendarPlus size={17} />, t('New event'), () => go('calendar', 'new')),
+      make('contact', <UserPlus size={17} />, t('New contact'), () => go('contacts', 'new')),
+      make('sync', <RefreshCw size={17} />, t('Send and receive'), () => void ui.attempt(api('POST', '/sync')).then(() => refresh('boot', 'list'))),
+      make('mail', <Mail size={17} />, t('Mail'), () => go('mail')),
+      make('calendar', <CalendarDays size={17} />, t('Calendar'), () => go('calendar')),
+      make('contacts', <Users size={17} />, t('Contacts'), () => go('contacts')),
+      make('tasks', <CheckSquare size={17} />, t('Tasks'), () => go('tasks')),
+      make('knowledge', <BookOpen size={17} />, t('Knowledge'), () => go('knowledge')),
+      ...([['accounts', t('Accounts')], ['ai', t('AI')], ['rules', t('Rules')], ['categories', t('Categories')], ['general', t('General')]] as const).map(([k, l]) => make(`settings-${k}`, <Cog size={17} />, `${t('Settings')} › ${l}`, () => go('settings', k))),
+      make('light', <Sun size={17} />, `${t('Appearance')} › ${t('Light')}`, () => void theme('light')),
+      make('dark', <Moon size={17} />, `${t('Appearance')} › ${t('Dark')}`, () => void theme('dark')),
+      make('system', <SunMoon size={17} />, `${t('Appearance')} › ${t('Same as the system')}`, () => void theme('system')),
+    ];
+  }, [boot, compose, go, ui]);
+
+  const items: Item[] = !q ? commands.slice(0, 4) : [
+    { id: 'search', group: '', icon: <Search size={17} />, title: t('“{text}”', { text: q }), side: t('Mail'), run: () => { if (!onMail) go('mail'); } },
+    ...commands.filter((c) => fits(c.title, q)).slice(0, 4),
+    ...(look ? people ?? [] : []).slice(0, 3).map((a): Item => ({ id: `p${a.address}`, group: t('Contacts'), icon: <Avatar {...a} />, title: nameOf(a), note: a.name ? a.address : '', side: t('Write email'), run: () => { const from = boot.accounts[0]; if (from) compose({ ...emptyMail(from.id, from.signature), to: [a] }); } })),
+    ...(look ? mails ?? [] : []).slice(0, 5).map((m): Item => {
+      const sent = boot.folders.find((f) => f.id === m.folderId)?.role === 'sent';
+      return { id: `m${m.id}`, group: t('Messages'), icon: <Avatar {...(sent && m.to[0]) || m.from} />, title: m.subject || t('(No subject)'), note: sent ? t('To {names}', { names: m.to.map(nameOf).join(', ') }) : nameOf(m.from), side: when(m.date), run: () => { want(m.id); go('mail'); } };
+    }),
+  ];
+  const at = Math.min(active, items.length - 1);
+  const pick = (item: Item) => {
+    // Only the search itself leaves its text behind; everything else has done its job.
+    if (item.id !== 'search') setQuery('');
+    input.current?.blur(); setOpen(false); item.run();
+  };
+  return (
+    <div className={`find${open ? ' open' : ''}`} role="search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+      <Search size={16} />
+      <input ref={input} type="search" role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={open && items[at] ? `found-${at}` : undefined} autoComplete="off"
+        placeholder={t('Search, e.g. from:smith has:attachment')} aria-label={t('Search')} value={query}
+        title={open ? undefined : t('from: to: subject: text: has:attachment is:unread is:flagged\nbefore:2026-01-31 after:2026-01-01 "exact phrase"')}
+        onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!open) setOpen(true); else setActive((at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length); }
+          else if (e.key === 'Enter' && items[at]) { e.preventDefault(); pick(items[at]); }
+          else if (e.key === 'Escape') { e.preventDefault(); if (query) setQuery(''); else { input.current?.blur(); setOpen(false); } }
+        }} />
+      <kbd aria-hidden>/</kbd>
+      {open && <div className="found" id="found" role="listbox" aria-label={t('Suggestions')}>{items.map((item, i) => (
+        <div key={item.id} role="presentation">{item.group && item.group !== items[i - 1]?.group && <h3 role="presentation">{item.group}</h3>}
+          <button type="button" id={`found-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => { if (i !== at) setActive(i); }} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
+            <i>{item.icon}</i><span><b dir="auto">{item.title}</b>{item.note && <small dir="auto">{item.note}</small>}</span>{item.side && <em>{item.side}</em>}</button></div>))}</div>}
+    </div>
+  );
+}

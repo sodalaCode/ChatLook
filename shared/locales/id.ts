@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F atau /',
+  'Ctrl+K or /': 'Ctrl+K atau /',
   'Previous or next message': 'Pesan sebelumnya atau berikutnya',
   'Del': 'Del',
   'Overdue': 'Terlambat',

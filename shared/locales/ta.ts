@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F அல்லது /',
+  'Ctrl+K or /': 'Ctrl+K அல்லது /',
   'Previous or next message': 'முந்தைய அல்லது அடுத்த செய்தி',
   'Del': 'Del',
   'Overdue': 'காலம் கடந்தவை',

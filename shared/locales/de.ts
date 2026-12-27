@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Strg+Umschalt+R',
   'Ctrl+Shift+F': 'Strg+Umschalt+F',
   'Ctrl+Enter': 'Strg+Enter',
-  'Ctrl+F or /': 'Strg+F oder /',
+  'Ctrl+K or /': 'Strg+K oder /',
   'Previous or next message': 'Vorige oder nächste Mail',
   'Del': 'Entf',
   'Overdue': 'Überfällig',

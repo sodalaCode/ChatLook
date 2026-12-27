@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F au /',
+  'Ctrl+K or /': 'Ctrl+K au /',
   'Previous or next message': 'Ujumbe uliotangulia au unaofuata',
   'Del': 'Del',
   'Overdue': 'Yamechelewa',

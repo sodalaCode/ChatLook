@@ -536,7 +536,7 @@ const texts: Dictionary = {
   'Ctrl+Shift+R': 'Ctrl+Shift+R',
   'Ctrl+Shift+F': 'Ctrl+Shift+F',
   'Ctrl+Enter': 'Ctrl+Enter',
-  'Ctrl+F or /': 'Ctrl+F ko /',
+  'Ctrl+K or /': 'Ctrl+K ko /',
   'Previous or next message': 'Saƙon da ya gabata ko na gaba',
   'Del': 'Del',
   'Overdue': 'Lokaci ya wuce',
