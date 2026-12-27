@@ -241,7 +241,7 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 .block li { min-width: 0; } .block li.soft { padding: 6px 0; font-size: 14px; } .block li > button { display: flex; align-items: center; gap: 12px; width: calc(100% + 20px); margin-inline: -10px; padding: 8px 10px; border-radius: 12px; font-size: 14.5px; transition: background .12s; } .block li > button:hover { background: var(--fill); }
 .block li span { min-width: 0; } .block li button > span:not(.avatar) { flex: 1; display: grid; } .block li :is(b, small, .task span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .block b { font-weight: 600; }
 .block time { flex: none; font-size: 13px; color: var(--soft); white-space: nowrap; } .overview-pair li:not(.task) time { width: 88px; align-self: start; padding-top: 2px; } .block time.late { color: var(--bad); font-weight: 600; }
-.block .task { display: flex; align-items: center; gap: 2px; } .block .task button > span { display: block; } .block .task button { flex: 1; min-width: 0; width: auto; margin-inline: 0 -10px; }
+.block .task { display: flex; align-items: center; gap: 2px; } .block .task button > span:not(.avatar) { display: block; } .block .task button { flex: 1; min-width: 0; width: auto; margin-inline: 0 -10px; }
 .block.ready { padding: 8px 18px 10px; border-radius: 16px; background: linear-gradient(var(--mark-soft), transparent 110px); box-shadow: 0 0 0 1.5px var(--mark); } .block.ready h2 svg:first-child { color: light-dark(#a86b00, #e9b665); }
 
 /* prepared answer: docked below the mail so that both stay in view */
@@ -479,3 +479,11 @@ mark { border-radius: 4px; padding: 0 2px; margin: 0 -2px; background: var(--mar
 /* the words of the search, in the list: plum, because gold belongs to ready drafts */
 .row mark { padding: 0; margin: 0; background: none; color: var(--plum); font-weight: 700; } .list-head h1 + .icon-btn { margin-inline-start: -4px; }
 @media (max-width: 760px) { .dock { max-height: 50%; } .dock > header { gap: 2px 12px; } .dock .wishes { flex-wrap: nowrap; padding-top: 6px; } .dock .wishes input { flex: 1 1 0; min-width: 0; } }
+
+/* while something loads, and several messages at once */
+.bones { padding: 12px; animation: appear .3s .25s backwards; } .bones.faced { display: grid; grid-template-columns: auto 1fr; gap: 12px; } .bones em { width: 34px; height: 34px; border-radius: 50%; background: var(--fill); } .bones span { display: grid; gap: 9px; align-content: start; padding-top: 3px; }
+.bones i { width: var(--w); height: 10px; border-radius: 5px; background: linear-gradient(100deg, var(--fill) 35%, var(--tint) 50%, var(--fill) 65%) 0 0 / 260% 100%; animation: looking 1.5s linear infinite; } .reader .bones { max-width: 620px; padding: 4px 0; } .reader .bones span { gap: 14px; } .reader[aria-busy] .reader-head { min-height: 52px; }
+.chosen { display: grid; align-content: center; justify-items: center; gap: 16px; height: 100%; padding: 32px 24px; } .chosen h1 { font-size: 24px; font-weight: 700; letter-spacing: -.015em; } .chosen .buttons { padding: 4px; border-radius: 14px; background: var(--pane); box-shadow: var(--edge); }
+.pile { display: grid; width: min(340px, 100%); padding-bottom: 34px; } .pile > div { --up: calc(var(--n) * 11px); grid-area: 1 / 1; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--raised); box-shadow: var(--edge), 0 8px 24px light-dark(#2b173014, #0005); translate: 0 var(--up); scale: calc(1 - var(--n) * .05); animation: rise .28s var(--out); }
+.pile > :nth-last-child(1) { --n: 0; } .pile > :nth-last-child(2) { --n: 1; } .pile > :nth-last-child(3) { --n: 2; } .pile > :nth-last-child(4) { --n: 3; } .pile > :not(:last-child) > * { visibility: hidden; } .pile span:not(.avatar) { display: grid; min-width: 0; } .pile :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pile small { color: var(--soft); }
+@media (max-width: 480px) { .tasks li > button:nth-child(2) { flex-wrap: wrap; gap: 3px 10px; } .tasks li > button:nth-child(2) > span { flex: 1 1 100%; } .tasks time { margin-inline-start: 0; } }

@@ -115,3 +115,8 @@ export function Marked({ text, words }: { text: string; words: string }) {
   if (!list.length) return text;
   return text.split(new RegExp(`(${list.join('|')})`, 'giu')).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
 }
+
+/** Grey lines while something loads. They only appear when it takes a moment. */
+export function Bones({ lines, face }: { lines: number; face?: boolean }) {
+  return <div className={`bones${face ? ' faced' : ''}`} aria-hidden>{face && <em />}<span>{Array.from({ length: lines }, (_, i) => <i key={i} style={{ '--w': `${[62, 94, 81, 97, 48][i % 5]}%` } as CSSProperties} />)}</span></div>;
+}

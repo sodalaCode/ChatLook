@@ -8,7 +8,7 @@ import { darken } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
-import { Avatar, Button, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, IconButton, Menu, useUi } from './ui.tsx';
 
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
@@ -24,7 +24,15 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
   if (error) return <div className="empty"><p>{error.message}</p><Button onClick={onBack}>{t('Back')}</Button></div>;
-  if (!thread || !m) return <div className="reader" />;
+  // The list already knows subject and sender, so they stand there at once.
+  if (!thread || !m) return (
+    <article className="reader" aria-busy><header className="reader-head"><span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span></header>
+      <div className="reader-scroll">{summary && <><h1 className="subject" dir="auto">{summary.subject || t('(No subject)')}</h1>
+        {summary.ai?.summary && <p className="summary"><Sparkles size={15} aria-hidden /><span dir="auto">{summary.ai.summary}</span></p>}
+        <section className="message"><header><Avatar {...summary.from} /><div className="message-who"><div><b>{nameOf(summary.from)}</b></div></div><time>{longDate(summary.date)}</time></header></section></>}
+        <Bones lines={5} /></div>
+    </article>
+  );
 
   // The newest message that carries a result of the AI leads.
   const withAi = [...thread].reverse().find((x) => x.ai && !isOwn(boot, x.accountId, x.from.address));

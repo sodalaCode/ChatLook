@@ -8,7 +8,7 @@ import { answer, api, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, u
 import { useApp } from './app.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Button, Dialog, Empty, IconButton, Marked, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, Empty, IconButton, Marked, Menu, useUi } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { local: 'drafts' | 'outbox' };
@@ -131,7 +131,7 @@ export function MailPage() {
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
-            : !rows.length ? !isPending && <Empty icon={search ? <Search size={28} strokeWidth={1.5} /> : <Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
+            : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={search ? <Search size={28} strokeWidth={1.5} /> : <Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
                 group = g;
@@ -154,10 +154,22 @@ export function MailPage() {
       </section>
       <Splitter width={width} onChange={setWidth} />
       <section className="read-pane" aria-label={t('Reading pane')}>
-        {open ? <Reader id={open} key={open} act={act} summary={current} onBack={() => setOpen(null)} actions={(m) => <RowActions rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
+        {marked.size > 1 ? <Chosen rows={selection} act={act} onClear={() => setMarked(new Set())} /> : open ? <Reader id={open} key={open} act={act} summary={current} onBack={() => setOpen(null)} actions={(m) => <RowActions rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
           : <Overview onOpen={setOpen} onDrafts={() => choose({ view: 'ai' })} />}
       </section>
     </main>
+  );
+}
+
+/** Several messages at once: a pile instead of the one that happened to be open. */
+function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void>; onClear: () => void }) {
+  return (
+    <div className="chosen">
+      <div className="pile" aria-hidden>{rows.slice(0, 4).reverse().map((r) => <div key={r.id}><Avatar {...r.from} /><span><b>{nameOf(r.from)}</b><small dir="auto">{r.subject || t('(No subject)')}</small></span></div>)}</div>
+      <h1>{t('{n} selected', { n: rows.length })}</h1>
+      <div className="buttons"><RowActions rows={rows} act={act} /></div>
+      <Button kind="quiet" onClick={onClear}>{t('Clear selection')}</Button>
+    </div>
   );
 }
 
