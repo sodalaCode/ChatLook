@@ -30,6 +30,8 @@ export function Find({ onMail }: { onMail: boolean }) {
       const mod = e.ctrlKey || e.metaKey;
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
       if (mod ? !['f', 'k'].includes(e.key.toLowerCase()) || e.shiftKey || e.altKey : e.key !== '/' || e.altKey) return;
+      // With a message open, Ctrl+F looks in there.
+      if (e.key.toLowerCase() === 'f' && document.querySelector('article.reader') && !document.querySelector('.compose-desk')) return;
       e.preventDefault(); input.current?.focus(); input.current?.select();
     };
     addEventListener('keydown', onKey);

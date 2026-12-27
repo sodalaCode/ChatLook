@@ -4,7 +4,9 @@ import { t } from '../../shared/i18n.ts';
 import { IconButton } from './ui.tsx';
 
 type View = Window & typeof globalThis;
-const MOST = 1000, MARKS = '::highlight(found) { background: #ffd34d; color: #1d1a20; } ::highlight(found-now) { background: #f08a24; color: #1d1a20; }';
+const MOST = 1000;
+/** The accent color as everywhere; documents of their own do not know it by its name. */
+const marks = (el: HTMLElement) => { const { color, backgroundColor } = getComputedStyle(el); return `::highlight(found) { background: color-mix(in srgb, ${backgroundColor} 28%, transparent); } ::highlight(found-now) { background: ${backgroundColor}; color: ${color}; }`; };
 /** Mails written in HTML stand in documents of their own. */
 const views = (root: HTMLElement): { view: View; body: HTMLElement; frame?: HTMLIFrameElement }[] => [{ view: window, body: root },
   ...[...root.querySelectorAll('iframe')].flatMap((frame) => { const doc = frame.contentDocument; return doc?.body && doc.defaultView ? [{ view: doc.defaultView as View, body: doc.body, frame }] : []; })];
@@ -35,6 +37,10 @@ function places(root: HTMLElement, words: string): { range: Range; frame?: HTMLI
 export function Find({ root, onClose }: { root: RefObject<HTMLElement | null>; onClose: () => void }) {
   const [words, setWords] = useState(''), [at, setAt] = useState(0), [count, setCount] = useState(0);
   const found = useRef<ReturnType<typeof places>>([]), styled = useRef(new WeakSet<Document>());
+  const tone = useRef<HTMLElement>(null);
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  // Whoever leaves the search goes on where they were.
+  useEffect(() => () => { if (document.activeElement === document.body) before?.focus(); }, [before]);
   const clear = () => { if (root.current) for (const { view } of views(root.current)) { view.CSS.highlights?.delete('found'); view.CSS.highlights?.delete('found-now'); } };
   useEffect(() => {
     const timer = setTimeout(() => { found.current = root.current && words.trim() ? places(root.current, words) : []; setCount(found.current.length); setAt(0); show(0); }, 120);
@@ -49,16 +55,19 @@ export function Find({ root, onClose }: { root: RefObject<HTMLElement | null>; o
     for (const { view, body } of views(box)) {
       if (!view.CSS.highlights) continue; // older browsers only scroll there
       const doc = body.ownerDocument, own = found.current.filter((x) => x.range.startContainer.ownerDocument === doc).map((x) => x.range);
-      if (!styled.current.has(doc)) { const sheet = new view.CSSStyleSheet(); sheet.replaceSync(MARKS); doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet]; styled.current.add(doc); }
+      if (!styled.current.has(doc)) { const sheet = new view.CSSStyleSheet(); sheet.replaceSync(marks(tone.current!)); doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet]; styled.current.add(doc); }
       view.CSS.highlights.set('found', new view.Highlight(...own));
       if (own.includes(now.range)) { const mark = new view.Highlight(now.range); mark.priority = 1; view.CSS.highlights.set('found-now', mark); }
     }
     const top = now.range.getBoundingClientRect().top + (now.frame?.getBoundingClientRect().top ?? 0), sheet = box.getBoundingClientRect();
-    if (top < sheet.top + 50 || top > sheet.bottom - 50) box.scrollBy({ top: top - sheet.top - sheet.height / 3 });
+    // A draft lies over the lower part.
+    const dock = box.parentElement?.querySelector('.dock')?.getBoundingClientRect(), end = dock && dock.left < sheet.left + 60 && dock.top > sheet.top ? Math.min(dock.top, sheet.bottom) : sheet.bottom;
+    if (top < sheet.top + 50 || top > end - 50) box.scrollBy({ top: top - sheet.top - (end - sheet.top) / 3 });
   };
   const go = (by: number) => { if (!count) return; const n = (at + by + count) % count; setAt(n); show(n); };
   return (
     <form className="seek" role="search" onSubmit={(e) => { e.preventDefault(); go(1); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); go(-1); } }}>
+      <i ref={tone} hidden style={{ color: 'var(--on-plum)', background: 'var(--plum)' }} />
       <input autoFocus value={words} maxLength={200} onChange={(e) => setWords(e.target.value)} placeholder={t('Find in this message')} aria-label={t('Find in this message')} />
       <span role="status">{words.trim() && (count ? t('{n} of {count}', { n: at + 1, count }) : t('Nothing found'))}</span>
       <IconButton label={t('Previous match')} disabled={!count} onClick={() => go(-1)}><ChevronUp size={16} /></IconButton>
