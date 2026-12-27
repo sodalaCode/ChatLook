@@ -1,0 +1,227 @@
+import { AlarmClock, Archive, BellOff, Brush, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { language, t } from '../../shared/i18n.ts';
+import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderList } from '../../shared/types.ts';
+import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet } from './api.ts';
+import { useApp } from './app.tsx';
+import { languageOf } from './lang.ts';
+import type { Action } from './mail.tsx';
+import { note } from './notes.tsx';
+import { Button, Check, Dialog, Field, useUi, type UiState } from './ui.tsx';
+
+type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
+export type Asked = 'due' | 'snooze' | 'sender' | 'headers' | null;
+const seen = () => refresh('list', 'boot', 'thread', 'today');
+/** Says what happened and offers to take it back. */
+export function undoable(ui: UiState, text: string, undo: number | null) {
+  ui.toast(text, undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo })).then(seen) } } : {});
+}
+
+/** Runs the steps in a sensible order: what opens an editor needs the message before it moves away. */
+function useSteps(act: Act) {
+  const { boot, compose } = useApp();
+  const ui = useUi();
+  return async (step: QuickStep, rows: MessageSummary[]) => {
+    const first = rows[0], has = (type: string) => step.actions.find((a) => a.type === type);
+    if (!first) return;
+    const write = has('reply') ?? has('replyAll') ?? has('forward') ?? has('aiReply');
+    if (write && rows.length === 1) {
+      const m = await ui.attempt(api<MessageFull>('GET', `/messages/${first.id}`));
+      if (!m) return;
+      if (write.type === 'aiReply') {
+        ui.toast(t('The AI is writing the reply …'));
+        const p = answer(m, 'reply', boot), r = await ui.attempt(api<{ reply: string }>('POST', '/ai/compose', { accountId: m.accountId, prompt: write.value || 'Write a suitable reply.', current: '', relatedMessageId: m.id, recipients: p.to.map((a) => a.address) }));
+        if (!r) return;
+        compose(answer(m, 'reply', boot, r.reply));
+      } else {
+        const p = answer(m, write.type as 'reply' | 'replyAll' | 'forward', boot, write.type === 'forward' ? '' : write.value);
+        compose(write.type === 'forward' && write.value ? { ...p, to: [{ name: '', address: write.value }] } : p);
+      }
+    }
+    for (const a of step.actions) {
+      if (a.type === 'read' || a.type === 'unread' || a.type === 'flag') await act(rows, { type: a.type });
+      const category = a.type === 'category' && boot.categories.find((c) => c.name === a.value);
+      if (category) await act(rows, { type: 'category', categoryId: category.id });
+      if (a.type === 'task') { for (const r of rows.slice(0, 20)) await ui.attempt(api('POST', '/tasks', { accountId: null, title: r.subject || t('(No subject)'), notes: '', due: null, priority: 'normal', done: false, messageId: r.id }), t('Task created')); refresh('tasks', 'today'); }
+    }
+    const move = has('move') ?? has('archive') ?? has('delete');
+    if (!move) return;
+    if (move.type !== 'move') return act(rows, { type: move.type as 'archive' | 'delete' }, step.name);
+    // The same folder name can exist in several accounts.
+    for (const accountId of new Set(rows.map((r) => r.accountId))) {
+      const folder = boot.folders.find((f) => f.accountId === accountId && f.path === move.value);
+      if (folder) await act(rows.filter((r) => r.accountId === accountId), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }));
+      else ui.toast(t('This mailbox has no folder “{folder}”.', { folder: move.value }), { error: true });
+    }
+  };
+}
+
+export function StepItems({ rows, act, close }: { rows: MessageSummary[]; act: Act; close: () => void }) {
+  const { boot } = useApp();
+  const run = useSteps(act);
+  if (!boot.quickSteps.length) return null;
+  return <>{boot.quickSteps.map((s) => <button key={s.id} type="button" onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
+}
+
+/** Everything about a single message that is needed now and then. */
+export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; many: boolean; close: () => void; ask: (what: Asked) => void; onGone: () => void }) {
+  const { boot, compose } = useApp();
+  const ui = useUi();
+  const item = (icon: ReactNode, label: string, run: () => unknown) => <button type="button" onClick={() => { close(); void run(); }}>{icon}{label}</button>;
+  const ai = boot.settings.aiEnabled && m.smime !== 'sealed', account = boot.accounts.find((a) => a.id === m.accountId)!, incoming = m.folderRole !== 'sent' && m.folderRole !== 'drafts';
+  const ignore = async () => {
+    const r = await ui.attempt(api<{ undo: number | null }>('POST', `/messages/${m.id}/ignore`, { on: !m.ignored }));
+    if (!r) return;
+    if (m.ignored) ui.toast(t('New replies arrive in the inbox again')); else { onGone(); undoable(ui, t('Conversation ignored. New replies go to the trash.'), r.undo); }
+    seen();
+  };
+  const clean = async () => {
+    const r = await ui.attempt(api<{ moved: number; undo: number | null }>('POST', `/messages/${m.id}/cleanup`));
+    if (r) undoable(ui, r.moved ? t('{n} messages removed that are quoted in later ones', { n: r.moved }) : t('Nothing to clean up here'), r.undo);
+    seen();
+  };
+  const attached = async () => {
+    const file = await ui.attempt(fetch(`/api/messages/${m.id}/source`).then(async (r) => { if (!r.ok) throw new Error(((await r.json()) as { error: string }).error); return readBase64(await r.blob()); }));
+    if (file) compose({ ...emptyMail(account.id, account.signature), subject: `${t('FW')}: ${m.subject}`, attachments: [{ filename: `${m.subject.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || t('Message')}.eml`, contentType: 'message/rfc822', contentBase64: file }] });
+  };
+  /** The same message once more, as if it had just been written. */
+  const again = async () => {
+    const files = await ui.attempt(Promise.all(m.attachments.filter((a) => !a.inline).map(async (a) => { const r = await fetch(`/api/attachments/${a.id}`); if (!r.ok) throw new Error(t('The file could not be read.')); return { filename: a.filename, contentType: a.contentType, contentBase64: await readBase64(await r.blob()) }; })));
+    if (files) compose({ ...emptyMail(account.id), to: m.to, cc: m.cc, subject: m.subject, html: textToHtml(m.text), attachments: files } satisfies ComposePayload);
+  };
+  const reading = speechSynthesis?.speaking;
+  return <>
+    <hr />
+    {item(<AlarmClock size={15} />, t('Flag with a date …'), () => ask('due'))}
+    {incoming && item(<UserCog size={15} />, t('Sender and clean up …'), () => ask('sender'))}
+    {incoming && item(<BellOff size={15} />, m.ignored ? t('Stop ignoring conversation') : t('Ignore conversation'), ignore)}
+    {many && item(<Brush size={15} />, t('Clean up conversation'), clean)}
+    <hr />
+    {ai && item(<Sparkles size={15} />, t('Summarize'), () => note(ui, `/messages/${m.id}/summary`))}
+    {ai && item(<Languages size={15} />, t('Translate'), () => note(ui, `/messages/${m.id}/translate`))}
+    {'speechSynthesis' in window && item(reading ? <VolumeX size={15} /> : <Volume2 size={15} />, reading ? t('Stop reading aloud') : t('Read aloud'), () => (reading ? speechSynthesis.cancel() : speak(m)))}
+    {item(<Forward size={15} />, t('Forward as attachment'), attached)}
+    {m.folderRole === 'sent' && item(<Send size={15} />, t('Send again …'), again)}
+    <a href={`/api/messages/${m.id}/source`} download onClick={close}><Download size={15} />{t('Save as file')}</a>
+    {item(<FileCode size={15} />, t('Show headers'), () => ask('headers'))}
+  </>;
+}
+
+function speak(m: MessageFull) {
+  const lang = languageOf(m.text) ?? language();
+  speechSynthesis.cancel();
+  // Long texts stop halfway in some browsers, so they are read paragraph by paragraph.
+  for (const part of [`${nameOf(m.from)}. ${m.subject}`, ...m.text.slice(0, 20_000).split(/\n\s*\n/)]) {
+    const text = part.replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { lang }));
+  }
+}
+
+/** The dialogs behind the menu; they stay open after the menu has closed. */
+export function OrganizeDialogs({ what, rows, full, act, onClose, onGone }: { what: Asked; rows: MessageSummary[]; full: MessageFull | undefined; act: Act; onClose: () => void; onGone: () => void }) {
+  if (what === 'due' || what === 'snooze') return <PickDay kind={what} rows={rows} act={act} onClose={onClose} />;
+  if (what === 'sender' && full) return <Sender m={full} onClose={onClose} onGone={onGone} />;
+  if (what === 'headers' && full) return <Headers id={full.id} onClose={onClose} />;
+  return null;
+}
+
+function PickDay({ kind, rows, act, onClose }: { kind: 'due' | 'snooze'; rows: MessageSummary[]; act: Act; onClose: () => void }) {
+  const day = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
+  const start = day(1); start.setHours(8, 0, 0, 0);
+  const [value, setValue] = useState(kind === 'due' ? rows[0]?.flagDue ?? isoDay(day(0)) : isoLocal(start));
+  const at = new Date(value).getTime(), ok = kind === 'due' ? !!value : at > Date.now();
+  const save = () => { onClose(); void (kind === 'due' ? act(rows, { type: 'due', day: value }, t('Flagged')) : act(rows, { type: 'snooze', until: at }, t('Snoozed'))); };
+  return (
+    <Dialog title={kind === 'due' ? t('Flag with a date') : t('Snooze until')} onClose={onClose} footer={<>{kind === 'due' && rows.some((r) => r.flagDue) && <Button onClick={() => { onClose(); void act(rows, { type: 'due', day: null }); }}>{t('Without a date')}</Button>}<Button kind="main" disabled={!ok} onClick={save}>{t('Save')}</Button></>}>
+      {kind === 'due' && <div className="segments">{([[0, t('Today')], [1, t('Tomorrow')], [7, t('In a week')]] as const).map(([n, l]) => <button key={n} type="button" aria-pressed={value === isoDay(day(n))} onClick={() => setValue(isoDay(day(n)))}>{l}</button>)}</div>}
+      <Field label={t('Date')} hint={kind === 'due' ? t('On this day the message is shown under “Today”.') : undefined}><input type={kind === 'due' ? 'date' : 'datetime-local'} value={value} onChange={(e) => setValue(e.target.value)} /></Field>
+    </Dialog>
+  );
+}
+
+function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; onGone: () => void }) {
+  const { boot } = useApp();
+  const ui = useUi();
+  const [what, setWhat] = useState<'all' | 'latest' | 'old'>('all');
+  const [to, setTo] = useState('delete');
+  const [always, setAlways] = useState(false);
+  const [lists, setLists] = useState(m.senderLists);
+  const info = useGet<{ all: number; latest: number; old: number }>('sweep', `/messages/${m.id}/sweep`).data;
+  const set = async (list: SenderList, on: boolean) => {
+    setLists((x) => [...x.filter((y) => y !== list && !(on && list !== 'images' && list !== 'blocked' && (y === 'focused' || y === 'other'))), ...(on ? [list] : [])]);
+    await ui.attempt(api('PUT', '/senders', { address: m.from.address, list, on })); seen();
+  };
+  const sweep = async () => {
+    onClose();
+    const r = await ui.attempt(api<{ moved: number; undo: number | null }>('POST', `/messages/${m.id}/sweep`, { what, to: Number(to) || to, always: always && what === 'all' }));
+    if (r) { onGone(); undoable(ui, t('{n} messages cleaned up', { n: r.moved }), r.undo); }
+    seen(); refresh('sweep', 'rules');
+  };
+  const block = async () => {
+    onClose();
+    const r = await ui.attempt(api<{ undo: number | null }>('POST', `/messages/${m.id}/block`));
+    if (r) { onGone(); undoable(ui, t('Blocked. Messages from {name} go to junk.', { name: m.from.address }), r.undo); }
+    seen();
+  };
+  const place = lists.includes('focused') ? 'focused' : lists.includes('other') ? 'other' : '';
+  return (
+    <Dialog title={nameOf(m.from)} onClose={onClose}>
+      <p className="soft" dir="ltr">{m.from.address}</p>
+      {boot.settings.focusedInbox && <Field label={t('Show messages in the inbox under')}><select value={place} onChange={(e) => void set((e.target.value || place) as SenderList, !!e.target.value)}><option value="">{t('Automatic')}</option><option value="focused">{t('Focused')}</option><option value="other">{t('Other')}</option></select></Field>}
+      <Check label={t('Always load external images')} checked={lists.includes('images')} onChange={(on) => void set('images', on)} />
+      {lists.includes('blocked') ? <Button onClick={() => void set('blocked', false)}>{t('Unblock sender')}</Button> : <Button kind="danger" onClick={() => void block()}>{t('Block sender')}</Button>}
+      <h3>{t('Clean up the inbox')}</h3>
+      <Field label={t('Messages')}><select value={what} onChange={(e) => setWhat(e.target.value as 'all')}><option value="all">{t('All ({n})', { n: info?.all ?? 0 })}</option><option value="latest">{t('All but the latest ({n})', { n: info?.latest ?? 0 })}</option><option value="old">{t('Older than 10 days ({n})', { n: info?.old ?? 0 })}</option></select></Field>
+      <Field label={t('Action')} hint={t('Flagged messages stay where they are.')}><select value={to} onChange={(e) => setTo(e.target.value)}><option value="delete">{t('Delete')}</option><option value="archive">{t('Archive')}</option>{folderTree(boot.folders, m.accountId).filter(({ folder }) => folder.role !== 'inbox' && folder.role !== 'drafts' && folder.role !== 'sent').map(({ folder }) => <option key={folder.id} value={folder.id}>{t('Move to “{folder}”', { folder: folder.name })}</option>)}</select></Field>
+      {what === 'all' && <Check label={t('Do the same with new messages')} hint={t('Creates a rule that you can change in the settings.')} checked={always} onChange={setAlways} />}
+      <Button kind="main" icon={<Archive size={15} />} disabled={!info?.[what] && !always} onClick={() => void sweep()}>{t('Clean up')}</Button>
+    </Dialog>
+  );
+}
+
+function Headers({ id, onClose }: { id: number; onClose: () => void }) {
+  const ui = useUi();
+  const { data, error } = useGet<{ headers: string }>('headers', `/messages/${id}/source?headers`);
+  return <Dialog title={t('Headers')} wide onClose={onClose} footer={data && <Button onClick={() => void ui.attempt(navigator.clipboard.writeText(data.headers), t('Copied'))}>{t('Copy')}</Button>}>{error ? <p className="notice">{error.message}</p> : <pre className="headers" dir="ltr">{data?.headers ?? t('Loading …')}</pre>}</Dialog>;
+}
+
+/** What can be done with a whole folder. */
+export function FolderItems({ folder, close, onEdit }: { folder: Folder; close: () => void; onEdit: () => void }) {
+  const ui = useUi();
+  const post = async (path: string, done: string) => { close(); const r = await ui.attempt(api<{ undo?: number | null }>('POST', `/folders/${folder.id}/${path}`)); if (r) undoable(ui, done, r.undo ?? null); seen(); };
+  return <>
+    <button type="button" disabled={!folder.unread} onClick={() => void post('read', t('All marked as read'))}>{t('Mark all as read')}</button>
+    <button type="button" onClick={() => { close(); void ui.attempt(api('PUT', `/folders/${folder.id}/favorite`, { on: !folder.favorite })).then(() => refresh('boot')); }}>{folder.favorite ? t('Remove from favorites') : t('Add to favorites')}</button>
+    {!folder.role && <button type="button" onClick={() => { close(); onEdit(); }}>{t('Edit folder')}</button>}
+    {(folder.role === 'trash' || folder.role === 'junk') && <button type="button" disabled={!folder.total} onClick={() => { if (confirm(folder.role === 'trash' ? t('Delete all {n} messages in “{folder}” for good?', { n: folder.total, folder: folder.name }) : t('Move all {n} messages in “{folder}” to the trash?', { n: folder.total, folder: folder.name }))) void post('empty', t('“{folder}” has been emptied', { folder: folder.name })); else close(); }}>{t('Empty folder')}</button>}
+  </>;
+}
+
+/** Keeps a search as if it were a folder. */
+export function SearchDialog({ value, onClose, onGone }: { value: { id: number | null; name: string; query: string }; onClose: () => void; onGone?: () => void }) {
+  const ui = useUi();
+  const [name, setName] = useState(value.name);
+  const [query, setQuery] = useState(value.query);
+  const save = async () => { if (await ui.attempt(api(value.id ? 'PUT' : 'POST', `/searches${value.id ? `/${value.id}` : ''}`, { name: name.trim(), query: query.trim() }), t('Saved'))) { refresh('boot'); onClose(); } };
+  return (
+    <Dialog title={value.id ? t('Edit saved search') : t('Save search')} onClose={onClose} footer={<>{value.id && <Button kind="danger" onClick={async () => { await ui.attempt(api('DELETE', `/searches/${value.id}`)); refresh('boot'); onClose(); onGone?.(); }}>{t('Delete')}</Button>}<Button kind="main" disabled={!name.trim() || !query.trim()} onClick={() => void save()}>{t('Save')}</Button></>}>
+      <Field label={t('Name')}><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label={t('Search')} hint={t('Shows every message that fits, now and in the future.')}><input dir="auto" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
+    </Dialog>
+  );
+}
+
+/** Turns a wish in plain words into a search. */
+export function useWish() {
+  const { setQuery, go } = useApp();
+  const ui = useUi();
+  const [busy, setBusy] = useState(false);
+  const ask = async (wish: string) => {
+    setBusy(true);
+    ui.toast(t('The AI is putting together a search …'), { ms: 2500 });
+    const r = await ui.attempt(api<{ query: string; explanation: string }>('POST', '/search/draft', { wish }));
+    setBusy(false);
+    if (r) { go('mail'); setQuery(r.query); if (r.explanation) ui.toast(r.explanation, { ms: 7000 }); }
+  };
+  return { busy, ask };
+}

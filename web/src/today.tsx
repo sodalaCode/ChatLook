@@ -4,7 +4,7 @@ import { locale, t } from '../../shared/i18n.ts';
 import type { Brief, DayPlan, FollowUp, MessageFull, MessageSummary, Task, Today } from '../../shared/types.ts';
 import { answer, api, isoDay, nameOf, refresh, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { Answer } from './ask.tsx';
+import { Answer } from './answer.tsx';
 import { Block } from './overview.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Empty, Failed, IconButton, Menu, useUi } from './ui.tsx';
@@ -79,7 +79,7 @@ export default function TodayPage() {
         <div>
           {drafts.length > 0 && <Block className="ready" icon={<PenLine size={16} />} title={t('Drafts to check')}>{mails(drafts)}</Block>}
           {important.length > 0 && <Block icon={<Mail size={16} />} title={t('Important and not answered yet')}>{mails(important)}</Block>}
-          {data.flagged.length > 0 && <Block icon={<Flag size={16} />} title={t('Flagged messages that are due')}>{mails(data.flagged)}</Block>}
+          {data.flagged.length > 0 && <Block icon={<Flag size={16} />} title={t('Flagged and due')}>{data.flagged.map((m) => <li key={m.id}><button type="button" onClick={() => open(m.id)}><Avatar {...m.from} /><span><b dir="auto">{nameOf(m.from)}</b><small dir="auto">{m.subject || t('(No subject)')}</small></span>{m.flagDue && <time className={m.flagDue < isoDay(new Date()) ? 'late' : ''}>{m.flagDue === isoDay(new Date()) ? t('Today') : date(new Date(`${m.flagDue}T12:00:00`).getTime())}</time>}</button></li>)}</Block>}
           {data.followUps.length > 0 && <Block icon={<Hourglass size={16} />} title={t('Waiting and promised')}>{data.followUps.map((f) => (
             <li key={f.id} className="with-steps"><button type="button" disabled={!f.messageId} onClick={() => open(f.messageId!)}><span><b dir="auto">{f.person}</b><small dir="auto">{f.kind === 'waiting' ? t('No reply yet: {what}', { what: f.text || f.subject }) : t('Promised: {what}', { what: f.text || f.subject })}</small></span>{f.due && <time className={f.due < Date.now() ? 'late' : ''}>{date(f.due)}</time>}</button>
               <div>{f.messageId && <Button disabled={busy === f.id} onClick={() => void remind(f)}>{busy === f.id ? t('Writing …') : f.kind === 'waiting' ? t('Remind') : t('Write')}</Button>}

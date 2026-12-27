@@ -1,5 +1,5 @@
 /* Mails written in HTML on the dark sheet. Paper stays white: everything applies to the screen only. */
-const DARK = '@media screen { html { background: transparent !important; color: #ece7f0; } [data-plain] { color: inherit !important; } [data-clear] { background-color: transparent !important; } [data-tone] { color: color-mix(in oklab, var(--tone) 50%, #fff) !important; } :where(a) { color: #dc9fd0; } }';
+const DARK = '@media screen { html { background: transparent !important; color: #ece7f0; } [data-plain] { color: inherit !important; } [data-clear] { background-color: transparent !important; } [data-tone] { color: color-mix(in oklab, var(--tone) 50%, #fff) !important; } [data-pen] { color: #1d1a20; } :where(a) { color: #dc9fd0; } }';
 const MOST = 4000;
 
 function rgba(color: string): [number, number, number, number] | null {
@@ -21,6 +21,9 @@ export function darken(doc: Document): boolean {
   for (const e of all) {
     const s = view.getComputedStyle(e), back = rgba(s.backgroundColor), text = rgba(s.color);
     if (!back || !text || s.backgroundImage !== 'none') return false;
+    // Words marked with a light pen stay as they are.
+    if (e.parentElement?.closest('[data-pen]')) continue;
+    if (back[3] > 0 && !gray(back) && s.display === 'inline' && Math.min(back[0], back[1]) > 190) { e.dataset.pen = ''; continue; }
     if (back[3] > 0) { if (!gray(back) || back[0] < 240) return false; marks.push([e, 'clear', '']); }
     marks.push(gray(text) ? [e, 'plain', ''] : [e, 'tone', s.color]);
   }

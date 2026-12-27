@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { AiNote, Bootstrap, TaskInput, Understood } from '../../shared/types.ts';
 import { api, refresh, when } from './api.ts';
-import { Answer } from './ask.tsx';
+import { Answer } from './answer.tsx';
 import type { UiState } from './ui.tsx';
 
 /** What the AI has written down about a person or a meeting. */

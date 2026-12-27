@@ -193,7 +193,16 @@ export function DavForm({ account, onClose }: { account: Account; onClose: () =>
 
 export function AutoReplyForm({ account, onClose }: { account: Account; onClose: () => void }) {
   const ui = useUi();
+  const { boot } = useApp();
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
   const [v, setV] = useState<AutoReply | null>(null);
+  const write = async () => {
+    setBusy(true);
+    const r = await ui.attempt(api<{ text: string }>('POST', `/accounts/${account.id}/autoreply/draft`, { from: v?.from ?? null, until: v?.until ?? null, notes }));
+    setBusy(false);
+    if (r) setV((x) => x && { ...x, text: r.text });
+  };
   const loaded = useRef(false);
   const { data, error } = useGet<AutoReply>(`autoreply${account.id}`, `/accounts/${account.id}/autoreply`);
   useEffect(() => { if (data && !loaded.current) { loaded.current = true; setV(data); } }, [data]);
@@ -204,6 +213,7 @@ export function AutoReplyForm({ account, onClose }: { account: Account; onClose:
       {v && <>
         <Check label={t('Reply automatically')} checked={v.enabled} onChange={(enabled) => setV({ ...v, enabled })} hint={account.capabilities.autoReply ? t('The server replies even when ChatLook is closed.') : t('IMAP servers cannot do this themselves, so ChatLook has to be running. Each sender gets only one reply.')} />
         <div className="two"><Field label={t('Start')}><input type="datetime-local" value={date(v.from)} onChange={(e) => setV({ ...v, from: stamp(e.target.value) })} /></Field><Field label={t('End')}><input type="datetime-local" value={date(v.until)} onChange={(e) => setV({ ...v, until: stamp(e.target.value) })} /></Field></div>
+        {boot.settings.aiEnabled && <form className="wishes" onSubmit={(e) => { e.preventDefault(); void write(); }}><Sparkles size={17} className={busy ? 'thinking' : ''} /><input value={notes} disabled={busy} onChange={(e) => setNotes(e.target.value)} placeholder={t('e.g. On holiday, Tom Berg stands in, in German and English')} aria-label={t('Notes for the AI')} /><Button type="submit" disabled={busy}>{busy ? t('Writing …') : t('Write')}</Button></form>}
         <Field label={t('Text')}><textarea rows={7} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} placeholder={t('I am out of the office until …')} /></Field></>}
     </Dialog>
   );
