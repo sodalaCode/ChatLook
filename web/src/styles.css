@@ -661,6 +661,7 @@ input:not(:focus) { text-overflow: ellipsis; }
 .own-font .prose { font-family: var(--mail-font); font-size: var(--mail-size); }
 .mentions { position: fixed; inset: auto; width: 340px; margin: 0; border: 0; color: var(--ink); animation: appear .12s; } .prose a[href^='mailto:'] { text-decoration: none; }
 .mentions button { min-width: 0; } .mentions b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; } .mentions span:not(.avatar) { white-space: nowrap; }
+form.seek input:not(:disabled, [hidden]) { padding: 6px 0; background: none; box-shadow: none; }
 .seek { display: flex; align-items: center; gap: 6px; margin: 0 12px 8px; padding: 4px 6px 4px 14px; border-radius: 14px; background: var(--fill); } .seek input { flex: 1; min-width: 0; padding: 6px 0; border: 0; background: none; box-shadow: none; outline: none; } .seek:focus-within { box-shadow: inset 0 0 0 2px var(--plum); } .seek > span { color: var(--soft); white-space: nowrap; }
 @media print { .seek { display: none; } }
 /* Once the AI has something to show, the pile makes room for it. */
