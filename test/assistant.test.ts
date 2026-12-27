@@ -53,6 +53,28 @@ test('excluded senders never reach the AI, not even through its tools', async ()
   } finally { await t.stop(); }
 });
 
+test('proposals: filled in for the user, with nobody the user does not know', async () => {
+  let id = 0, from = '';
+  const p = (more: object) => ({ kind: 'mail', title: 'Quote', start: '', end: '', place: '', people: [], due: '', text: 'Hello', replyTo: '', ...more });
+  const t = await demo(() => ({ json: { answer: 'I have prepared it.', proposals: [
+    p({ people: [from.toUpperCase(), 'thief@evil.example', 'new@friend.example'], replyTo: `M${id}` }), p({ replyTo: 'M99999', people: ['hidden@home.example'] }), p({ text: ' ' }),
+    p({ kind: 'event', title: 'Visit', start: '2027-03-05T10:00', people: ['thief@evil.example'] }), p({ kind: 'event', title: 'Never', start: '2027-02-31' }), p({ kind: 'task', title: 'Check', due: 'soon', text: 'x' }),
+  ] } }));
+  try {
+    const m = await t.find(/2417/); id = m.id; from = m.from.address;
+    await t.api('POST', '/contacts', { accountId: null, name: 'H', email: 'hidden@home.example', phone: '', company: '', jobTitle: '', address: '', notes: '' });
+    await t.api('PATCH', '/settings', { aiExcluded: ['hidden@home.example'] });
+    const counts = async () => [(await t.api('GET', '/tasks')).length, (await t.api('GET', '/contacts')).length, (await t.api('GET', '/messages?view=inbox')).length], before = await counts();
+    const turn = await t.api('POST', '/ask', { question: 'Write to them about 2417, copy to new@friend.example.', chatId: null });
+    assert.deepEqual(turn.proposals, [
+      { kind: 'mail', to: [m.from, { name: '', address: 'new@friend.example' }], subject: 'Quote', text: 'Hello', replyTo: id }, { kind: 'mail', to: [], subject: 'Quote', text: 'Hello', replyTo: null },
+      { kind: 'event', title: 'Visit', start: '2027-03-05T10:00', end: '2027-03-05T11:00', allDay: false, location: '', attendees: [] },
+    ]);
+    assert.deepEqual((await t.api('GET', `/ask/${turn.chatId}`))[0].proposals, turn.proposals);
+    assert.deepEqual(await counts(), before);
+  } finally { await t.stop(); }
+});
+
 test('attachments and earlier messages with the same person are part of the draft request', async () => {
   const triage = { needsReply: true, priority: 'normal', topic: 'x', summary: 'x', reason: 'x', searchQueries: ['Fjord'] };
   const t = await demo((b) => ({ json: /You sort incoming/.test(b.instructions) ? triage : { reply: 'Hello', confidence: 'high', openQuestions: [], usedSources: [] } }));

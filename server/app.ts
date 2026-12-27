@@ -101,7 +101,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const ai = new AiPipeline(db, mail, settings, bus, knowledge, files, mailbox, suggestions, engines);
   const followUps = new FollowUps(db, mail, settings, bus, ai);
   const day = new DayView(db, mail, calendar, pim, settings, followUps, mailbox, ai);
-  const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
+  const assistant = new Assistant(db, mail, mailbox, ai, knowledge, pim, settings);
   const helper = new Helper(db, mail, settings, ai);
   const reading = new Reading(db, mail, settings, ai, files, mailbox), writing = new Writing(mail, settings, ai), topics = new Topics(db, mail, settings, ai);
   automation.topics = (m, list) => topics.judge(m, list);

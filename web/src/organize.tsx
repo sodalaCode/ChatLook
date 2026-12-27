@@ -1,16 +1,16 @@
-import { AlarmClock, Archive, BellOff, Brush, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { AlarmClock, Archive, BellOff, Brush, CalendarPlus, Download, FileCode, Forward, Languages, Send, Sparkles, UserCog, Volume2, VolumeX, Zap } from 'lucide-react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { language, t } from '../../shared/i18n.ts';
-import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderList } from '../../shared/types.ts';
-import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet } from './api.ts';
+import type { ComposePayload, Folder, MessageFull, MessageSummary, QuickStep, SenderCount, SenderList } from '../../shared/types.ts';
+import { answer, api, emptyMail, folderTree, isoDay, isoLocal, nameOf, readBase64, refresh, textToHtml, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { languageOf } from './lang.ts';
 import type { Action } from './mail.tsx';
 import { note } from './notes.tsx';
-import { Button, Check, Dialog, Field, useUi, type UiState } from './ui.tsx';
+import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState } from './ui.tsx';
 
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
-export type Asked = 'due' | 'snooze' | 'sender' | 'headers' | null;
+export type Asked = 'meeting' | 'due' | 'snooze' | 'sender' | 'headers' | null;
 const seen = () => refresh('list', 'boot', 'thread', 'today');
 /** Says what happened and offers to take it back. */
 export function undoable(ui: UiState, text: string, undo: number | null) {
@@ -18,7 +18,7 @@ export function undoable(ui: UiState, text: string, undo: number | null) {
 }
 
 /** Runs the steps in a sensible order: what opens an editor needs the message before it moves away. */
-function useSteps(act: Act) {
+export function useSteps(act: Act) {
   const { boot, compose } = useApp();
   const ui = useUi();
   return async (step: QuickStep, rows: MessageSummary[]) => {
@@ -60,7 +60,7 @@ export function StepItems({ rows, act, close }: { rows: MessageSummary[]; act: A
   const { boot } = useApp();
   const run = useSteps(act);
   if (!boot.quickSteps.length) return null;
-  return <>{boot.quickSteps.map((s) => <button key={s.id} type="button" onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
+  return <>{boot.quickSteps.map((s, i) => <button key={s.id} type="button" title={i < 9 ? t('Ctrl+Shift+{n}', { n: i + 1 }) : undefined} onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
 }
 
 /** Everything about a single message that is needed now and then. */
@@ -95,15 +95,18 @@ export function MoreItems({ m, many, close, ask, onGone }: { m: MessageFull; man
     {item(<AlarmClock size={15} />, t('Flag with a date …'), () => ask('due'))}
     {incoming && item(<UserCog size={15} />, t('Sender and clean up …'), () => ask('sender'))}
     {incoming && item(<BellOff size={15} />, m.ignored ? t('Stop ignoring conversation') : t('Ignore conversation'), ignore)}
+    {incoming && item(<CalendarPlus size={15} />, t('Reply with a meeting'), () => ask('meeting'))}
     {many && item(<Brush size={15} />, t('Clean up conversation'), clean)}
     <hr />
     {ai && item(<Sparkles size={15} />, t('Summarize'), () => note(ui, `/messages/${m.id}/summary`))}
     {ai && item(<Languages size={15} />, t('Translate'), () => note(ui, `/messages/${m.id}/translate`))}
+    <MenuRest>
     {'speechSynthesis' in window && item(reading ? <VolumeX size={15} /> : <Volume2 size={15} />, reading ? t('Stop reading aloud') : t('Read aloud'), () => (reading ? speechSynthesis.cancel() : speak(m)))}
     {item(<Forward size={15} />, t('Forward as attachment'), attached)}
     {m.folderRole === 'sent' && item(<Send size={15} />, t('Send again …'), again)}
     <a href={`/api/messages/${m.id}/source`} download onClick={close}><Download size={15} />{t('Save as file')}</a>
     {item(<FileCode size={15} />, t('Show headers'), () => ask('headers'))}
+    </MenuRest>
   </>;
 }
 
@@ -121,8 +124,19 @@ function speak(m: MessageFull) {
 export function OrganizeDialogs({ what, rows, full, act, onClose, onGone }: { what: Asked; rows: MessageSummary[]; full: MessageFull | undefined; act: Act; onClose: () => void; onGone: () => void }) {
   if (what === 'due' || what === 'snooze') return <PickDay kind={what} rows={rows} act={act} onClose={onClose} />;
   if (what === 'sender' && full) return <Sender m={full} onClose={onClose} onGone={onGone} />;
+  if (what === 'meeting' && full) return <Suspense><Meeting m={full} onClose={onClose} /></Suspense>;
   if (what === 'headers' && full) return <Headers id={full.id} onClose={onClose} />;
   return null;
+}
+
+const NewEvent = lazy(() => import('./calendar.tsx').then((x) => ({ default: x.NewEvent })));
+/** An invitation to everyone in the message; it goes out only once the form is saved. */
+function Meeting({ m, onClose }: { m: MessageFull; onClose: () => void }) {
+  const { boot } = useApp();
+  const own = new Set(boot.accounts.flatMap((a) => [a.email, ...a.aliases.map((x) => x.address)]).map((a) => a.toLowerCase())), seenAt = new Set<string>();
+  const people = [m.from, ...m.to, ...m.cc].filter((a) => { const k = a.address.toLowerCase(); return k && !own.has(k) && !seenAt.has(k) && !!seenAt.add(k); });
+  const start = new Date(); start.setDate(start.getDate() + 1); start.setHours(10, 0, 0, 0);
+  return <NewEvent title={m.subject.replace(/^((re|aw|fw|fwd|wg)\s*:\s*)+/i, '')} location="" start={isoLocal(start)} end={isoLocal(new Date(start.getTime() + 3_600_000))} allDay={false} more={{ attendees: people.slice(0, 100).map((a) => ({ name: a.name, address: a.address })) }} onClose={onClose} onSaved={onClose} />;
 }
 
 function PickDay({ kind, rows, act, onClose }: { kind: 'due' | 'snooze'; rows: MessageSummary[]; act: Act; onClose: () => void }) {
@@ -177,6 +191,19 @@ function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; o
       <Button kind="main" icon={<Archive size={15} />} disabled={!info?.[what] && !always} onClick={() => void sweep()}>{t('Clean up')}</Button>
     </Dialog>
   );
+}
+
+/** Who fills the inbox, so that a few clicks empty most of it. */
+export function TopSenders({ onClose }: { onClose: () => void }) {
+  const ui = useUi();
+  const { data, error } = useGet<SenderCount[]>('list', '/top-senders');
+  const [m, setM] = useState<MessageFull | null>(null);
+  if (m) return <Sender m={m} onClose={() => setM(null)} onGone={() => {}} />;
+  return <Dialog title={t('Clean up by sender')} wide onClose={onClose}>
+    {error && <p className="notice">{error.message}</p>}
+    {data && !data.length && <p className="soft">{t('No sender has more than two messages in the inbox.')}</p>}
+    <ul className="items senders">{(data ?? []).map((s) => <li key={`${s.messageId}`}><Avatar {...s.from} /><div><b dir="auto">{nameOf(s.from)}</b><small>{t('{n} messages, {unread} unread, last {when}', { n: s.count, unread: s.unread, when: when(s.latest) })}</small></div><Button onClick={async () => { const x = await ui.attempt(api<MessageFull>('GET', `/messages/${s.messageId}`)); if (x) setM(x); }}>{t('Clean up …')}</Button></li>)}</ul>
+  </Dialog>;
 }
 
 function Headers({ id, onClose }: { id: number; onClose: () => void }) {

@@ -95,6 +95,8 @@ export interface MessageSummary {
   seen: boolean; flagged: boolean; answered: boolean; hasAttachments: boolean;
   importance: 'high' | 'normal' | 'low';
   categoryIds: number[]; snoozedUntil: number | null;
+  /** Stays at the top of its list. */
+  pinned: boolean;
   /** Day by which a flagged message should be dealt with. */
   flagDue: string | null;
   /** Number of messages in the conversation, within the listed scope. */
@@ -137,6 +139,7 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
 
 /** blocked: straight to junk. images: remote images are loaded. focused, other: where their mail is shown in the inbox. */
 export type SenderList = 'blocked' | 'images' | 'focused' | 'other';
+export interface SenderCount { from: Address; count: number; unread: number; latest: number; messageId: number }
 export interface SenderEntry { address: string; list: SenderList }
 
 /** Several steps on one click. Whatever writes a message only opens the editor. */
@@ -195,7 +198,12 @@ export interface LocalDraft { id: number; updatedAt: number; payload: ComposePay
 /** A mail the AI refers to in an answer. */
 export interface MailRef { id: number; from: string; subject: string; date: number; gone?: boolean }
 /** One question to the mailbox and its answer. The text marks its sources as [M12]. */
-export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; model: string | null; createdAt: number }
+/** What the AI has prepared because the user asked for it. A click opens it as a filled-in form or in the editor; nothing is stored or sent by itself. */
+export type Proposal =
+  | { kind: 'event'; title: string; start: string; end: string; allDay: boolean; location: string; attendees: Address[] }
+  | { kind: 'task'; title: string; due: string | null; notes: string }
+  | { kind: 'mail'; to: Address[]; subject: string; text: string; /** The message it answers. */ replyTo: number | null };
+export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; proposals: Proposal[]; model: string | null; createdAt: number }
 export interface ChatInfo { id: number; title: string; updatedAt: number }
 
 export interface Brief { text: string; refs: MailRef[]; createdAt: number }

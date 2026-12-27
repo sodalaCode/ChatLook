@@ -150,6 +150,7 @@ const MIGRATIONS = [
   `
   ALTER TABLE messages ADD COLUMN bulk INTEGER;
   ALTER TABLE messages ADD COLUMN flag_due TEXT;
+  ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE folders ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE senders (address TEXT NOT NULL COLLATE NOCASE, list TEXT NOT NULL, PRIMARY KEY (address, list)) WITHOUT ROWID;
   CREATE TABLE ignored_threads (account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE, thread_id TEXT NOT NULL, PRIMARY KEY (account_id, thread_id)) WITHOUT ROWID;
@@ -164,6 +165,7 @@ const MIGRATIONS = [
   ALTER TABLE calendars ADD COLUMN error TEXT;
   CREATE TABLE event_categories (uid TEXT PRIMARY KEY, category_id INTEGER NOT NULL REFERENCES categories ON DELETE CASCADE) WITHOUT ROWID;
   ALTER TABLE contacts ADD COLUMN birthday TEXT NOT NULL DEFAULT '';
+  ALTER TABLE chat_turns ADD COLUMN proposals TEXT NOT NULL DEFAULT '[]';
   CREATE TABLE contact_groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL, members TEXT NOT NULL);
   ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE tasks ADD COLUMN repeat TEXT;
@@ -172,11 +174,11 @@ const MIGRATIONS = [
 ];
 
 /**
- * Checked at every start, so these can change without a migration. Mail rows are large, and whatever has to read them all blocks
+ * Checked at every start, so new ones need no migration; one that changes needs a new name. Mail rows are large, and whatever has to read them all blocks
  * the program: lists, counters and the search for a conversation must get by with an index.
  */
 const INDEXES = `
-  CREATE INDEX IF NOT EXISTS messages_list ON messages (folder_id, date DESC, account_id, thread_id, snoozed_until, seen, flagged, has_attachments, bulk, from_addr);
+  CREATE INDEX IF NOT EXISTS messages_list ON messages (folder_id, date DESC, account_id, thread_id, snoozed_until, seen, flagged, has_attachments, bulk, from_addr, pinned);
   DROP INDEX IF EXISTS messages_folder;
   CREATE INDEX IF NOT EXISTS messages_reply ON messages (account_id, in_reply_to) WHERE in_reply_to <> '';
   CREATE INDEX IF NOT EXISTS messages_snoozed ON messages (snoozed_until) WHERE snoozed_until IS NOT NULL;

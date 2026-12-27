@@ -59,7 +59,7 @@ const composeShape = z.object({
 });
 const actionShape = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'delete', 'unsnooze']) }),
-  z.object({ type: z.literal('due'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }), z.object({ type: z.literal('move'), folderId: id }), z.object({ type: z.literal('snooze'), until: z.number() }),
+  z.object({ type: z.enum(['pin', 'unpin']) }), z.object({ type: z.literal('due'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }), z.object({ type: z.literal('move'), folderId: id }), z.object({ type: z.literal('snooze'), until: z.number() }),
   z.object({ type: z.enum(['category', 'uncategory']), categoryId: id }),
 ]);
 const accountShape = z.object({

@@ -67,15 +67,14 @@ function FileNote({ file }: { file: AttachmentInfo }) {
 }
 
 /** What the less important half of the inbox is about. */
-export function Digest() {
+export function Digest({ onSenders }: { onSenders: () => void }) {
   const { boot, want } = useApp();
   const ui = useUi();
   const [open, setOpen] = useState(false);
   const busy = useRunning().includes('/digest'), data = useGet<{ note: AiNote | null }>('notes', '/digest').data?.note;
-  if (!boot.settings.aiEnabled && !data) return null;
   return <div className="digest">
-    <p className="note-actions"><Sparkles size={15} aria-hidden />{data && <button type="button" className="text-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('Hide overview') : t('Show overview')}</button>}
-      {boot.settings.aiEnabled && <button type="button" className="text-btn" disabled={busy} onClick={() => { setOpen(true); void note(ui, '/digest'); }}>{busy ? t('Reading the messages …') : data ? t('Summarize again') : t('What is in these messages?')}</button>}</p>
+    <p className="note-actions">{data && <button type="button" className="text-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('Hide overview') : t('Show overview')}</button>}
+      {boot.settings.aiEnabled && <button type="button" className="text-btn" disabled={busy} onClick={() => { setOpen(true); void note(ui, '/digest'); }}>{busy ? t('Reading the messages …') : data ? t('Summarize again') : t('What is in these messages?')}</button>}<button type="button" className="text-btn" onClick={onSenders}>{t('Clean up by sender')}</button></p>
     {data && open && <Answer text={data.text} refs={data.refs} onOpen={want} />}
   </div>;
 }
