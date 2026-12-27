@@ -22,6 +22,8 @@ const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-
 const input = (properties: Record<string, object>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 const word = (description: string) => ({ type: 'string', description }), num = (description: string) => ({ type: 'integer', description });
 export const mailRef = (m: Row): MailRef => ({ id: m.id, from: m.from_name || m.from_addr, subject: m.subject, date: m.date });
+/** Numbers of deleted mail are given out again, so a stored reference counts only if it still means the same mail. */
+export const current = <R extends MailRef>(r: R, row: (id: number) => Row | undefined): R => { const m = row(r.id); return m && m.date === r.date && m.subject === r.subject ? r : { ...r, gone: true }; };
 
 /** What the AI can look up on this computer. Mail of excluded people never leaves this class. */
 export class Mailbox {

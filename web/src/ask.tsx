@@ -20,8 +20,9 @@ function Proposals({ list }: { list: Proposal[] }) {
   const ui = useUi();
   const [open, setOpen] = useState<Proposal | null>(null);
   const write = async (p: Extract<Proposal, { kind: 'mail' }>) => {
-    const m = p.replyTo ? await ui.attempt(api<MessageFull>('GET', `/messages/${p.replyTo}`)) : undefined, a = boot.accounts[0]!;
-    if (p.replyTo && !m) return;
+    // If the message has been deleted since, it becomes a new one.
+    const to = p.replyTo?.gone ? null : p.replyTo, m = to ? await ui.attempt(api<MessageFull>('GET', `/messages/${to.id}`)) : undefined, a = boot.accounts[0]!;
+    if (to && !m) return;
     const mail = m ? answer(m, 'reply', boot, p.text) : emptyMail(a.id, a.signature);
     compose(m ? { ...mail, ...(p.to.length && { to: p.to }) } : { ...mail, to: p.to, subject: p.subject, html: textToHtml(p.text) + mail.html });
   };

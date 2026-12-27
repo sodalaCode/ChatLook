@@ -3,9 +3,11 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { feedUrl, loadFeed, type FeedOptions } from '../server/calendar/feed.ts';
-import { nextDue } from '../server/pim.ts';
+import { parseIcs } from '../server/calendar/ics.ts';
+import { Db } from '../server/db.ts';
+import { nextDue, Pim } from '../server/pim.ts';
 import { parseVcards, patchVcard, toVcard } from '../server/vcard.ts';
-import type { CalendarOccurrence, ContactInput, DayPlan, EventInput, Task, Understood } from '../shared/types.ts';
+import type { CalendarOccurrence, ContactInput, DayPlan, EventInput, Task, TaskInput, Understood } from '../shared/types.ts';
 import { demo } from './support/demo.ts';
 
 const nothing = () => ({ json: {} });
@@ -70,6 +72,14 @@ test('subscribed calendars: shown, read-only, not counted as busy, read again', 
     body = ics(`UID:a|DTSTART:${soon}T080000Z|DTEND:${soon}T090000Z|SUMMARY:Longer trip`);
     await t.api('POST', `/calendars/${cal.id}/refresh`);
     assert.deepEqual((await shown()).map((e) => e.title), ['Longer trip']);
+    // Dates of a series that were cancelled are left out, and moved ones are shown where they are now.
+    const day = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10).replaceAll('-', '');
+    body = ics(`UID:c|DTSTART:${day(2)}T080000Z|DTEND:${day(2)}T090000Z|RRULE:FREQ=DAILY;COUNT=4|SUMMARY:Class`, `UID:c|RECURRENCE-ID:${day(3)}T080000Z|DTSTART:${day(3)}T080000Z|DTEND:${day(3)}T090000Z|STATUS:CANCELLED|SUMMARY:Class`,
+      `UID:c|RECURRENCE-ID:${day(4)}T080000Z|DTSTART:${day(4)}T120000Z|DTEND:${day(4)}T130000Z|SUMMARY:Class`, `UID:c|RECURRENCE-ID:${day(5)}T080000Z|DTSTART:20200101T080000Z|DTEND:20200101T090000Z|SUMMARY:Class`);
+    await t.api('POST', `/calendars/${cal.id}/refresh`);
+    assert.deepEqual((await shown()).map((e) => new Date(e.start).toISOString().replace(/[-:]|\.000/g, '')), [`${day(2)}T080000Z`, `${day(4)}T120000Z`]);
+    body = ics(`UID:a|DTSTART:${soon}T080000Z|DTEND:${soon}T090000Z|SUMMARY:Longer trip`);
+    await t.api('POST', `/calendars/${cal.id}/refresh`);
     // A failure is shown, and what was read before stays.
     broken = true;
     await t.api('POST', `/calendars/${cal.id}/refresh`);
@@ -144,6 +154,54 @@ test('tasks: steps, repetition and reminder', async () => {
   } finally { await t.stop(); }
 });
 
+test('a series given in UTC stays in UTC', () => {
+  const [series, single] = parseIcs(ics('UID:a|DTSTART:20270322T140000Z|DTEND:20270322T150000Z|RRULE:FREQ=WEEKLY|SUMMARY:x', 'UID:b|DTSTART:20270322T140000Z|DTEND:20270322T150000Z|SUMMARY:x')).events;
+  assert.deepEqual([series!.tz, series!.start, single!.startUtc], ['UTC', '2027-03-22T14:00', Date.UTC(2027, 2, 22, 14)]);
+});
+
+test('repeated tasks on a server: two clicks, a server that fails, done elsewhere, day of the month, reminder', async () => {
+  const db = new Db(':memory:'), server = new Map<string, TaskInput>(), today = iso(Date.now());
+  let n = 0, fail = false, during = () => {};
+  const needed = db.all('PRAGMA table_info(accounts)').filter((c) => c.notnull && c.dflt_value === null && !c.pk).map((c) => c.name as string);
+  db.run(`INSERT INTO accounts (id, ${needed.join(', ')}) VALUES (1, ${needed.map(() => "'{}'").join(', ')})`);
+  const pause = () => new Promise((ok) => setTimeout(ok, 5));
+  const tasks = {
+    list: async () => { const list = [...server].map(([remoteId, x]) => ({ ...x, remoteId })); during(); await pause(); return list; },
+    create: async (x: TaskInput) => { await pause(); if (fail) throw new Error('offline'); server.set(`r${++n}`, { ...x }); return `r${n}`; },
+    update: async (id: string, x: TaskInput) => { await pause(); server.set(id, { ...x }); }, remove: async () => {},
+  };
+  const pim = new Pim(db, { provider: () => ({ tasks }) } as never, { emit() {} } as never), open = () => pim.tasks().filter((x) => !x.done);
+  const fresh = async (more: Partial<TaskInput> = {}) => { db.run('DELETE FROM tasks'); server.clear(); await pim.saveTask(null, { accountId: 1, title: 'Report', notes: '', due: today, priority: 'normal', done: false, messageId: null, repeat: 'daily', ...more }); return pim.tasks()[0]!; };
+  let x = await fresh();
+  await Promise.all([pim.saveTask(x.id, { ...x, done: true }), pim.saveTask(x.id, { ...x, done: true })]);
+  assert.deepEqual([pim.tasks().length, server.size, open()[0]!.repeat], [2, 2, 'daily']);
+  x = await fresh(); fail = true;
+  await pim.saveTask(x.id, { ...x, done: true });
+  assert.equal(open().length, 0);
+  fail = false;
+  await pim.syncRemote(1); await pim.syncRemote(1);
+  assert.deepEqual([open().map((y) => y.repeat), pim.tasks().length], [['daily'], 2]);
+  x = await fresh();
+  server.set([...server.keys()][0]!, { ...x, done: true });
+  await pim.syncRemote(1);
+  assert.deepEqual(open().map((y) => [y.due, y.repeat]), [[nextDue(today, 'daily'), 'daily']]);
+  // What is created while the list is on its way is not taken for deleted.
+  x = await fresh(); let made: Promise<void> | undefined;
+  during = () => { during = () => {}; made = pim.saveTask(null, { ...x, title: 'New one' }); };
+  await pim.syncRemote(1); await made;
+  assert.deepEqual(open().map((y) => [y.title, y.repeat]).sort(), [['New one', 'daily'], ['Report', 'daily']]);
+  // The short month does not change the day for good.
+  assert.equal(nextDue('2027-02-28', 'monthly', '2027-02-28', 31), '2027-03-31');
+  assert.equal(nextDue('2027-02-10', 'monthly', '2027-02-10', 31), '2027-03-10');
+  // Shown once, and again for the next one.
+  x = await fresh({ remindAt: Date.now() - 1_000 });
+  pim.checkReminders();
+  await pim.saveTask(x.id, { ...x, done: true });
+  assert.equal(Math.round((open()[0]!.remindAt! - x.remindAt!) / 3_600_000 / 24), 1);
+  assert.equal(db.get('SELECT reminded FROM tasks WHERE done = 0')!.reminded, 0);
+  db.close();
+});
+
 test('planning the day: only known items at free times, titles from here', async () => {
   let ids: string[] = [], text = '';
   const t = await demo((b) => {
@@ -186,6 +244,8 @@ test('meetings and people: references that were shown, and nothing of excluded p
     await assert.rejects(meeting([m.from]), /excluded/);
     assert.equal(t.ai.requests.length, count);
     await meeting([m.from, other.from], 'internal agenda');
+    t.sql('INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, show_as, is_organizer, calendar_id, organizer) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 2, ?, 0, 1, ?)', 'theirs', 'Secret title', '', '', '2027-03-01T10:00', '2027-03-01T11:00', 'UTC', 'busy', JSON.stringify(m.from));
+    await assert.rejects(t.api('POST', '/ai/meeting', { eventId: t.sql("SELECT id FROM events WHERE uid = 'theirs'")[0].id, title: 'Secret title', description: '', location: '', start: 1, end: 2, people: [other.from] }), /excluded/);
     await t.api('POST', '/ai/plan').catch(() => {});
     const sent = JSON.stringify(t.ai.requests.slice(count));
     assert.ok(!sent.includes(m.from.address), 'address'); assert.ok(!sent.includes(m.subject), 'subject'); assert.ok(!sent.includes('internal agenda'), 'text of the event');

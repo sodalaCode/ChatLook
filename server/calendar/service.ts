@@ -81,6 +81,7 @@ export class CalendarService {
     return out;
   }
   uidOf(id: number): string { return baseUid(this.#event(id).uid); }
+  organizerOf(id: number): Address | null { return JSON.parse(this.#event(id).organizer ?? 'null') as Address | null; }
   /** Only on this computer; the whole series shares one category. */
   setCategory(id: number, categoryId: number | null) { this.#categorize(baseUid(this.#event(id).uid), categoryId); this.#bus.emit({ type: 'calendar' }); }
   #categorize(uid: string, categoryId: number | null) {
@@ -273,7 +274,10 @@ export class CalendarService {
     try { ({ events } = parseIcs(text)); } catch { throw new Error(t('The calendar at this address cannot be read.')); }
     const since = Date.now() - FEED_PAST;
     let series = 0;
-    return events.filter((e) => !e.cancelled && (e.rrule ? ++series <= FEED_SERIES : e.endUtc > since)).slice(-FEED_EVENTS);
+    const shown = (e: IcsEvent) => !e.cancelled && (!!e.rrule || e.endUtc > since), list = events.filter((e) => shown(e) && (!e.rrule || ++series <= FEED_SERIES)).slice(-FEED_EVENTS);
+    // Dates of a series that were cancelled or moved to long ago are not shown, but the series has to leave them out.
+    const of = new Set(list.flatMap((e) => (e.rrule ? [e.uid] : [])));
+    return [...list, ...events.filter((e) => e.recurrence && !shown(e) && of.has(e.uid)).slice(-FEED_EVENTS).map((e) => ({ ...e, cancelled: true }))];
   }
   #storeFeed(id: number, events: IcsEvent[], feed: { text: string; etag: string }) {
     this.#db.tx(() => {
@@ -281,7 +285,7 @@ export class CalendarService {
       const series = new Map(events.filter((e) => !e.recurrence).map((e) => [e.uid, e]));
       // A changed date replaces the one in its series.
       for (const e of events) { const master = e.recurrence && series.get(e.uid); if (master?.rrule) master.exdates.push(master.allDay ? new Date(e.recurrence!.utc).toISOString().slice(0, 10) : utcToLocal(e.recurrence!.utc, master.tz)); }
-      for (const e of events) this.#insertIcs({ ...e, reminderMinutes: null, attendees: [], rrule: e.rrule && usableRule(e.rrule, e.start) ? e.rrule : null }, { calendarId: id, isOrganizer: false, myStatus: null, accountId: null, exact: true });
+      for (const e of events) if (!e.cancelled) this.#insertIcs({ ...e, reminderMinutes: null, attendees: [], rrule: e.rrule && usableRule(e.rrule, e.start) ? e.rrule : null }, { calendarId: id, isOrganizer: false, myStatus: null, accountId: null, exact: true });
       this.#db.run('UPDATE calendars SET fetched_at = ?, error = NULL, sync_state = ? WHERE id = ?', Date.now(), JSON.stringify([feed.etag, createHash('sha256').update(feed.text).digest('hex')]), id);
     });
   }
