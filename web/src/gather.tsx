@@ -19,7 +19,7 @@ export function Gather({ rows, onDone }: { rows: MessageSummary[]; onDone: () =>
   const [asking, setAsking] = useState(false), [columns, setColumns] = useState(''), [busy, setBusy] = useState(false);
   const [text, setText] = useState<{ text: string; refs: MailRef[]; left: number } | null>(null), [table, setTable] = useState<MailTable | null>(null), [plan, setPlan] = useState<{ items: Placed[]; left: number } | null>(null), [skip, setSkip] = useState<Set<number>>(new Set());
   if (!boot.settings.aiEnabled) return null;
-  const ids = rows.map((r) => r.id);
+  const ids = rows.slice(0, 500).map((r) => r.id);
   const run = async <T,>(path: string, body: object, then: (r: T) => void) => { setBusy(true); setText(null); setTable(null); setPlan(null); setSkip(new Set()); const r = await ui.attempt(api<T>('POST', path, { ids, ...body })); setBusy(false); if (r) then(r); };
   const save = () => {
     const a = document.createElement('a'), url = URL.createObjectURL(new Blob([csv([[t('Sender'), t('Subject'), ...table!.columns], ...table!.rows.map((r) => [r.ref.from, r.ref.subject, ...r.cells])])], { type: 'text/csv' }));
