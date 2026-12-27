@@ -147,3 +147,23 @@ test('A subscribed calendar full of series is limited and leaves the own events 
   assert.ok(events.length < 11_000, `${events.length} events`);
   assert.equal(events.filter((e) => e.title === 'own').length, 240);
 });
+
+test('Calendar and contacts wait as well after a refused password', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { db } = box(), provider = { ...createDemoProvider(), listFolders: async () => [], watch: () => () => {} };
+  const service = new MailService(db, {} as never, new SettingsStore(db, {} as never), new EventBus(), new MailStore(db), () => provider as never);
+  service.start();
+  service.setDavError(1, new Error('The server cannot be reached.'));
+  assert.equal(service.davPaused(1), false);
+  service.setDavError(1, new AuthError('refused'));
+  t.mock.timers.tick(29 * 60_000);
+  assert.equal(service.davPaused(1), true);
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal(service.davPaused(1), false);
+  service.setDavError(1, new AuthError('refused'));
+  t.mock.timers.tick(31 * 60_000);
+  assert.equal(service.davPaused(1), true);
+  service.setDavError(1, null);
+  assert.equal(service.davPaused(1), false);
+  void service.stop();
+});
