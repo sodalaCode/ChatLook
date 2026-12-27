@@ -513,7 +513,7 @@ const texts: Dictionary = {
   'Asks GitHub for the latest version. Nothing is downloaded until you want it.': 'يطلب من GitHub أحدث إصدار. لا يتم تنزيل أي شيء إلا عندما تريد.',
   'Language': 'اللغة',
   'Drafts are written in the language of the message, whatever you choose here.': 'تُكتب المسودات بلغة الرسالة أيًا كان اختيارك هنا.',
-  'Same as the system': 'لغة النظام',
+  'Same as the system': 'مثل النظام',
   'Appearance': 'المظهر',
   'Light': 'فاتح',
   'Dark': 'داكن',

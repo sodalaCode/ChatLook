@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Account, AccountDefaults, AutoReply } from '../../shared/types.ts';
 import { api, isoLocal, refresh, useGet } from './api.ts';
@@ -13,12 +14,27 @@ export function Welcome() {
   const { go } = useApp();
   return (
     <main className="welcome">
-      <img src="/icon.svg" alt="" width={72} height={72} />
+      <div className="welcome-form">
+      <img src="/icon.svg" alt="" width={60} height={60} />
       <h1>{t('Welcome to ChatLook')}</h1>
       <p>{t('Connect your mailbox first. Then you can sign in to ChatGPT or Claude, so that replies are ready when you open a message.')}</p>
       <AccountWizard onDone={() => go('mail')} />
       <button type="button" className="text-btn" onClick={() => go('settings', 'ai')}>{t('Set up the AI first')}</button>
+      </div>
+      <Scene />
     </main>
+  );
+}
+
+/** What ChatLook does, without words: a message arrives and its reply is already being written. */
+function Scene() {
+  const lines = (...widths: number[]) => widths.map((w, i) => <i key={i} style={{ '--w': `${w}%`, '--n': i } as CSSProperties} />);
+  return (
+    <div className="scene" aria-hidden>
+      <div className="scene-list">{[4, 5, 2, 3].map((c, i) => <div key={i}><em style={{ background: `var(--cal-${c})` }} /><span>{lines(46, 88 - i * 9)}</span></div>)}</div>
+      <div className="scene-mail"><b />{lines(94, 88, 97, 62)}</div>
+      <div className="scene-draft"><Sparkles size={20} />{lines(38, 92, 84, 95, 56)}<u /></div>
+    </div>
   );
 }
 
