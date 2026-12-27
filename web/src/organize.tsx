@@ -173,7 +173,7 @@ function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; o
     setLists((x) => [...x.filter((y) => y !== list && !(on && list !== 'images' && list !== 'blocked' && (y === 'focused' || y === 'other'))), ...(on ? [list] : [])]);
     const put = (address: string) => ui.attempt(api<{ lists: SenderList[] }>('PUT', '/senders', { address, list, on })), domain = `@${m.from.address.split('@').at(-1)}`;
     let r = await put(m.from.address);
-    if (r && !on && r.lists.includes(list) && confirm(t('An entry for everyone at {domain} applies here. Remove it?', { domain }))) r = await put(domain);
+    if (r && !on && r.lists.includes(list) && await ui.ask(t('An entry for everyone at {domain} applies here. Remove it?', { domain }), t('Remove'), false)) r = await put(domain);
     if (r) setLists(r.lists);
     seen();
   };
@@ -274,7 +274,7 @@ export function FolderItems({ folder, close, onEdit }: { folder: Folder; close: 
     {!folder.role && <button type="button" onClick={() => { close(); onEdit(); }}>{t('Edit folder')}</button>}
     {!boot.demo && <a href={`/api/folders/${folder.id}/export.mbox`} download onClick={close}>{t('Export folder')}</a>}
     {boot.accounts.find((a) => a.id === folder.accountId)?.capabilities.importMail && folder.role !== 'sent' && folder.role !== 'drafts' && <label className="as-item">{t('Import messages …')}<input type="file" accept=".eml,.mbox,message/rfc822,application/mbox" multiple hidden onChange={(e) => { const files = [...e.target.files ?? []]; close(); void bring(ui, folder, files); }} /></label>}
-    {(folder.role === 'trash' || folder.role === 'junk') && <button type="button" disabled={!folder.total} onClick={() => { if (confirm(folder.role === 'trash' ? t('Delete all {n} messages in “{folder}” for good?', { n: folder.total, folder: folder.name }) : t('Move all {n} messages in “{folder}” to the trash?', { n: folder.total, folder: folder.name }))) void post('empty', t('“{folder}” has been emptied', { folder: folder.name })); else close(); }}>{t('Empty folder')}</button>}
+    {(folder.role === 'trash' || folder.role === 'junk') && <button type="button" disabled={!folder.total} onClick={async () => { if (await ui.ask(folder.role === 'trash' ? t('Delete all {n} messages in “{folder}” for good?', { n: folder.total, folder: folder.name }) : t('Move all {n} messages in “{folder}” to the trash?', { n: folder.total, folder: folder.name }), t('Empty folder'))) void post('empty', t('“{folder}” has been emptied', { folder: folder.name })); else close(); }}>{t('Empty folder')}</button>}
   </>;
 }
 

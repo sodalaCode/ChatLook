@@ -223,7 +223,7 @@ function CalendarDialog({ value, onClose }: { value: Partial<Calendar>; onClose:
   };
   return (
     <Dialog title={value.id ? t('Edit calendar') : t('New calendar')} onClose={onClose} footer={<>
-      {value.id && <Button kind="danger" onClick={async () => { if (confirm(feed ? t('Remove the calendar “{name}” from ChatLook?', { name: value.name! }) : t('Delete the calendar “{name}” with all its events?', { name: value.name! }))) done(await ui.attempt(api('DELETE', `/calendars/${value.id}`), t('Calendar deleted'))); }}>{t('Delete')}</Button>}
+      {value.id && <Button kind="danger" onClick={async () => { if (await ui.ask(feed ? t('Remove the calendar “{name}” from ChatLook?', { name: value.name! }) : t('Delete the calendar “{name}” with all its events?', { name: value.name! }), feed ? t('Remove') : t('Delete'))) done(await ui.attempt(api('DELETE', `/calendars/${value.id}`), t('Calendar deleted'))); }}>{t('Delete')}</Button>}
       {feed && value.id && <Button disabled={busy} onClick={async () => { setBusy(true); await ui.attempt(api('POST', `/calendars/${value.id}/refresh`)); done(true); }}>{t('Load again')}</Button>}
       <Button kind="main" disabled={busy || (fresh ? !url.trim() : !name.trim())} onClick={() => void save()}>{fresh ? t('Subscribe') : t('Save')}</Button></>}>
       {!value.id && <div className="segments"><button type="button" aria-pressed={!feed} onClick={() => setKind('own')}>{t('Own calendar')}</button><button type="button" aria-pressed={feed} onClick={() => setKind('feed')}>{t('Subscribe')}</button></div>}
@@ -343,7 +343,7 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
     if (ok) { refresh('calendar'); onSaved?.(); onClose(); }
   };
   const remove = async () => {
-    if (from!.attendees.length && !foreign && !confirm(t('Delete the event and cancel it for all attendees?'))) return;
+    if (from!.attendees.length && !foreign && !await ui.ask(t('Delete the event and cancel it for all attendees?'), t('Delete'))) return;
     if (await ui.attempt(api('POST', `/calendar/${from!.eventId}/delete`, { scope: from!.recurring ? scope : 'series', occurrenceStart: from!.start }), t('Event deleted'))) { refresh('calendar'); onClose(); }
   };
   // Categories are only on this computer, so invitations of others can have one, too.

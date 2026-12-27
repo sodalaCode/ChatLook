@@ -57,7 +57,7 @@ export default function ContactsPage() {
           <div className="buttons">
             {g.members.length > 0 && <Button kind="main" icon={<Mail size={16} />} onClick={() => write(g.members)}>{t('Write email')}</Button>}
             <Button onClick={() => setChange(g)}>{t('Edit')}</Button>
-            <IconButton label={t('Delete')} onClick={async () => { if (confirm(t('Delete the group “{name}”? The contacts stay.', { name: g.name })) && await ui.attempt(api('DELETE', `/groups/${g.id}`), t('Group deleted'))) { refresh('boot'); setGroup(null); } }}><Trash2 size={17} /></IconButton>
+            <IconButton label={t('Delete')} onClick={async () => { if (await ui.ask(t('Delete the group “{name}”? The contacts stay.', { name: g.name }), t('Delete')) && await ui.attempt(api('DELETE', `/groups/${g.id}`), t('Group deleted'))) { refresh('boot'); setGroup(null); } }}><Trash2 size={17} /></IconButton>
           </div>
           <div className="shared"><Block icon={<Users size={16} />} title={t('Members')}>{g.members.map((m) => { const known = all.find((x) => x.email.toLowerCase() === m.address.toLowerCase()); return (
             <li key={m.address}><button type="button" onClick={() => { if (known) { setGroups(false); setOpen(known.id); } else write([m]); }}><Avatar {...m} /><span><b dir="auto">{nameOf(m)}</b>{m.name && <small>{m.address}</small>}</span></button></li>); })}</Block></div>
@@ -69,7 +69,7 @@ export default function ContactsPage() {
           <div className="buttons">
             {c.email && <Button kind="main" icon={<Mail size={16} />} onClick={() => write([{ name: c.name, address: c.email }])}>{t('Write email')}</Button>}
             <Button onClick={() => setEdit(c)}>{t('Edit')}</Button>
-            <IconButton label={t('Delete')} onClick={async () => { if (confirm(t('Delete {name}?', { name: c.name || c.email })) && await ui.attempt(api('DELETE', `/contacts/${c.id}`), t('Contact deleted'))) { refresh('contacts'); setOpen(null); } }}><Trash2 size={17} /></IconButton>
+            <IconButton label={t('Delete')} onClick={async () => { if (await ui.ask(t('Delete {name}?', { name: c.name || c.email }), t('Delete')) && await ui.attempt(api('DELETE', `/contacts/${c.id}`), t('Contact deleted'))) { refresh('contacts'); setOpen(null); } }}><Trash2 size={17} /></IconButton>
           </div>
           <dl className="facts">{([[Mail, t('Email'), c.email], [Phone, t('Phone'), c.phone], [Building2, t('Company'), c.company], [MapPin, t('Postal address'), c.address], [Cake, t('Birthday'), birthday(c.birthday)], [StickyNote, t('Notes'), c.notes]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => (
             <div key={l}><Icon size={17} /><dt>{l}</dt><dd dir="auto">{v}</dd>{(Icon === Mail || Icon === Phone || Icon === MapPin) && <IconButton label={`${t('Copy')}: ${l}`} onClick={() => void ui.attempt(navigator.clipboard.writeText(v), t('Copied'))}><Copy size={15} /></IconButton>}</div>))}</dl>

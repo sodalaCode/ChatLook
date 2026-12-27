@@ -33,7 +33,7 @@ export function Templates() {
     <>
       {list.length ? <p className="lead soft">{t('Texts you need again and again. You insert them while writing.')}</p> : <div className="empty-card"><NotepadText size={30} strokeWidth={1.5} /><p>{t('Texts you need again and again. You insert them while writing.')}</p></div>}
       <ul className="items group">{list.map((x) => <li key={x.id}><div><b dir="auto">{x.name}</b><small dir="auto">{x.html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().slice(0, 120)}</small></div><Button onClick={() => setEdit(x)}>{t('Edit')}</Button>
-        <IconButton label={t('Delete {name}', { name: x.name })} onClick={() => { if (confirm(t('Delete the template “{name}”?', { name: x.name }))) void ui.attempt(api('DELETE', `/templates/${x.id}`)).then(() => refresh('templates')); }}><Trash2 size={16} /></IconButton></li>)}</ul>
+        <IconButton label={t('Delete {name}', { name: x.name })} onClick={async () => { if (await ui.ask(t('Delete the template “{name}”?', { name: x.name }), t('Delete'))) void ui.attempt(api('DELETE', `/templates/${x.id}`)).then(() => refresh('templates')); }}><Trash2 size={16} /></IconButton></li>)}</ul>
       <Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ id: null, name: '', html: '' })}>{t('New template')}</Button>
       {edit && <TemplateDialog key={edit.id ?? 0} value={edit} onClose={() => setEdit(null)} />}
     </>

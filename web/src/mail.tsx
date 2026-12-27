@@ -385,7 +385,7 @@ function FolderPane({ place, onChoose, open, onClose, folded, onFold, onDropMail
       </aside>
       {edit && (
         <Dialog title={edit.folder ? t('Edit folder') : t('New folder')} onClose={() => setEdit(null)} footer={<>
-          {edit.folder && <Button kind="danger" onClick={async () => { if (confirm(t('Delete “{folder}” and all messages in it?', { folder: edit.folder!.name }))) { await ui.attempt(api('POST', '/folders', { type: 'delete', id: edit.folder!.id }), t('Folder deleted')); setEdit(null); } }}>{t('Delete folder')}</Button>}
+          {edit.folder && <Button kind="danger" onClick={async () => { if (await ui.ask(t('Delete “{folder}” and all messages in it?', { folder: edit.folder!.name }), t('Delete folder'))) { await ui.attempt(api('POST', '/folders', { type: 'delete', id: edit.folder!.id }), t('Folder deleted')); setEdit(null); } }}>{t('Delete folder')}</Button>}
           <Button kind="main" disabled={!edit.name.trim()} onClick={async () => {
             const ok = await ui.attempt(api('POST', '/folders', edit.folder ? { type: 'rename', id: edit.folder.id, name: edit.name.trim() } : { type: 'create', accountId: edit.accountId, parentId: null, name: edit.name.trim() }));
             if (ok) setEdit(null);
@@ -512,7 +512,7 @@ function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
       <div className={`row-3${i.status === 'failed' || i.status === 'uncertain' ? ' error' : ''}`}>{status(i)}{i.error ? `: ${i.error}` : ''}</div>
       <div className="row-buttons">
         <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload, null, true); }}>{t('Edit')}</Button>
-        {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm(t('The message may already have been sent. Send it once more anyway?'))) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
+        {i.status !== 'sending' && <Button onClick={async () => { if (i.status !== 'uncertain' || await ui.ask(t('The message may already have been sent. Send it once more anyway?'), t('Send now'), false)) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
       </div>
       </div>
     </div>

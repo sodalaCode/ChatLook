@@ -130,7 +130,7 @@ export function Unsubscribe({ m }: { m: MessageFull }) {
   if (done) return <span className="soft">{t('Unsubscribed')}</span>;
   if (kind === 'web') return <a className="text-btn" href={target} target="_blank" rel="noreferrer">{t('Unsubscribe')}</a>;
   const leave = async () => {
-    if (!confirm(kind === 'click' ? t('Unsubscribe from {name}? ChatLook tells the sender with a single request.', { name: nameOf(m.from) }) : t('Unsubscribe from {name}? ChatLook sends the sender a short message for this.', { name: nameOf(m.from) }))) return;
+    if (!await ui.ask(kind === 'click' ? t('Unsubscribe from {name}? ChatLook tells the sender with a single request.', { name: nameOf(m.from) }) : t('Unsubscribe from {name}? ChatLook sends the sender a short message for this.', { name: nameOf(m.from) }), t('Unsubscribe'), false)) return;
     if (await ui.attempt(api('POST', `/messages/${m.id}/unsubscribe`), t('Unsubscribed. It can take a few days until no more messages arrive.'))) setDone(true);
   };
   return <button type="button" className="text-btn" onClick={() => void leave()}>{t('Unsubscribe')}</button>;
