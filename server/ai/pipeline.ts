@@ -203,7 +203,8 @@ export class AiPipeline {
   async #triageInput(m: Row, suggest: boolean, topics: string[]): Promise<string> {
     const mark = fence(), files = await this.#fileTexts(m, mark, FILE_GLANCE);
     const folders = suggest ? this.#suggestions.folders(m.account_id) : [];
-    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', topics.length ? `Topics:\n${topics.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
+    const matters = this.#settings.get().aiImportant.trim();
+    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, matters && `What matters to the mailbox owner, in their own words: ${matters}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', topics.length ? `Topics:\n${topics.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
   }
   /** Earlier mail with the same people and nobody else, so that a letter cannot ask for the contents of another. */
   #related(accountId: number, people: string[], queries: string[], exceptThread: string | undefined, mark: Mark): string {

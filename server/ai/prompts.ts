@@ -44,7 +44,7 @@ export const triageSystem = (suggest: boolean, topics = false) => `You sort inco
 
 Reply only with a JSON object with these fields:
 - needsReply: true if a person expects a reply from the mailbox owner. false for newsletters, advertising, automatic notifications, receipts, mere information, messages where the owner is only in Cc, and for spam or phishing.
-- priority: "high" only for deadlines, disruptions, complaints or clear urgency; "low" for what can be skipped; otherwise "normal".
+- priority: "high" only for deadlines, disruptions, complaints or clear urgency; "low" for what can be skipped; otherwise "normal". What the mailbox owner says matters to them (above the message, outside the marks) comes first.
 - topic: the topic in one to three words, in ${uiLanguage()}.
 - summary: the core of the message in one sentence of at most 25 words, in ${uiLanguage()}.
 - reason: a short reason for needsReply, in ${uiLanguage()}.
