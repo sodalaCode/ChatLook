@@ -138,9 +138,10 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     if (p.remindDays) followUps.add({ accountId: p.accountId, rfcId: m.messageId, person: m.to.map((a) => a.name || a.address).join(', '), subject: m.subject, sentAt: Date.now() }, 'waiting', '', remindAt(p.remindDays));
   };
   mail.onFullSync = async (accountId) => {
+    if (mail.davPaused(accountId)) return;
     const results = await Promise.allSettled([calendar.syncRemote(accountId), pim.syncRemote(accountId)]);
     const failed = results.find((r) => r.status === 'rejected');
-    if (mail.account(accountId).dav) mail.setDavError(accountId, failed ? (failed.reason as Error).message : null);
+    if (mail.account(accountId).dav) mail.setDavError(accountId, failed ? failed.reason as Error : null);
     if (failed) throw failed.reason;
   };
 

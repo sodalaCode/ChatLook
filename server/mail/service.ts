@@ -34,10 +34,15 @@ interface Runtime {
   provider: Provider; state: Account['state']; error: string | null; davError?: string | null;
   stopWatch?: () => void; timer?: NodeJS.Timeout; debounce?: NodeJS.Timeout;
   running: Promise<void> | null; again: false | 'inbox' | 'all';
+  /** How often in a row the server refused the sign-in: for loading mail, and for the connection that reports new mail. */
+  refused: number; watchRefused: number; watchAgain: number; davRefused?: number; davAgain?: number;
 }
 
 const NONE = { calendar: false, contacts: false, tasks: false, autoReply: false, categories: false };
 const FULL_SYNC_MS = 3 * 60_000;
+/** After a refused sign-in: each further try with the same password brings the user closer to a locked account. */
+const REFUSED_MS = 30 * 60_000, REFUSED_MAX_MS = 6 * 3_600_000;
+const afterRefusal = (times: number) => Math.min(REFUSED_MS * 2 ** Math.max(times - 1, 0), REFUSED_MAX_MS);
 const ORDER: FolderRole[] = ['inbox', 'sent', 'drafts', 'archive'];
 const SERVER_SEARCH = { perFolder: 50, total: 200, ms: 45_000 };
 /** How many of the last moves can be taken back. */
@@ -57,8 +62,10 @@ export class MailService {
   /** Called after each full sync so that calendar, contacts and tasks can follow. */
   onFullSync: (accountId: number) => Promise<void> = async () => {};
 
-  constructor(db: Db, box: SecretBox, settings: SettingsStore, bus: EventBus, store: MailStore) {
-    this.#db = db; this.#box = box; this.#settings = settings; this.#bus = bus; this.store = store;
+  #make: ((account: AccountInput) => Provider) | undefined;
+  /** `make` replaces the connection to the server in tests. */
+  constructor(db: Db, box: SecretBox, settings: SettingsStore, bus: EventBus, store: MailStore, make?: (account: AccountInput) => Provider) {
+    this.#make = make; this.#db = db; this.#box = box; this.#settings = settings; this.#bus = bus; this.store = store;
   }
 
   // ---- accounts ----
@@ -95,6 +102,7 @@ export class MailService {
   }
 
   #build(input: AccountInput, secret: AccountSecret, onTokens: (t: OAuthTokens) => void): Provider {
+    if (this.#make) return this.#make(input);
     const getToken = secret.tokens && (input.auth === 'microsoft' || input.auth === 'google')
       ? createTokenSource(this.oauthClient(input.auth, input.shared), secret.tokens, onTokens) : undefined;
     const username = input.username || input.email;
@@ -173,12 +181,17 @@ export class MailService {
     for (const type of ['calendar', 'contacts', 'accounts'] as const) this.#bus.emit({ type });
   }
   /** Trouble with the calendar or contacts does not affect the mail, so it is shown separately. */
-  setDavError(id: number, error: string | null) {
-    const live = this.#live.get(id);
-    if (!live || (live.davError ?? null) === error) return;
-    live.davError = error;
+  setDavError(id: number, error: Error | null) {
+    const live = this.#live.get(id), message = error?.message ?? null;
+    if (!live) return;
+    live.davRefused = error instanceof AuthError ? (live.davRefused ?? 0) + 1 : 0;
+    live.davAgain = live.davRefused ? Date.now() + afterRefusal(live.davRefused) : 0;
+    if ((live.davError ?? null) === message) return;
+    live.davError = message;
     this.#bus.emit({ type: 'accounts' });
   }
+  /** Whether the server of the calendar and contacts refused the password a moment ago. */
+  davPaused(id: number): boolean { return (this.#live.get(id)?.davAgain ?? 0) > Date.now(); }
   async remove(id: number) {
     await this.#disconnect(id);
     this.#db.run('DELETE FROM accounts WHERE id = ?', id);
@@ -212,20 +225,29 @@ export class MailService {
         (tokens) => this.#db.run('UPDATE accounts SET secret = ? WHERE id = ?', this.#box.seal({ ...secret, tokens }), id));
     } catch (e) {
       provider = createDemoProvider(); // inert stand-in until the configuration is fixed
-      this.#live.set(id, { provider, state: 'auth-error', error: (e as Error).message, running: null, again: false });
+      this.#live.set(id, { provider, state: 'auth-error', error: (e as Error).message, running: null, again: false, refused: 0, watchRefused: 0, watchAgain: 0 });
       this.#bus.emit({ type: 'accounts' });
       return;
     }
-    const live: Runtime = { provider, state: 'connecting', error: null, running: null, again: false };
+    const live: Runtime = { provider, state: 'connecting', error: null, running: null, again: false, refused: 0, watchRefused: 0, watchAgain: 0 };
     this.#live.set(id, live);
     this.#bus.emit({ type: 'accounts' });
-    live.stopWatch = provider.watch(
+    const watch = () => provider.watch(
       () => { clearTimeout(live.debounce); live.debounce = setTimeout(() => void this.sync(id, r.kind === 'imap' ? 'inbox' : 'all'), 250); },
-      (error) => { if (error) this.#fail(id, error); else this.#setState(id, 'online', null); },
+      (error) => {
+        if (this.#live.get(id) !== live) return;
+        if (!error) { live.watchRefused = 0; return this.#setState(id, 'online', null); }
+        // The connection gives up when the sign-in is refused, so it has to be started anew later.
+        if (error instanceof AuthError) { live.watchRefused++; live.watchAgain = Date.now() + afterRefusal(live.watchRefused); }
+        this.#fail(id, error);
+      },
     );
+    live.stopWatch = watch();
     const full = async () => {
       await this.sync(id, 'all');
-      if (this.#live.get(id) === live) live.timer = setTimeout(full, FULL_SYNC_MS);
+      if (this.#live.get(id) !== live) return;
+      if (!live.refused && live.watchRefused && Date.now() >= live.watchAgain) { live.stopWatch?.(); live.stopWatch = watch(); }
+      live.timer = setTimeout(full, live.refused ? afterRefusal(live.refused) : FULL_SYNC_MS);
     };
     void full();
   }
@@ -251,8 +273,13 @@ export class MailService {
         live.again = false;
         try {
           await this.#syncOnce(id, live, next);
+          live.refused = 0;
           if (this.#live.get(id) === live) this.#setState(id, 'online', null);
-        } catch (e) { if (this.#live.get(id) === live) this.#fail(id, e); return; }
+        } catch (e) {
+          live.refused = e instanceof AuthError ? live.refused + 1 : 0;
+          if (this.#live.get(id) === live) this.#fail(id, e);
+          return;
+        }
         next = live.again;
       }
     })().finally(() => { live.running = null; });
@@ -287,7 +314,7 @@ export class MailService {
         if (batch.deletes?.length) changed += this.store.removeRemote(f.id, batch.deletes);
         if (batch.flags?.length) changed += this.store.applyFlags(f.id, batch.flags);
         for (const m of batch.upserts ?? []) {
-          const isNew = this.store.upsert(accountId, f.id, m);
+          const isNew = this.store.take(accountId, f.id, m);
           changed++;
           if (isNew && !first && f.role === 'sent') sent.push(isNew);
           if (isNew && f.role === 'inbox' && !m.seen && !m.isDraft) {
@@ -297,13 +324,18 @@ export class MailService {
         }
         if (batch.syncState !== undefined) this.#db.run('UPDATE folders SET sync_state = ? WHERE id = ?', batch.syncState, f.id);
       });
-      if (first) { if (fresh.length) await this.onArrival(fresh, true); } else arrived.push(...fresh);
+      if (first) { if (fresh.length) await this.#arrived(fresh, true); } else arrived.push(...fresh);
       if (changed) this.#bus.emit({ type: 'mail' });
     }
     this.#db.run('UPDATE folders SET synced_at = ? WHERE id = ?', Date.now(), f.id);
     // Only now: rules may move mail, which needs the mailbox the sync was holding.
-    if (arrived.length) await this.onArrival(arrived, false);
+    if (arrived.length) await this.#arrived(arrived, false);
     if (sent.length) this.onSent(sent);
+  }
+
+  /** Trouble with rules, appointments and the like is no reason to stop loading mail. */
+  async #arrived(ids: number[], first: boolean) {
+    try { await this.onArrival(ids, first); } catch (e) { console.error('New mail:', (e as Error).message); }
   }
 
   // ---- searching on the server ----
@@ -326,7 +358,7 @@ export class MailService {
         try {
           const found = await search(f.remote_id, terms, this.store.knownRemoteIds(f.id), SERVER_SEARCH.perFolder);
           if (found.length >= SERVER_SEARCH.perFolder) complete = false;
-          if (this.#db.get('SELECT 1 FROM folders WHERE id = ?', f.id)) this.#db.tx(() => { for (const m of found) { const id = this.store.upsert(accountId, f.id, m); if (id) ids.push(id); } });
+          if (this.#db.get('SELECT 1 FROM folders WHERE id = ?', f.id)) this.#db.tx(() => { for (const m of found) { const id = this.store.take(accountId, f.id, m); if (id) ids.push(id); } });
         } catch (e) { errors.push((e as Error).message); complete = false; }
         return next();
       };

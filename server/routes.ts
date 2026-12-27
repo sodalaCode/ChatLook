@@ -16,7 +16,7 @@ import type { DayView } from './ai/today.ts';
 import type { CalendarService } from './calendar/service.ts';
 import type { Db } from './db.ts';
 import { belongs, discover, discoverDav } from './discovery.ts';
-import type { EventBus } from './events.ts';
+import { calm, type EventBus } from './events.ts';
 import type { Automation } from './mail/automation.ts';
 import type { Certificates } from './mail/certificates.ts';
 import { localProblems } from './mail/check.ts';
@@ -112,9 +112,9 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     reply.hijack();
     reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     reply.raw.write('retry: 2000\n\n');
-    const stop = bus.subscribe((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`));
+    const paced = calm((e) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`)), stop = bus.subscribe(paced.push);
     const beat = setInterval(() => reply.raw.write(':\n\n'), 25_000);
-    reply.raw.on('close', () => { stop(); clearInterval(beat); });
+    reply.raw.on('close', () => { stop(); paced.stop(); clearInterval(beat); });
   });
 
   // ---- mail ----

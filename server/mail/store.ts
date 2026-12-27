@@ -9,6 +9,8 @@ import { cleanHtml, hasRemoteImages } from './html.ts';
 import { unsubscribeWay, warnings } from './warnings.ts';
 
 const PALETTE = ['#c2410c', '#b45309', '#4d7c0f', '#0f766e', '#0369a1', '#4338ca', '#7e22ce', '#be185d'];
+/** Codes of SQLite that are about the values, not about the database: error in the statement, too big, constraint, mismatch, range. */
+const UNSTORABLE = new Set([1, 18, 19, 20, 25]);
 const MESSAGE_ID = /<[^<>\s]+>/g;
 
 export function aiFromRow(r: Row): AiInfo {
@@ -40,7 +42,9 @@ const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', from: `COAL
 const TYPES: Record<string, string> = { pdf: '%.pdf', word: '%.doc%|%.odt|%.rtf', table: '%.xls%|%.csv|%.ods', slides: '%.ppt%|%.odp', image: '%.png|%.jp%g|%.gif|%.webp|%.heic|%.svg|%.tif%' };
 
 /** Drafts that are not (yet) in the drafts folder; the others are found there. */
-export const UNSEEN_DRAFT = 'NOT EXISTS (SELECT 1 FROM messages m WHERE m.account_id = d.account_id AND m.remote_id = d.remote_id)';
+export const UNSEEN_DRAFT = `NOT EXISTS (SELECT 1 FROM folders f CROSS JOIN messages m ON m.folder_id = f.id AND m.remote_id = d.remote_id WHERE f.account_id = d.account_id AND f.role = 'drafts')`;
+/** What a line in a list needs. Without the text, which would make long lists slow. */
+const SUMMARY = 'id, account_id, folder_id, thread_id, from_name, from_addr, to_json, subject, date, snippet, seen, flagged, answered, has_attachments, importance, snoozed_until, flag_due';
 
 export class MailStore {
   #db: Db;
@@ -97,11 +101,13 @@ export class MailStore {
   }
 
   #threadFor(accountId: number, m: RemoteMessage): string {
-    const refs = [...new Set([m.messageId, m.inReplyTo, ...m.references].flatMap((r) => r.match(MESSAGE_ID) ?? []))];
-    const threads = refs.length ? this.#db.all(`
-      SELECT DISTINCT thread_id FROM messages WHERE account_id = ? AND message_id IN (${marks(refs)})
-      UNION SELECT thread_id FROM messages WHERE account_id = ? AND ? <> '' AND in_reply_to = ?`,
-      accountId, ...refs, accountId, m.messageId, m.messageId).map((r) => r.thread_id as string) : [];
+    // The list comes from the sender and can be of any length. Its end names the closest messages, its start the first one.
+    const refs = [...new Set([m.messageId, m.inReplyTo, ...m.references.slice(0, 5), ...m.references.slice(-95)].flatMap((r) => r.slice(0, 2_000).match(MESSAGE_ID) ?? []))].slice(0, 200);
+    // Neither DISTINCT nor UNION: for these SQLite would walk through all mail of the account in the order of the conversations.
+    const threads = refs.length ? [...new Set(this.#db.all(`
+      SELECT thread_id FROM messages WHERE account_id = ? AND message_id IN (${marks(refs)})
+      UNION ALL SELECT thread_id FROM messages WHERE account_id = ? AND in_reply_to <> '' AND in_reply_to = ?`,
+      accountId, ...refs, accountId, m.messageId).map((r) => r.thread_id as string))] : [];
     const [first = randomUUID(), ...others] = threads;
     // A late arriving message can connect two so far separate conversations.
     for (const t of others) this.#db.run('UPDATE messages SET thread_id = ? WHERE account_id = ? AND thread_id = ?', first, accountId, t);
@@ -140,6 +146,18 @@ export class MailStore {
       if (m.categories) this.setCategoryNames(id, m.categories);
       return existing ? null : id;
     });
+  }
+
+  /** Like upsert, but a mail that cannot be stored is left out instead of holding up all others. Trouble with the database itself is passed on. */
+  take(accountId: number, folderId: number, m: RemoteMessage): number | null {
+    try { return this.upsert(accountId, folderId, m); }
+    catch (e) {
+      const code = (e as { errcode?: number }).errcode;
+      if (code !== undefined && !UNSTORABLE.has(code & 255)) throw e;
+      this.#db.run('DELETE FROM messages WHERE folder_id = ? AND remote_id = ?', folderId, m.remoteId);
+      console.error('A message could not be stored:', (e as Error).message);
+      return null;
+    }
   }
 
   /** Mail from before the inbox was divided. */
@@ -184,7 +202,7 @@ export class MailStore {
   }
 
   list(q: MessageQuery): MessageSummary[] {
-    const where: string[] = [], args: (string | number)[] = [];
+    const where: string[] = [], args: (string | number)[] = [], sort = q.sort ?? 'newest';
     const add = (sql: string, ...a: (string | number)[]) => { where.push(sql); args.push(...a); };
     if (q.folderId) add('m.folder_id = ?', q.folderId);
     if (q.view === 'inbox') add(`f.role = 'inbox'`);
@@ -203,12 +221,12 @@ export class MailStore {
     const group = q.single ? 'm.id' : 'm.account_id, m.thread_id';
     const rows = this.#db.all(`
       WITH hits AS (
-        SELECT m.*, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
+        SELECT m.id, m.date${sort === 'from' ? ', m.from_name, m.from_addr' : sort === 'subject' ? ', m.subject' : ''}, ROW_NUMBER() OVER (PARTITION BY ${group} ORDER BY m.date DESC, m.id DESC) AS rn,
           COUNT(*) OVER (PARTITION BY ${group}) AS thread_count,
           SUM(m.seen = 0) OVER (PARTITION BY ${group}) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY ${group}) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
-      ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[q.sort ?? 'newest']} LIMIT ?`,
-      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000));
+      ) SELECT id, thread_count, thread_unread, thread_pinned FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[sort]} LIMIT ?`,
+      ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000)).map(({ id, ...thread }) => ({ ...this.#db.get(`SELECT ${SUMMARY} FROM messages WHERE id = ?`, id)!, ...thread }) as Row);
     return rows.map((r) => {
       const ai = this.ai(r.id);
       return {
