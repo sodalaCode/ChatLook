@@ -21,7 +21,7 @@ Then open the address shown in the terminal. The demo contains made-up mail and 
 
 | Area | Features |
 | --- | --- |
-| Mail | several accounts and further sender addresses, shared mailboxes, one inbox for all, conversations, folders, search including older mail on the server, categories, flags, snooze, rules, signatures, templates, attachments, drafts on the server, scheduled sending, undo send, read receipts, automatic replies, unsubscribing with one click |
+| Mail | several accounts and further sender addresses, shared mailboxes, one inbox for all, conversations, folders, search including older mail on the server, categories, flags, snooze, rules, signatures, templates, attachments, drafts on the server, scheduled sending, undo for sending, moving and deleting, read receipts, automatic replies, unsubscribing with one click |
 | Safety | warnings of pretended senders, disguised links and dangerous attachments; S/MIME signing and encryption; a check for slips before sending (forgotten attachment, mistyped address, open placeholder) |
 | Calendar | day, work week, week, month, several calendars, series and exceptions, send and answer invitations, see when everyone is free, reminders, import and export (iCalendar), CalDAV |
 | Contacts, tasks | create, edit, vCard import and export, CardDAV, create a task from a message |

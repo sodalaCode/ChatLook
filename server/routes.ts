@@ -131,9 +131,9 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   });
   app.post('/api/messages/actions', async (req) => {
     const { ids, action } = z.object({ ids: z.array(id).max(1000), action: actionShape }).parse(req.body);
-    await mail.act(ids, action);
-    return ok;
+    return { ok: true, undo: mail.remember(await mail.act(ids, action)) };
   });
+  app.post('/api/messages/undo', async (req) => { await mail.undo(z.object({ undo: id }).parse(req.body).undo); return ok; });
   app.post('/api/messages/:id/invite', async (req) => {
     const b = z.object({ status: z.enum(['accepted', 'tentative', 'declined']), comment: text }).parse(req.body);
     await calendar.respond(params.parse(req.params).id, b.status, b.comment);

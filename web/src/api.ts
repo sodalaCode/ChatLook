@@ -1,6 +1,7 @@
 import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query';
 import { isRtl, locale, setLanguage, t } from '../../shared/i18n.ts';
 import type { Address, Bootstrap, CalendarOccurrence, ComposeMode, ComposePayload, Folder, MessageFull, MessageSummary, ServerEvent } from '../../shared/types.ts';
+import type { UiState } from './ui.tsx';
 
 export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
@@ -115,6 +116,14 @@ export function answer(m: MessageFull, mode: ComposeMode, boot: Bootstrap, text 
     html: `${text ? textToHtml(text) : '<p></p><p></p>'}${account.signature}`, relatedMessageId: m.id, includeQuote: true,
     forwardAttachmentIds: mode === 'forward' ? m.attachments.filter((a) => !a.inline && !SIGNATURE_FILE.test(a.filename)).map((a) => a.id) : [],
   };
+}
+/** Changes mails. What only moved them can be taken back for a few seconds. */
+export async function change(ui: UiState, ids: number[] | Promise<number[]>, action: object, done?: string): Promise<boolean> {
+  const seen = () => refresh('list', 'boot', 'thread', 'today');
+  const r = await ui.attempt(Promise.resolve(ids).then((list) => api<{ undo: number | null }>('POST', '/messages/actions', { ids: list, action })));
+  if (r && done) ui.toast(done, r.undo ? { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/messages/undo', { undo: r.undo })).then(seen) } } : {});
+  seen();
+  return !!r;
 }
 /** Everything a row in the list stands for: the whole conversation within the same folder. */
 export async function idsOf(rows: MessageSummary[]): Promise<number[]> {

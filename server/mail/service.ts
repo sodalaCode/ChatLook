@@ -38,12 +38,16 @@ const NONE = { calendar: false, contacts: false, tasks: false, autoReply: false,
 const FULL_SYNC_MS = 3 * 60_000;
 const ORDER: FolderRole[] = ['inbox', 'sent', 'drafts', 'archive'];
 const SERVER_SEARCH = { perFolder: 50, total: 200, ms: 45_000 };
+/** How many of the last moves can be taken back. */
+const UNDO = 30;
+export interface Moved { id: number; accountId: number; messageId: string; from: number; to: number; snoozed: number | null }
 const FIRST_RUN_AI = { days: 2, max: 15 };
 
 export class MailService {
   #db: Db; #box: SecretBox; #settings: SettingsStore; #bus: EventBus;
   readonly store: MailStore;
   #live = new Map<number, Runtime>();
+  #moves = new Map<number, Moved[]>(); #lastMove = 0;
   /** Unread mail that just arrived in an inbox; `first` marks the initial import. */
   onArrival: (messageIds: number[], first: boolean) => Promise<void> = async () => {};
   /** Mail the user sent, on whatever device. Not called for the initial import. */
@@ -331,17 +335,49 @@ export class MailService {
   }
 
   // ---- actions ----
-  async act(ids: number[], action: MessageAction): Promise<void> {
+  /** Returns what was moved, for undo(). */
+  async act(ids: number[], action: MessageAction): Promise<Moved[]> {
+    const moved: Moved[] = [];
     const groups = new Map<number, Row[]>();
     for (const id of ids) {
       const r = this.store.row(id);
       if (r) groups.set(r.folder_id, [...(groups.get(r.folder_id) ?? []), r]);
     }
-    for (const [folderId, rows] of groups) await this.#actInFolder(this.store.folderRow(folderId)!, rows, action);
+    for (const [folderId, rows] of groups) moved.push(...await this.#actInFolder(this.store.folderRow(folderId)!, rows, action) ?? []);
     this.#bus.emit({ type: 'mail' });
+    return moved;
+  }
+  /** Keeps a move for a while so that the user can take it back. Null if nothing was moved. */
+  remember(moved: Moved[]): number | null {
+    if (!moved.length) return null;
+    this.#moves.set(++this.#lastMove, moved);
+    if (this.#moves.size > UNDO) this.#moves.delete(this.#moves.keys().next().value!);
+    return this.#lastMove;
+  }
+  async undo(move: number): Promise<void> {
+    const list = this.#moves.get(move) ?? [];
+    this.#moves.delete(move);
+    // Some servers do not say what a moved mail is called in its new folder. It then has a new entry here, which may still be on its way.
+    for (const id of new Set(list.filter((x) => !this.store.row(x.id)).map((x) => x.accountId))) await this.sync(id, 'all');
+    const back = new Map<string, { row: Row; was: Moved }[]>();
+    let missing = !list.length;
+    for (const was of list) {
+      const row = this.store.row(was.id) ?? (was.messageId ? this.#db.get('SELECT * FROM messages WHERE folder_id = ? AND message_id = ? ORDER BY id DESC', was.to, was.messageId) : undefined);
+      if (!row) { missing = true; continue; }
+      const key = `${row.folder_id} ${was.from}`;
+      back.set(key, [...(back.get(key) ?? []), { row, was }]);
+    }
+    for (const items of back.values()) {
+      const at = this.store.folderRow(items[0]!.row.folder_id)!, home = this.store.folderRow(items[0]!.was.from);
+      if (!home) throw new Error(t('The folder no longer exists on the server.'));
+      await this.#move(at, items.map((x) => x.row), home);
+      for (const { row, was } of items) if (was.snoozed) this.#db.run('UPDATE messages SET snoozed_until = ? WHERE id = ?', was.snoozed, row.id);
+    }
+    this.#bus.emit({ type: 'mail' });
+    if (missing) throw new Error(t('The message no longer exists.'));
   }
 
-  async #actInFolder(folder: Row, rows: Row[], action: MessageAction) {
+  async #actInFolder(folder: Row, rows: Row[], action: MessageAction): Promise<Moved[] | void> {
     const provider = this.provider(folder.account_id);
     const remote = rows.map((r) => r.remote_id as string);
     const flag = async (column: 'seen' | 'flagged', on: boolean) => {
@@ -398,8 +434,8 @@ export class MailService {
     return created;
   }
 
-  async #move(from: Row, rows: Row[], to: Row) {
-    if (from.id === to.id) return;
+  async #move(from: Row, rows: Row[], to: Row): Promise<Moved[]> {
+    if (from.id === to.id) return [];
     const map = await this.provider(from.account_id).move(from.remote_id, rows.map((r) => r.remote_id), to.remote_id);
     let resync = false;
     this.#db.tx(() => {
@@ -412,6 +448,7 @@ export class MailService {
       }
     });
     if (resync) void this.sync(from.account_id, 'all');
+    return rows.map((r) => ({ id: r.id, accountId: from.account_id, messageId: r.message_id, from: from.id, to: to.id, snoozed: r.snoozed_until }));
   }
 
   async folderOp(op: { type: 'create'; accountId: number; parentId: number | null; name: string } | { type: 'rename'; id: number; name: string } | { type: 'delete'; id: number }) {

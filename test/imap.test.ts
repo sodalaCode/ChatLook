@@ -78,6 +78,20 @@ test('IMAP: new mail arrives at once (IDLE), flags and moves reach the server', 
   } finally { await second.stop(); }
 });
 
+test('IMAP: taking back a move, also if the mail got a new entry meanwhile', { skip }, async () => {
+  await send('Filed by mistake');
+  const at = async (role: string) => (await list(anna, role)()).some((m) => /Filed by mistake/.test(m.subject));
+  for (const forget of [false, true]) {
+    const m = await find(anna, 'inbox', /Filed by mistake/), { undo } = await anna.api('POST', '/messages/actions', { ids: [m.id], action: { type: 'archive' } });
+    await find(anna, 'Archive', /Filed by mistake/);
+    if (forget) anna.sql('DELETE FROM messages WHERE id = ?', m.id);
+    await anna.api('POST', '/messages/undo', { undo });
+    await find(anna, 'inbox', /Filed by mistake/);
+    await anna.api('POST', '/sync');
+    assert.deepEqual([await at('inbox'), await at('Archive')], [true, false]);
+  }
+});
+
 test('Replying: conversation, quote, invisible Bcc, copy in Sent, marked as answered', { skip }, async () => {
   const b = await anna.boot();
   await anna.api('POST', '/folders', { type: 'create', accountId: b.accounts[0]!.id, parentId: null, name: 'Sent' });
