@@ -102,12 +102,12 @@ function Linked({ text }: { text: string }) {
   return text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/g).map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noreferrer">{p}</a> : p));
 }
 
-/** HTML mail is a document of its own without scripts; the frame is only sized and its links are watched from here. */
 function useDark(theme: string): boolean {
   const system = useSyncExternalStore((f) => { const q = matchMedia('(prefers-color-scheme: dark)'); q.addEventListener('change', f); return () => q.removeEventListener('change', f); }, () => matchMedia('(prefers-color-scheme: dark)').matches);
   return theme === 'dark' || (theme !== 'light' && system);
 }
 
+/** HTML mail is a document of its own without scripts; the frame is only sized and its links are watched from here. */
 function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the signature was made for. */ checked?: boolean }) {
   const { boot, compose } = useApp();
   const [images, setImages] = useState(boot.settings.loadRemoteImages);

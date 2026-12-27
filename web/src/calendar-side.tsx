@@ -27,6 +27,7 @@ export function CalendarSide({ days, day, color, onDay, onOpen, onNew }: Props) 
   const inMonth = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${cells[0]!.getTime() - DAY}&to=${addDays(cells.at(-1)!, 2).getTime()}`).data ?? [];
   const today = midnight(new Date());
   const ahead = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${today.getTime() - DAY}&to=${addDays(today, AHEAD).getTime()}`).data;
+  // Calendars that are switched off do not even arrive here.
   const open = (e: CalendarOccurrence) => e.myStatus !== 'declined';
 
   const busy = new Set<string>();
