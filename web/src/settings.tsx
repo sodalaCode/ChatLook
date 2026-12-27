@@ -1,11 +1,11 @@
 import { EditorContent, useEditor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
 import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, NotepadText, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
 import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } from './accounts.tsx';
 import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts';
+import { EXTENSIONS } from './editor.tsx';
 import { useApp } from './app.tsx';
 import { CertificateList } from './smime.tsx';
 import { QuickSteps, Senders } from './steps.tsx';
@@ -87,7 +87,7 @@ function Profile({ account, onClose }: { account: Account; onClose: () => void }
   const ui = useUi();
   const [name, setName] = useState(account.name);
   const [aliases, setAliases] = useState(account.aliases.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join('\n'));
-  const editor = useEditor({ extensions: [StarterKit], content: account.signature, editorProps: { attributes: { class: 'prose boxed', 'aria-label': t('Signature') } } });
+  const editor = useEditor({ extensions: EXTENSIONS, content: account.signature, editorProps: { attributes: { class: 'prose boxed', 'aria-label': t('Signature') } } });
   return (
     <Dialog title={t('Name and signature')} onClose={onClose} footer={<Button kind="main" onClick={async () => { if (await ui.attempt(api('PATCH', `/accounts/${account.id}`, { name: name.trim(), signature: editor?.isEmpty ? '' : editor?.getHTML() ?? '', aliases: parseAddresses(aliases.replace(/\n/g, ',')) }), t('Saved'))) { refresh('boot'); onClose(); } }}>{t('Save')}</Button>}>
       <Field label={t('Name')}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
@@ -283,7 +283,7 @@ function Rules() {
         {wish.problem && <p className="notice">{wish.problem}</p>}
         <Field label={t('Name')}><input autoFocus value={e.name} onChange={(x) => set({ name: x.target.value })} /></Field>
         <h3>{t('If')} <select aria-label={t('Combination')} value={e.match} onChange={(x) => set({ match: x.target.value as Rule['match'] })}><option value="all">{t('all of these match')}</option><option value="any">{t('any of these matches')}</option></select></h3>
-        {e.conditions.map((c, i) => { const put = (p: Partial<RuleCondition>) => set({ conditions: e.conditions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select className="not" aria-label={t('Applies or does not apply')} value={c.not ? 'not' : ''} onChange={(x) => put({ not: !!x.target.value })}><option value="">{t('Yes')}</option><option value="not">{t('Not')}</option></select><select aria-label={t('Condition')} value={c.field} onChange={(x) => put({ field: x.target.value as RuleCondition['field'] })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>{!PLAIN.includes(c.field) && <input aria-label={t('Search text')} placeholder={c.field === 'topic' ? t('e.g. complaints about deliveries') : undefined} value={c.value} onChange={(x) => put({ value: x.target.value })} />}<IconButton label={t('Remove condition')} onClick={() => set({ conditions: e.conditions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
+        {e.conditions.map((c, i) => { const put = (p: Partial<RuleCondition>) => set({ conditions: e.conditions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select className="not" aria-label={t('Applies or does not apply')} value={c.not ? 'not' : ''} onChange={(x) => put({ not: !!x.target.value })}><option value="">{t('Applies')}</option><option value="not">{t('Does not apply')}</option></select><select aria-label={t('Condition')} value={c.field} onChange={(x) => put({ field: x.target.value as RuleCondition['field'] })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>{!PLAIN.includes(c.field) && <input aria-label={t('Search text')} placeholder={c.field === 'topic' ? t('e.g. complaints about deliveries') : undefined} value={c.value} onChange={(x) => put({ value: x.target.value })} />}<IconButton label={t('Remove condition')} onClick={() => set({ conditions: e.conditions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
         <Button onClick={() => set({ conditions: [...e.conditions, { field: 'subject', value: '' }] })}>{t('Add condition')}</Button>
         {topic && <p className="notice">{boot.settings.aiEnabled ? t('The AI decides this while it sorts new messages. It can be wrong, so such a rule cannot delete anything.') : t('The AI is turned off, so this condition never applies.')}</p>}
         <h3>{t('Then')}</h3>
@@ -375,7 +375,6 @@ function General() {
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
-      {permission === 'granted' ? <p className="soft">{t('Notifications are on.')}</p> : permission === 'denied' ? <p className="soft">{t('Notifications are blocked by the system or the browser.')}</p> : <Button onClick={() => void Notification.requestPermission().then(setPermission)}>{t('Turn on notifications')}</Button>}
       </div>
       <section><h2>{t('Calendar')}</h2><div className="group">
         <Field label={t('Second time zone')} hint={t('Its time stands next to your own in the calendar.')}><select value={s.secondZone} onChange={(e) => void save({ secondZone: e.target.value })}><option value="">{t('None')}</option>{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z}>{z.replaceAll('_', ' ')}</option>)}</select></Field>
@@ -384,6 +383,7 @@ function General() {
         <Field label={t('New messages')}><select value={s.notifyMail} onChange={(e) => void save({ notifyMail: e.target.value as Settings['notifyMail'] })}><option value="all">{t('All')}</option><option value="focused">{t('Only important ones')}</option><option value="none">{t('Off')}</option></select></Field>
         <Field label={t('Quiet from')} hint={t('No notifications about new messages during this time. Reminders of events still come.')}><Saved type="time" value={s.quietFrom} onSave={(quietFrom) => void save({ quietFrom })} /></Field>
         <Field label={t('Quiet until')}><Saved type="time" value={s.quietUntil} onSave={(quietUntil) => void save({ quietUntil })} /></Field>
+      {permission === 'granted' ? <p className="soft">{t('Notifications are on.')}</p> : permission === 'denied' ? <p className="soft">{t('Notifications are blocked by the system or the browser.')}</p> : <Button onClick={() => void Notification.requestPermission().then(setPermission)}>{t('Turn on notifications')}</Button>}
       </div></section>
       <Updates />
       <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], [t('Ctrl+Shift+1 to 9'), t('Quick steps')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>

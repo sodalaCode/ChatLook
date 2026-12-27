@@ -46,7 +46,7 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
     // One paragraph stays within its line; several bring their own.
     editor!.chain().focus().insertContentAt({ from: f.from, to: f.to }, /\n/.test(f.text) ? textToHtml(f.text) : { type: 'text', text: f.text }).run();
   };
-  const some = editor ? !editor.state.selection.empty : false;
+  const some = () => !!editor && !editor.state.selection.empty;
   const take = (h: Advice['hints'][number]) => {
     if (editor && replace(editor, h.quote, h.better)) setAdvice((a) => a && { ...a, hints: a.hints.filter((x) => x !== h) });
     else ui.toast(t('This passage has changed in the meantime.'), { error: true });
@@ -55,9 +55,9 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
     <Menu label={t('Advice from the AI')} icon={<MessageSquareQuote size={17} className={busy ? 'thinking' : ''} />}>{(close) => <>
       <button type="button" disabled={busy} onClick={() => { close(); void ask<Advice>('/advice', setAdvice); }}>{t('How does this come across?')}</button>
       <button type="button" disabled={busy} onClick={() => { close(); void ask<{ subjects: string[] }>('/subjects', (r) => setSubjects(r.subjects)); }}>{t('Suggest a subject')}</button><hr />
-      <span className="menu-title">{some ? t('Rewrite the selected text') : t('Select text to rewrite it')}</span>
-      {WAYS.map(([k, l]) => <button key={k} type="button" disabled={busy || !editor || editor.state.selection.empty} onClick={() => { close(); void rewrite(k); }}>{t(l)}</button>)}
-      <label className="menu-form field"><span>{t('Translate into')}</span><select disabled={busy || !editor || editor.state.selection.empty} value="" onChange={(e) => { close(); void rewrite(null, e.target.value); }}><option value="">{t('Choose language')}</option>{Object.entries(LANGUAGES).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label></>}</Menu>
+      <span className="menu-title">{some() ? t('Rewrite the selected text') : t('Select text to rewrite it')}</span>
+      {WAYS.map(([k, l]) => <button key={k} type="button" disabled={busy || !some()} onClick={() => { close(); void rewrite(k); }}>{t(l)}</button>)}
+      <label className="menu-form field"><span>{t('Translate into')}</span><select disabled={busy || !some()} value="" onChange={(e) => { close(); void rewrite(null, e.target.value); }}><option value="">{t('Choose language')}</option>{Object.entries(LANGUAGES).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label></>}</Menu>
     {fresh && <Dialog title={t('New wording')} wide onClose={() => setFresh(null)} footer={<><Button onClick={() => setFresh(null)}>{t('Keep the old text')}</Button><Button kind="main" onClick={accept}>{t('Replace')}</Button></>}><div className="hints"><del dir="auto" className="text-body">{fresh.old}</del><ins dir="auto" className="text-body">{fresh.text}</ins></div></Dialog>}
     {advice && <Dialog title={t('How does this come across?')} wide onClose={() => setAdvice(null)}><p dir="auto">{advice.verdict}</p>
       {advice.hints.length > 0 && <ul className="advised">{advice.hints.map((h) => <li key={h.quote}><del dir="auto">{h.quote}</del>{h.better && <ins dir="auto">{h.better}</ins>}<small dir="auto">{h.why}</small><Button onClick={() => take(h)}>{h.better ? t('Replace') : t('Remove')}</Button></li>)}</ul>}</Dialog>}
