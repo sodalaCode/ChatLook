@@ -503,3 +503,5 @@ mark { border-radius: 4px; padding: 0 2px; margin: 0 -2px; background: var(--mar
 /* Paper is white, also when the program is dark; what the AI adds is not part of the message. */
 @page { margin: 16mm 18mm; }
 @media print { :root, :root[data-theme] { color-scheme: light; } .summary, .suggestions, .message header .icon-btn, .message .to svg, .message .text-btn, .message .notice { display: none !important; } .reader-scroll { padding: 0; } .message { break-inside: auto; } .files li, .invite { box-shadow: 0 0 0 1px #bbb; } }
+/* Long labels in other languages may take two lines instead of widening the page. */
+@media (max-width: 760px) { .settings .btn { max-width: 100%; height: auto; white-space: normal; text-align: start; } .settings .group > *, .settings .settings-body > * { min-width: 0; } }
