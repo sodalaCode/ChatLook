@@ -543,3 +543,4 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 .rule-line select.not { flex: none; width: auto; }
 .hints { display: grid; gap: 14px; margin-top: 14px; } .hints li { display: grid; gap: 5px; justify-items: start; } .hints del { color: var(--soft); } .hints ins { text-decoration: none; font-weight: 600; } .hints small { color: var(--soft); } .choices { display: grid; gap: 8px; justify-items: start; }
 @media print { .note-actions, .translation header .text-btn, .files .save { display: none !important; } }
+.search select { flex: none; width: auto; min-width: 150px; }

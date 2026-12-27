@@ -83,6 +83,16 @@ const MAILS: DemoMail[] = [
     suggest: (day) => { const n = 7 - (new Date(Date.now() - 2 * DAY - 3 * HOUR).getDay() + 6) % 7, wed = day(n); return [{ kind: 'event', title: 'Lakeview Hotel: oak samples', start: `${wed}T10:00`, end: `${wed}T11:00`, location: 'Showroom' }]; },
     ai: { status: 'not-needed', priority: 'normal', topic: 'Visit', summary: 'Wants to see the oak samples in the showroom next Wednesday at 10 a.m.', reason: 'The appointment only has to be entered.' },
   },
+  {
+    key: 'french', from: ['Camille Laurent', 'c.laurent@atelier-laurent.example'], subject: 'Trois tables pour notre atelier', ago: 1 * DAY + 8 * HOUR, seen: true, category: 'Customers',
+    text: 'Bonjour,\n\nnous avons vu votre table « Holm » au salon et nous aimerions en commander trois pour notre atelier. Est-ce que vous livrez à Strasbourg, et quel est le délai de livraison ?\n\nMerci pour votre réponse.\n\nCordialement\nCamille Laurent',
+    ai: { status: 'not-needed', priority: 'normal', topic: 'Order', summary: 'Would like to order three “Holm” tables and asks about delivery to Strasbourg.', reason: 'Question about an order; the answer is still open.' },
+  },
+  {
+    key: 'tools', from: ['Workbench Weekly', 'news@workbench-weekly.example'], subject: 'New saw blades and a webinar on surface finishes', ago: 2 * DAY + 6 * HOUR, list: true, seen: true,
+    text: 'This week: saw blades for hardwood at 15% off until Sunday, and a free webinar on oil finishes on Thursday at 5 p.m.',
+    ai: { status: 'skipped', reason: 'Automatically sent message.' },
+  },
   { key: 'thanks', from: ['Sommer Medical Practice', 'reception@sommer-practice.example'], subject: 'Thank you for the quick assembly', ago: 4 * DAY, seen: true, category: 'Customers', text: 'Hello,\n\nthe reception desk is in place and looks wonderful. Please pass on our thanks to the assembly team.\n\nWarm regards\nThe team of the Sommer practice' },
   { key: 'project', folder: 'Projects', from: ['North Architects', 'mail@north-architects.example'], subject: 'Library floor plan, version 3', ago: 6 * DAY, seen: true, files: [['Floor plan version 3.pdf', 2_210_000]], text: 'Hello,\n\nplease find attached the current floor plan for the shelf wall.\n\nKind regards\nNorth Architects' },
   {
@@ -163,6 +173,17 @@ export function fillDemo(db: Db, store: MailStore, settings: SettingsStore) {
       ['Directions to the showroom', '<p>Hello {name},</p><p>our showroom is at 12 Mill Street. You can park in the yard; the entrance is next to the workshop.</p>'],
       ['Delivery is on its way', '<p>Hello {name},</p><p>your furniture is ready. We will deliver it on [date] between [time] and [time].</p>'],
     ] as const) db.run('INSERT INTO templates (name, html) VALUES (?, ?)', name, html);
+    const idOf = (key: string) => db.get('SELECT id FROM messages WHERE remote_id = ?', key)!.id as number, ref = (key: string, day = '') => { const m = MAILS.find((x) => x.key === key)!; return { id: idOf(key), from: m.from[0], subject: m.subject, date: now - m.ago, ...(day ? { day } : {}) }; };
+    const note = (about: string, kind: string, text: string, refs: object[] = [], stamp = '') => db.run('INSERT INTO ai_notes (about, kind, text, refs, stamp, created_at) VALUES (?, ?, ?, ?, ?, ?)', about, kind, text, JSON.stringify(refs), stamp, now);
+    note(`m${idOf('french')}`, 'translation', 'Hello,\n\nwe saw your “Holm” table at the fair and would like to order three of them for our workshop. Do you deliver to Strasbourg, and what is the delivery time?\n\nThank you for your answer.\n\nKind regards\nCamille Laurent');
+    note(`m${idOf('catalog')}`, 'conversation', `The second proof of the catalog is there; pages 12 to 19 are to be checked by Friday [M${idOf('catalog')}].\n– You promised Sofia your comments for Thursday.\n– Still open: your corrections.`, [ref('catalog')], String(idOf('catalog-r')));
+    note(`a${db.get("SELECT id FROM attachments WHERE filename = 'Invoice 10-3381.pdf'")!.id}`, 'file', 'Invoice from Brandt Timber for oak planks.\n– Amount: 4,812.30 euros\n– Payable within 14 days');
+    note('digest', 'digest', `– Saw blades for hardwood are 15% off until Sunday [M${idOf('tools')}].\n– Free webinar on oil finishes on Thursday at 5 p.m. [M${idOf('tools')}]\n– Oak stays in demand, and there are new rules for packaging [M${idOf('news')}].`, [ref('tools'), ref('news')]);
+    db.run('INSERT INTO searches (name, query) VALUES (?, ?)', 'Unread with attachment', 'is:unread has:attachment');
+    db.run("UPDATE folders SET favorite = 1 WHERE name = 'Projects'");
+    db.run('INSERT INTO quick_steps (name, actions) VALUES (?, ?)', 'Read and archive', JSON.stringify([{ type: 'read', value: '' }, { type: 'archive', value: '' }]));
+    db.run('INSERT INTO quick_steps (name, actions) VALUES (?, ?)', 'Invoice to Projects', JSON.stringify([{ type: 'read', value: '' }, { type: 'category', value: 'Invoices' }, { type: 'move', value: 'Projects' }]));
+    db.run('INSERT INTO contact_groups (name, members) VALUES (?, ?)', 'Trade fair team', JSON.stringify([{ name: 'Jonas Keller', address: 'jonas@lindner-furniture.example' }, { name: 'Sofia Lindner', address: 'sofia@lindner-furniture.example' }]));
     for (const [name, text] of Object.entries(DOCS)) {
       const doc = db.run('INSERT INTO docs (name, bytes, added_at) VALUES (?, ?, ?)', name, Buffer.byteLength(text), now).id;
       const c = db.run('INSERT INTO chunks (doc_id, seq, text) VALUES (?, 0, ?)', doc, text).id;

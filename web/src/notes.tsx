@@ -23,6 +23,9 @@ export async function note(ui: UiState, path: string): Promise<void> {
   refresh('notes');
 }
 
+/** The demo has no AI; what it shows was written by hand. */
+const Example = () => (useApp().boot.demo ? <small className="soft">{t('Example, not written by an AI')}</small> : null);
+
 /** Short view of the conversation and translation, in the place where the one-line summary stands. */
 export function Notes({ m, thread, short }: { m: MessageFull; thread: MessageFull[]; short: string | null | undefined }) {
   const { boot, want } = useApp();
@@ -39,10 +42,10 @@ export function Notes({ m, thread, short }: { m: MessageFull; thread: MessageFul
     ...(foreign || busy.includes(translation) ? [<button key="t" type="button" className="text-btn" disabled={busy.includes(translation)} onClick={() => void note(ui, translation)}>{busy.includes(translation) ? t('Translating …') : t('Translate')}</button>] : []),
   ];
   return <>
-    {all ? <div className="summary long"><Sparkles size={15} aria-label={t('Summary by the AI')} /><Answer text={all.text} refs={all.refs} onOpen={want} /></div>
+    {all ? <div className="summary long"><Sparkles size={15} aria-label={t('Summary by the AI')} /><Answer text={all.text} refs={all.refs} onOpen={want} /><Example /></div>
       : short && <p className="summary"><Sparkles size={15} aria-label={t('Summary by the AI')} /><span dir="auto">{short}</span></p>}
     {buttons.length > 0 && <p className="note-actions">{buttons}</p>}
-    {other && <section className="translation"><header><Sparkles size={15} aria-hidden /><b>{t('Translation by the AI')}</b><button type="button" className="text-btn" onClick={() => setOriginal(!original)}>{original ? t('Show translation') : t('Hide translation')}</button></header>{!original && <div className="text-body" dir="auto">{other.text}</div>}</section>}
+    {other && <section className="translation"><header><Sparkles size={15} aria-hidden /><b>{t('Translation by the AI')}</b><Example /><button type="button" className="text-btn" onClick={() => setOriginal(!original)}>{original ? t('Show translation') : t('Hide translation')}</button></header>{!original && <div className="text-body" dir="auto">{other.text}</div>}</section>}
   </>;
 }
 
