@@ -1,6 +1,7 @@
 import ICAL from 'ical.js';
 import type { Address, Attendee, AttendeeStatus } from '../../shared/types.ts';
 import { ianaZone } from '../providers/ews/timezones.ts';
+import { bounded } from './recur.ts';
 import { localToUtc, utcToLocal, validTz } from './time.ts';
 
 export interface IcsEvent {
@@ -22,12 +23,19 @@ const person = (p: InstanceType<typeof ICAL.Property>): Address => ({
   name: String(p.getParameter('cn') ?? '').replace(/^"|"$/g, ''), address: String(p.getFirstValue() ?? '').replace(/^mailto:/i, ''),
 });
 
-export function parseIcs(text: string): { method: string; events: IcsEvent[] } {
+/** The file may come from anyone, so working it out has a limit. */
+const STEPS = 60_000, LONGEST = 20 * 366 * 86_400;
+export const parseIcs = (text: string) => bounded(STEPS, () => parse(text));
+
+function parse(text: string): { method: string; events: IcsEvent[] } {
   const root = new ICAL.Component(ICAL.parse(text));
   const zones = new Map(root.getAllSubcomponents('vtimezone').map((z) => [String(z.getFirstPropertyValue('tzid')), new ICAL.Timezone(z)]));
   const events = root.getAllSubcomponents('vevent').flatMap((v): IcsEvent[] => {
     const ev = new ICAL.Event(v);
     if (!ev.startDate) return [];
+    // ical.js counts a duration day by day.
+    const duration = v.getFirstPropertyValue('duration');
+    if (duration instanceof ICAL.Duration && !(Math.abs(duration.toSeconds()) <= LONGEST)) return [];
     const allDay = ev.startDate.isDate;
     const tzidOf = (name: string) => String(v.getFirstProperty(name)?.getParameter('tzid') ?? '');
     const known = zoneName(tzidOf('dtstart'));
@@ -61,8 +69,10 @@ export function parseIcs(text: string): { method: string; events: IcsEvent[] } {
   return { method: String(root.getFirstPropertyValue('method') ?? 'PUBLISH').toUpperCase(), events };
 }
 
+/** For values without escaping: a line break would begin a property of its own. */
+const raw = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, '');
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
-const param = (s: string) => `"${s.replace(/["\r\n]/g, '')}"`;
+const param = (s: string) => `"${raw(s).replace(/"/g, '')}"`;
 function fold(line: string): string {
   const out: string[] = [];
   let cur = '', size = 0;
@@ -103,11 +113,11 @@ export function buildIcs(method: 'REQUEST' | 'REPLY' | 'CANCEL' | 'PUBLISH', eve
     ...zones.flatMap((z) => vtimezone(z, events.find((e) => e.tz === z)!.startUtc))];
   for (const e of events) {
     const when = (name: string, local: string) => (e.allDay ? `${name};VALUE=DATE:${wall(local)}` : e.tz === 'UTC' ? `${name}:${wall(local)}Z` : `${name};TZID=${e.tz}:${wall(local)}`);
-    lines.push('BEGIN:VEVENT', `UID:${e.uid}`, `DTSTAMP:${stamp(Date.now())}`, `SEQUENCE:${e.sequence}`, when('DTSTART', e.start), when('DTEND', e.end), `SUMMARY:${esc(e.title)}`,
+    lines.push('BEGIN:VEVENT', `UID:${raw(e.uid)}`, `DTSTAMP:${stamp(Date.now())}`, `SEQUENCE:${e.sequence}`, when('DTSTART', e.start), when('DTEND', e.end), `SUMMARY:${esc(e.title)}`,
       ...(e.location ? [`LOCATION:${esc(e.location)}`] : []), ...(e.description ? [`DESCRIPTION:${esc(e.description)}`] : []),
-      ...(e.recurrence ? [when('RECURRENCE-ID', e.recurrence.local)] : []), ...(e.rrule ? [`RRULE:${e.rrule}`] : []), ...e.exdates.map((d) => when('EXDATE', d)), `STATUS:${method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`,
-      ...(e.organizer ? [`ORGANIZER;CN=${param(e.organizer.name || e.organizer.address)}:mailto:${e.organizer.address}`] : []),
-      ...e.attendees.map((a) => `ATTENDEE;CN=${param(a.name || a.address)};PARTSTAT=${a.status === 'needs-action' ? 'NEEDS-ACTION' : a.status.toUpperCase()}${method === 'REQUEST' ? ';RSVP=TRUE' : ''}:mailto:${a.address}`),
+      ...(e.recurrence ? [when('RECURRENCE-ID', e.recurrence.local)] : []), ...(e.rrule ? [`RRULE:${raw(e.rrule)}`] : []), ...e.exdates.map((d) => when('EXDATE', d)), `STATUS:${method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`,
+      ...(e.organizer ? [`ORGANIZER;CN=${param(e.organizer.name || e.organizer.address)}:mailto:${raw(e.organizer.address)}`] : []),
+      ...e.attendees.map((a) => `ATTENDEE;CN=${param(a.name || a.address)};PARTSTAT=${a.status === 'needs-action' ? 'NEEDS-ACTION' : a.status.toUpperCase()}${method === 'REQUEST' ? ';RSVP=TRUE' : ''}:mailto:${raw(a.address)}`),
       ...(method === 'PUBLISH' || method === 'REQUEST' ? e.reminderMinutes !== null ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(e.title)}`, `TRIGGER:-PT${e.reminderMinutes}M`, 'END:VALARM'] : [] : []),
       'END:VEVENT');
   }

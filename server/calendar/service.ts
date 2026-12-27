@@ -9,6 +9,7 @@ import type { Outbox } from '../mail/outbox.ts';
 import type { MailService } from '../mail/service.ts';
 import type { RemoteEvent } from '../providers/types.ts';
 import { buildIcs, parseIcs, type IcsEvent } from './ics.ts';
+import { startTime, usableRule } from './recur.ts';
 import { addLocal, localDiff, localToUtc, utcToLocal, validTz } from './time.ts';
 
 const DAY = 86_400_000;
@@ -41,21 +42,26 @@ export class CalendarService {
     const out: CalendarOccurrence[] = [];
     const skip = new Set(JSON.parse(r.exdates) as string[]);
     const length = localDiff(r.start_local, r.end_local);
-    // UNTIL is given in UTC but compared in wall clock time here.
-    const rule = ICAL.Recur.fromString(String(r.rrule).replace(/UNTIL=(\d{8}T\d{6})Z/, (_, u: string) => {
-      const ms = Date.parse(`${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}T${u.slice(9, 11)}:${u.slice(11, 13)}:00Z`);
-      return `UNTIL=${utcToLocal(ms, r.tz).replace(/[-:]/g, '')}00`;
-    }));
-    const it = rule.iterator(r.all_day ? ICAL.Time.fromDateString(r.start_local) : ICAL.Time.fromDateTimeString(`${r.start_local}:00`));
-    for (let i = 0; i < 20_000; i++) {
-      const t = it.next();
-      if (!t) break;
-      const local = r.all_day ? t.toString().slice(0, 10) : t.toString().slice(0, 16);
-      const start = this.#toUtc(local, r);
-      if (start >= to) break;
-      const end = r.all_day ? start + length : this.#toUtc(addLocal(local, length), r);
-      if (end > from && !skip.has(local)) out.push(this.#occurrence(r, start, end));
-    }
+    let found = false;
+    try {
+      // UNTIL is given in UTC but compared in wall clock time here.
+      const rule = ICAL.Recur.fromString(String(r.rrule).replace(/UNTIL=(\d{8}T\d{6})Z/, (_, u: string) => {
+        const ms = Date.parse(`${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}T${u.slice(9, 11)}:${u.slice(11, 13)}:00Z`);
+        return `UNTIL=${utcToLocal(ms, r.tz).replace(/[-:]/g, '')}00`;
+      }));
+      const it = rule.iterator(startTime(r.all_day ? r.start_local.slice(0, 10) : r.start_local));
+      for (let i = 0; i < 20_000; i++) {
+        const t = it.next();
+        if (!t) break;
+        found = true;
+        const local = r.all_day ? t.toString().slice(0, 10) : t.toString().slice(0, 16);
+        const start = this.#toUtc(local, r);
+        if (start >= to) break;
+        const end = r.all_day ? start + length : this.#toUtc(addLocal(local, length), r);
+        if (end > from && !skip.has(local)) out.push(this.#occurrence(r, start, end));
+      }
+    } catch { /* A rule that cannot be worked out must not hide the rest of the calendar. */ }
+    if (!found && r.start_utc < to && r.end_utc > from) out.push(this.#occurrence(r, r.start_utc, r.end_utc));
     return out;
   }
   busy(from: number, to: number) {
@@ -66,7 +72,7 @@ export class CalendarService {
   #check(e: EventInput) {
     if (!validTz(e.tz)) throw new Error(t('Unknown time zone.'));
     if (localDiff(e.start, e.end) <= 0) throw new Error(t('The end has to be after the start.'));
-    if (e.rrule) { try { ICAL.Recur.fromString(e.rrule); } catch { throw new Error(t('The recurrence is invalid.')); } }
+    if (e.rrule && !usableRule(e.rrule, e.start)) throw new Error(t('The recurrence is invalid.'));
   }
   #columns(e: EventInput) {
     const r = { all_day: Number(e.allDay), tz: e.tz } as Row;
@@ -213,7 +219,7 @@ export class CalendarService {
 
   #insertIcs(e: IcsEvent, isOrganizer: boolean, myStatus: string | null, accountId: number | null) {
     this.#db.run(`INSERT INTO events (uid, title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, exdates, reminder_minutes, show_as, organizer, attendees, is_organizer, my_status, sequence, invite_account_id)
-      VALUES (${Array(20).fill('?').join(',')})`, storedUid(e), e.title, e.location, e.description, e.start, e.end, e.tz, Number(e.allDay), e.startUtc, e.endUtc, e.rrule, JSON.stringify(e.exdates),
+      VALUES (${Array(20).fill('?').join(',')})`, storedUid(e), e.title, e.location, e.description, e.start, e.end, e.tz, Number(e.allDay), e.startUtc, e.endUtc, e.rrule && usableRule(e.rrule, e.start) ? e.rrule : null, JSON.stringify(e.exdates),
       e.reminderMinutes ?? (e.allDay ? null : 15), myStatus === 'tentative' ? 'tentative' : 'busy', e.organizer ? JSON.stringify(e.organizer) : null, JSON.stringify(e.attendees), Number(isOrganizer), myStatus, e.sequence, accountId);
   }
 

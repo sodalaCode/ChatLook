@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { accessSync, constants, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { accessSync, constants, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { t } from '../../shared/i18n.ts';
@@ -37,7 +38,7 @@ export function findClaude(env = process.env, win = process.platform === 'win32'
 }
 
 export class ClaudeEngine implements AiEngine {
-  #settings: SettingsStore; #cwd: string;
+  #settings: SettingsStore; #cwd: string; #dir: string;
   #login: ChildProcess | null = null;
   #running = new Set<ChildProcess>();
   #loginError: string | null = null;
@@ -45,8 +46,11 @@ export class ClaudeEngine implements AiEngine {
   constructor(settings: SettingsStore, dataDir: string) {
     this.#settings = settings;
     // An empty folder of our own: no project files, no CLAUDE.md, no project settings.
+    this.#dir = dataDir;
     this.#cwd = join(dataDir, 'claude');
     mkdirSync(this.#cwd, { recursive: true });
+    // Left behind if the program was stopped during a request.
+    for (const f of readdirSync(dataDir)) if (/^mcp-[\w-]+\.json$/.test(f)) rmSync(join(dataDir, f), { force: true });
   }
 
   #env(): NodeJS.ProcessEnv {
@@ -137,10 +141,13 @@ export class ClaudeEngine implements AiEngine {
       return [`cl_${m.id}`, { type: 'http', url: m.url, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) }];
     })) };
     const allowed = [...connectors, ...servers.flatMap((m) => m.allowedTools.map((t) => `mcp__cl_${m.id}__${t}`))];
+    // In a file, because command lines can be read by every user of the computer.
+    const file = servers.length ? join(this.#dir, `mcp-${randomUUID()}.json`) : null;
+    if (file) writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
     const child = this.#spawn(this.#args(model, [
       '--system-prompt', req.system, '--json-schema', JSON.stringify(req.schema), '--effort', req.purpose === 'triage' ? 'low' : 'medium',
       ...(connectors.length ? [] : ['--strict-mcp-config']),
-      ...(servers.length ? ['--mcp-config', JSON.stringify(config)] : []),
+      ...(file ? ['--mcp-config', file] : []),
       ...(allowed.length ? ['--allowedTools', allowed.join(',')] : []),
     ]));
     child.stdin?.end(req.user); // the mail goes through stdin, so it never shows up in the process list
@@ -166,7 +173,7 @@ export class ClaudeEngine implements AiEngine {
         };
       }
       throw new AiError('retry', t('Claude Code stopped unexpectedly.'));
-    } finally { child.kill(); }
+    } finally { child.kill(); if (file) rmSync(file, { force: true }); }
   }
 }
 

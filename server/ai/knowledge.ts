@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { t } from '../../shared/i18n.ts';
 import type { AiSource, KnowledgeDoc } from '../../shared/types.ts';
 import type { Db } from '../db.ts';
-import { htmlToText } from '../mail/html.ts';
+import { dropBetween, htmlToText } from '../mail/html.ts';
 import { parseMime } from '../mail/mime.ts';
 
 const CHUNK = 1400, OVERLAP = 200, MAX_BYTES = 50 * 1024 * 1024;
@@ -15,18 +15,37 @@ const decode = (b: Uint8Array) => {
 };
 const xmlText = (xml: string) => htmlToText(xml);
 
+/** Attributes and content of elements that do not contain each other. One pattern for it all takes quadratic time if an end is missing. */
+function* elements(xml: string, name: string): Generator<[attrs: string, body: string]> {
+  const open = new RegExp(`<${name}(\\s[^<>]*)?/?>`, 'g'), close = `</${name}>`;
+  for (let hit = open.exec(xml); hit; hit = open.exec(xml)) {
+    const attrs = hit[1] ?? '';
+    if (hit[0].endsWith('/>')) { yield [attrs, '']; continue; }
+    const end = xml.indexOf(close, open.lastIndex);
+    if (end < 0) return;
+    yield [attrs, xml.slice(open.lastIndex, end)];
+    open.lastIndex = end + close.length;
+  }
+}
+
+/** A small file can unpack to far more than fits into memory. */
+const MAX_UNPACKED = 160 * 1024 * 1024, MAX_CHARS = 20_000_000;
 function office(ext: string, data: Uint8Array): string {
-  const files = unzipSync(data, { filter: (f) => /\.xml$/.test(f.name) && f.originalSize < 80 * 1024 * 1024 });
+  let unpacked = 0;
+  const files = unzipSync(data, { filter: (f) => /\.xml$/.test(f.name) && f.originalSize < 80 * 1024 * 1024 && (unpacked += f.originalSize) < MAX_UNPACKED });
   const read = (name: string) => (files[name] ? strFromU8(files[name]) : '');
   const numbered = (re: RegExp) => Object.keys(files).filter((n) => re.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   if (ext === '.docx') return xmlText(read('word/document.xml').replace(/<w:tab\/>/g, '\t').replace(/<\/w:p>/g, '<br>').replace(/<\/w:tc>/g, ' | '));
   if (ext === '.pptx') return numbered(/^ppt\/slides\/slide\d+\.xml$/).map((n) => xmlText(read(n).replace(/<\/a:p>/g, '<br>'))).join('\n\n');
-  const strings = [...read('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => xmlText(m[1]!.replace(/<rPh[\s\S]*?<\/rPh>/g, '')));
-  return numbered(/^xl\/worksheets\/sheet\d+\.xml$/).map((n) => [...read(n).matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((row) =>
-    [...row[1]!.matchAll(/<c([^>]*)>([\s\S]*?)<\/c>/g)].map(([, attrs = '', body = '']) => {
-      const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '';
-      return /t="s"/.test(attrs) ? strings[Number(v)] ?? '' : v || xmlText(body);
-    }).join(' | ')).join('\n')).join('\n\n');
+  const strings = Array.from(elements(read('xl/sharedStrings.xml'), 'si'), ([, body]) => xmlText(dropBetween(body, /<rPh\b/, /<\/rPh>/)));
+  let left = MAX_CHARS; // one long text can be used in any number of cells
+  const cell = ([attrs, body]: [string, string]) => {
+    const v = [...elements(body, 'v')][0]?.[1] ?? '';
+    const text = (/t="s"/.test(attrs) ? strings[Number(v)] ?? '' : v || xmlText(body)).slice(0, left);
+    left -= text.length;
+    return text;
+  };
+  return numbered(/^xl\/worksheets\/sheet\d+\.xml$/).map((n) => Array.from(elements(read(n), 'row'), ([, row]) => Array.from(elements(row, 'c'), cell).join(' | ')).join('\n')).join('\n\n');
 }
 
 export async function extractText(name: string, data: Buffer): Promise<string> {
