@@ -1,4 +1,4 @@
-import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, Mail, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, ShieldAlert, Sparkles, Video } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, Clock, FileText, Forward, Image, Mail, MapPin, Paperclip, Pencil, Printer, Reply, ReplyAll, Send, ShieldAlert, Sparkles, Video } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttachmentInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
@@ -103,7 +103,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
       </header>
       {person && <Suspense><PersonDialog person={m.from} onClose={() => setPerson(false)} /></Suspense>}
       {mail && <Suspense><AttachedDialog file={mail} onClose={() => setMail(null)} /></Suspense>}
-      {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul>{boot.settings.aiEnabled && m.smime !== 'sealed' && <button type="button" className="text-btn" onClick={() => askAbout(m.id, true)}>{t('Ask the AI for its opinion')}</button>}</div></div>}
+      {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul>{boot.settings.aiEnabled && m.smime !== 'sealed' && <button type="button" className="text-btn" onClick={() => askAbout(m.id, true)}><Sparkles size={14} />{t('Ask the AI for its opinion')}</button>}</div></div>}
       {m.invite && <Invite m={m} />}
       {!m.smime && fileList}
       <FileNotes files={files} />
@@ -230,7 +230,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const short = async () => { setQuick('busy'); const r = await ui.attempt(api<{ replies: { label: string; text: string }[] }>('POST', `/messages/${m.id}/replies`)); setQuick(r?.replies ?? null); };
   const busy = ai && ['queued', 'triaging', 'drafting'].includes(ai.status);
   const example = ai?.isExample;
-  if (m.answering) return <aside className="dock slim"><span>{m.answering.sendAt > Date.now() + 60_000 ? t('Your answer will be sent on {when}.', { when: longDate(m.answering.sendAt) }) : t('Your answer is on its way.')}</span></aside>;
+  if (m.answering) return <aside className="dock slim sent"><Send size={16} aria-hidden /><span>{m.answering.sendAt > Date.now() + 60_000 ? t('Your answer will be sent on {when}.', { when: longDate(m.answering.sendAt) }) : t('Your answer is on its way.')}</span></aside>;
   // Paused or failed: what is already written stays usable.
   const stopped = !!ai?.draft && !!ai.error && ['queued', 'error'].includes(ai.status);
   if (busy && !stopped) return <aside className="dock slim"><span className="pulse" /><span>{ai.error ?? { queued: t('Waiting for the AI.'), triaging: t('The AI is reading the message.'), drafting: t('The draft is being written with your knowledge base.') }[ai.status as 'queued']}</span>{ai.error && <Button onClick={() => go('settings', 'ai')}>{t('AI settings')}</Button>}</aside>;
