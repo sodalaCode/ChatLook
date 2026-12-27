@@ -166,3 +166,18 @@ test('Drafts: visible on other devices, changes there win, sending removes them'
     await until('gone', async () => { await anna.api('POST', '/sync'); return !(await list(anna, 'drafts')()).some((m) => /Begun/.test(m.subject)); });
   } finally { await second.stop(); }
 });
+
+test('Follow-up: an answer ends the wait, an automatic reply does not', { skip }, async () => {
+  await anna.api('PUT', `/accounts/${(await anna.boot()).accounts[0]!.id}/autoreply`, { enabled: false, from: null, until: null, text: '' });
+  const id = (await otto.boot()).accounts[0]!.id, waiting = async () => (await otto.api('GET', '/today')).followUps.length;
+  await otto.api('POST', '/send', { payload: mail(id, { to: [{ name: '', address: 'anna@company.test' }], subject: 'Numbers please', remindDays: 2 }), sendAt: null, draftId: null });
+  const got = await find(anna, 'inbox', /Numbers please/);
+  await until('waiting', async () => (await waiting()) === 1);
+  const c = nodemailer.createTransport({ host: '127.0.0.1', port: SMTP, ignoreTLS: true });
+  await c.sendMail({ from: 'anna@company.test', to: 'otto@company.test', subject: 'Away: Numbers please', text: 'I am away.', headers: { 'Auto-Submitted': 'auto-replied' } });
+  await find(otto, 'inbox', /Away: Numbers/);
+  assert.equal(await waiting(), 1);
+  await anna.api('POST', '/send', { payload: mail((await anna.boot()).accounts[0]!.id, { mode: 'reply', to: [{ name: '', address: 'otto@company.test' }], subject: 'RE: Numbers please', relatedMessageId: got.id }), sendAt: null, draftId: null });
+  await find(otto, 'inbox', /RE: Numbers please/);
+  assert.equal(await waiting(), 0);
+});

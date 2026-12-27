@@ -12,16 +12,19 @@ import { AiError, type AiEngine, type AiRequest, type AiResult, type AiTool } fr
 import type { Knowledge } from './knowledge.ts';
 import type { Mailbox, Mark } from './mailbox.ts';
 import { mcpTools } from './mcp.ts';
+import type { Suggestions } from './suggestions.ts';
 import { describe, draftSchema, draftShape, draftSystem, fence, limit, triageSchema, triageShape, triageSystem, type Persona } from './prompts.ts';
 
 const PARALLEL = 2, MAX_ATTEMPTS = 4, MAIL_CHARS = 24_000, HISTORY_CHARS = 4_000, HISTORY = 5;
 /** Characters per attachment: enough to sort a mail, and enough to answer it. */
 const FILE_GLANCE = 1_500, FILE_CHARS = 12_000, RELATED = 4, RELATED_CHARS = 1_200;
+/** Value of `forced` for “only look for appointments, tasks and contacts”. */
+const SORT_ONLY = 2;
 
 interface DraftResult { reply: string; confidence: AiInfo['confidence']; openQuestions: string[]; sources: AiSource[]; model: string; tokensIn: number; tokensOut: number }
 
 export class AiPipeline {
-  #db: Db; #mail: MailService; #settings: SettingsStore; #bus: EventBus; #knowledge: Knowledge; #files: AttachmentReader; #mailbox: Mailbox;
+  #db: Db; #mail: MailService; #settings: SettingsStore; #bus: EventBus; #knowledge: Knowledge; #files: AttachmentReader; #mailbox: Mailbox; #suggestions: Suggestions;
   readonly engines: Record<AiProvider, AiEngine>;
   #active = new Set<number>();
   #pausedUntil = 0;
@@ -31,8 +34,8 @@ export class AiPipeline {
   /** Busy intervals of the calendar, without titles. */
   busy: (from: number, to: number) => { start: number; end: number }[] = () => [];
 
-  constructor(db: Db, mail: MailService, settings: SettingsStore, bus: EventBus, knowledge: Knowledge, files: AttachmentReader, mailbox: Mailbox, engines: Record<AiProvider, AiEngine>) {
-    this.#db = db; this.#mail = mail; this.#settings = settings; this.#bus = bus; this.#knowledge = knowledge; this.#files = files; this.#mailbox = mailbox; this.engines = engines;
+  constructor(db: Db, mail: MailService, settings: SettingsStore, bus: EventBus, knowledge: Knowledge, files: AttachmentReader, mailbox: Mailbox, suggestions: Suggestions, engines: Record<AiProvider, AiEngine>) {
+    this.#db = db; this.#mail = mail; this.#settings = settings; this.#bus = bus; this.#knowledge = knowledge; this.#files = files; this.#mailbox = mailbox; this.#suggestions = suggestions; this.engines = engines;
   }
 
   start() {
@@ -46,7 +49,10 @@ export class AiPipeline {
   async connections(): Promise<AiConnection[]> { return Promise.all([this.engines.chatgpt.connection(), this.engines.claude.connection()]); }
   get #engine(): AiEngine { return this.engines[this.#settings.get().aiProvider]; }
 
-  #excluded(m: Row): boolean { return isExcluded(m.from_addr, this.#settings.get().aiExcluded); }
+  #excluded(m: Row): boolean {
+    const list = this.#settings.get().aiExcluded, own = m.from_addr.toLowerCase() === this.#mail.account(m.account_id).email.toLowerCase();
+    return isExcluded(m.from_addr, list) || (own && isHidden(m, list));
+  }
 
   /** For everything the user triggers and waits for. */
   async run<T>(req: AiRequest<T>): Promise<AiResult<T>> {
@@ -62,27 +68,27 @@ export class AiPipeline {
       const m = this.#mail.store.row(id);
       if (!m || m.from_addr.toLowerCase() === this.#mail.account(m.account_id).email.toLowerCase()) continue;
       const skip = this.#excluded(m) ? t('The sender is excluded from the AI.') : isAutomated(m) ? t('Automatically sent message.') : null;
-      this.#put(id, skip ? 'skipped' : 'queued', skip, null, false);
+      this.#put(id, skip ? 'skipped' : 'queued', skip, null, 0);
     }
     this.#pump();
   }
-  /** The user asked for a (new) draft; `instruction` refines the existing one. */
-  request(id: number, instruction: string | null) {
+  /** The user asked for a (new) draft; `instruction` refines the existing one. `sortOnly` looks for appointments and the like without writing anything. */
+  request(id: number, instruction: string | null, sortOnly = false) {
     const m = this.#mail.store.row(id);
     if (!m) throw new Error(t('The message no longer exists.'));
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
     if (this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
     if (this.#active.has(id)) throw new Error(t('A draft for this message is already being written.'));
-    this.#put(id, 'queued', null, instruction, true);
+    this.#put(id, 'queued', null, instruction, sortOnly ? SORT_ONLY : 1);
     this.#pump();
   }
   discard(id: number) { this.#set(id, { status: 'discarded' }); }
   edit(id: number, draft: string) { this.#db.run('UPDATE ai SET draft = ? WHERE message_id = ?', draft, id); }
 
-  #put(id: number, status: string, reason: string | null, instruction: string | null, forced: boolean) {
+  #put(id: number, status: string, reason: string | null, instruction: string | null, forced: number) {
     this.#db.run(`INSERT INTO ai (message_id, status, reason, instruction, forced, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
       ON CONFLICT (message_id) DO UPDATE SET status = ?2, reason = COALESCE(?3, reason), instruction = ?4, forced = ?5, error = NULL, attempts = 0, next_at = 0, updated_at = ?6`,
-      id, status, reason, instruction, Number(forced), Date.now());
+      id, status, reason, instruction, forced, Date.now());
     this.#bus.emit({ type: 'ai', messageId: id });
   }
   #set(id: number, values: Record<string, string | number | null>) {
@@ -124,10 +130,12 @@ export class AiPipeline {
       let queries: string[];
       if (!job.instruction || !job.draft) {
         this.#set(id, { status: 'triaging' });
-        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(), user: await this.#triageInput(m), schema: triageSchema, validate: triageShape });
+        const suggest = this.#settings.get().aiSuggestions || job.forced === SORT_ONLY;
+        const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(suggest), user: await this.#triageInput(m, suggest), schema: triageSchema(suggest), validate: triageShape });
         if (!this.#mail.store.row(id)) return;
         this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
-        if (!t.value.needsReply && !job.forced) return this.#set(id, { status: 'not-needed' });
+        if (suggest) this.#suggestions.found(m, t.value);
+        if ((!t.value.needsReply && !job.forced) || job.forced === SORT_ONLY) return this.#set(id, { status: 'not-needed' });
         queries = t.value.searchQueries;
       } else queries = [m.subject, job.instruction, job.summary ?? ''];
       this.#set(id, { status: 'drafting' });
@@ -170,9 +178,10 @@ export class AiPipeline {
     if (!m.has_attachments || !this.#settings.get().aiAttachments) return '';
     return (await this.#files.ofMessage(m.id)).map((f) => mark(`Attachment ${f.name.replace(/[<>\n]/g, ' ')}`, limit(f.text, chars))).join('\n\n');
   }
-  async #triageInput(m: Row): Promise<string> {
+  async #triageInput(m: Row, suggest: boolean): Promise<string> {
     const mark = fence(), files = await this.#fileTexts(m, mark, FILE_GLANCE);
-    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
+    const folders = suggest ? this.#suggestions.folders(m.account_id) : [];
+    return [`Mailbox owner: ${this.#mail.account(m.account_id).email}`, folders.length ? `Folders:\n${folders.map((f) => f.path).join('\n')}` : '', mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files)), files].filter(Boolean).join('\n\n');
   }
   /** Earlier mail with the same people and nobody else, so that a letter cannot ask for the contents of another. */
   #related(accountId: number, people: string[], queries: string[], exceptThread: string | undefined, mark: Mark): string {

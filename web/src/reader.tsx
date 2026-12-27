@@ -1,11 +1,14 @@
-import { ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
+import { BellRing, CalendarSearch, ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, longDate, nameOf, refresh, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import type { Action } from './mail.tsx';
+import { Suggestions } from './suggestions.tsx';
 import { Button, IconButton, Menu, useUi } from './ui.tsx';
+
+export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
   const { boot, compose } = useApp();
@@ -35,12 +38,14 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
             {others && <IconButton label={t('Reply all')} onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
             <IconButton label={t('Forward')} onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}
         </div>
+        {m.folderRole === 'sent' && <Menu label={t('Remind me if nobody answers')} icon={<BellRing size={17} />}>{(done) => REMIND.map(([days, l]) => <button key={days} type="button" onClick={() => { done(); void ui.attempt(api('POST', `/messages/${m.id}/remind`, { days }), t('You will be reminded if nobody answers.')).then(() => refresh('today')); }}>{t(l)}</button>)}</Menu>}
         {actions(m)}
         <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
       </header>
       <div className="reader-scroll" ref={scroll}>
         <h1 className="subject" dir="auto">{m.subject || t('(No subject)')}</h1>
         {withAi?.ai?.summary && <p className="summary"><Sparkles size={15} aria-label={t('Summary by the AI')} /><span dir="auto">{withAi.ai.summary}</span></p>}
+        <Suggestions list={thread.flatMap((x) => x.suggestions)} onMoved={onBack} />
         {thread.map((x) => <MessageView key={x.id} m={x} open={shown.has(x.id)} single={thread.length === 1} onToggle={() => setShown((s) => { const n = new Set(s); if (!n.delete(x.id)) n.add(x.id); return n; })} />)}
       </div>
       {withAi?.ai ? <DraftDock key={withAi.id} m={withAi} ai={withAi.ai} /> : boot.settings.aiEnabled && !draft && m.folderRole !== 'sent' && <DraftDock key={m.id} m={m} ai={null} />}
@@ -162,7 +167,7 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   if (!ai || ai.status !== 'ready' || !ai.draft) {
     const reason = !ai || ai.status === 'discarded' ? '' : ai.status === 'error' ? ai.error : ai.reason;
     if (!boot.settings.aiEnabled) return reason && ai?.status !== 'discarded' ? <aside className="dock slim"><span>{reason}</span></aside> : null;
-    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button></aside>;
+    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button><IconButton label={t('Look for appointments and tasks')} onClick={() => void ui.attempt(api('POST', `/messages/${m.id}/ai`, { instruction: null, sortOnly: true })).then(() => refresh('thread', 'list'))}><CalendarSearch size={16} /></IconButton></aside>;
   }
   const gaps = text.match(GAP) ?? [];
   const payload = () => answer(m, toAll ? 'replyAll' : 'reply', boot, text);

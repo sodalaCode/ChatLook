@@ -19,8 +19,8 @@ export const useBoot = () => useQuery({
 }).data;
 
 const AFFECTED: Record<ServerEvent['type'], string[]> = {
-  mail: ['boot', 'list', 'thread', 'drafts'], accounts: ['boot'], outbox: ['outbox', 'boot'], calendar: ['calendar', 'thread'], contacts: ['contacts'],
-  tasks: ['tasks'], settings: ['boot', 'ai'], update: ['update'], ai: ['list', 'thread', 'boot'], notify: [],
+  mail: ['boot', 'list', 'thread', 'drafts', 'today'], accounts: ['boot'], outbox: ['outbox', 'boot'], calendar: ['calendar', 'thread', 'today'], contacts: ['contacts'],
+  tasks: ['tasks', 'today'], followups: ['today'], settings: ['boot', 'ai'], update: ['update'], ai: ['list', 'thread', 'boot', 'today'], notify: [],
 };
 export function listen(onNotify: (n: Extract<ServerEvent, { type: 'notify' }>) => void): () => void {
   let pending = new Set<string>(), timer: number | undefined, opened = false;

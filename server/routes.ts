@@ -4,9 +4,12 @@ import { isRtl, LANGUAGES, language, region, t, type Language } from '../shared/
 import type { Bootstrap, MessageFull, Settings } from '../shared/types.ts';
 import type { Assistant } from './ai/assistant.ts';
 import type { ClaudeEngine } from './ai/claude.ts';
+import type { FollowUps } from './ai/followups.ts';
 import type { Knowledge } from './ai/knowledge.ts';
 import { checkMcpUrl, listMcpTools } from './ai/mcp.ts';
 import type { AiPipeline } from './ai/pipeline.ts';
+import type { Suggestions } from './ai/suggestions.ts';
+import type { DayView } from './ai/today.ts';
 import type { CalendarService } from './calendar/service.ts';
 import type { Db } from './db.ts';
 import { discover } from './discovery.ts';
@@ -24,7 +27,7 @@ import type { Updater } from './update.ts';
 
 export interface Services {
   db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; drafts: Drafts; calendar: CalendarService; pim: Pim;
-  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; claude: ClaudeEngine; automation: Automation; updater: Updater;
+  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; claude: ClaudeEngine; automation: Automation; updater: Updater;
   applyLanguage: () => Promise<void>; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
@@ -40,7 +43,7 @@ const occurrence = z.object({ scope: z.enum(['occurrence', 'series']), occurrenc
 const composeShape = z.object({
   accountId: id, mode: z.enum(['new', 'reply', 'replyAll', 'forward']), to: z.array(address), cc: z.array(address), bcc: z.array(address),
   subject: line, html: z.string().max(20_000_000), relatedMessageId: nullableId, includeQuote: z.boolean(), forwardAttachmentIds: z.array(id),
-  attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(),
+  attachments: z.array(z.object({ filename: line, contentType: line, contentBase64: z.string() })), importance, requestReadReceipt: z.boolean(), remindDays: z.number().int().min(1).max(365).nullish(),
 });
 const actionShape = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['read', 'unread', 'flag', 'unflag', 'archive', 'junk', 'delete', 'unsnooze']) }),
@@ -66,7 +69,7 @@ const ruleShape = z.object({
 const settingsShape = z.object({
   aiEnabled: z.boolean(), aiAuto: z.boolean(), aiProvider: z.enum(['chatgpt', 'claude']), chatgptModel: line, claudeModel: line, claudeTriageModel: line,
   claudeTools: z.array(line), mcpServers: z.array(z.object({ id: z.string().regex(/^[a-z0-9]{1,20}$/), label: line, url: line, enabled: z.boolean(), allowedTools: z.array(line) })),
-  aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
+  aiAboutMe: text, aiStyle: text, aiExcluded: z.array(line), aiCalendarContext: z.boolean(), aiAttachments: z.boolean(), aiSuggestions: z.boolean(), aiFollowUps: z.boolean(), aiDailyLimit: z.number().int().min(0), undoSeconds: z.number().int().min(0).max(120),
   syncDays: z.number().int().min(1).max(36_500), loadRemoteImages: z.boolean(), theme: z.enum(['system', 'light', 'dark']), language: z.enum(['system', ...Object.keys(LANGUAGES) as Language[]]),
   microsoftClientId: line, microsoftTenant: z.string().regex(/^[\w.-]*$/), googleClientId: line,
   updateCheck: z.boolean(), githubToken: z.string().regex(/^[\w-]{1,300}$/).nullable(),
@@ -100,7 +103,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
 
   // ---- mail ----
   app.get('/api/messages', (req) => mail.store.list(z.object({
-    folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai']).optional(), categoryId: id.optional(),
+    folderId: id.optional(), view: z.enum(['inbox', 'flagged', 'snoozed', 'ai', 'important']).optional(), categoryId: id.optional(),
     filter: z.enum(['unread', 'flagged', 'attachments', 'ai']).optional(), q: line.optional(), before: z.coerce.number().optional(), limit: z.coerce.number().int().min(1).optional(),
   }).parse(req.query)));
   app.get('/api/messages/:id', (req) => full(params.parse(req.params).id));
@@ -332,7 +335,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
     if (!server) throw new Error(t('The MCP server no longer exists.'));
     return listMcpTools(server, settings.secret(`mcp:${server.id}`));
   });
-  app.post('/api/messages/:id/ai', (req) => { ai.request(params.parse(req.params).id, z.object({ instruction: z.string().max(4_000).nullable() }).parse(req.body).instruction?.trim() || null); return ok; });
+  app.post('/api/messages/:id/ai', (req) => { const b = z.object({ instruction: z.string().max(4_000).nullable(), sortOnly: z.boolean().default(false) }).parse(req.body); ai.request(params.parse(req.params).id, b.instruction?.trim() || null, b.sortOnly); return ok; });
   app.patch('/api/messages/:id/ai', (req) => { ai.edit(params.parse(req.params).id, z.object({ draft: text }).parse(req.body).draft); return ok; });
   app.delete('/api/messages/:id/ai', (req) => { ai.discard(params.parse(req.params).id); return ok; });
   app.post('/api/ai/compose', (req) => {
@@ -343,6 +346,16 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   app.get('/api/ask/:id', (req) => assistant.turns(params.parse(req.params).id));
   app.delete('/api/ask/:id', (req) => { assistant.remove(params.parse(req.params).id); return ok; });
   app.post('/api/ask', (req) => { const b = z.object({ question: z.string().trim().min(1).max(4_000), chatId: nullableId }).parse(req.body); return assistant.ask(b.question, b.chatId); });
+  const closing = z.enum(['done', 'dismissed']), days = z.number().int().min(1).max(365);
+  app.get('/api/today', () => s.day.get());
+  app.post('/api/today/brief', () => s.day.write());
+  app.post('/api/suggestions/:id', (req) => { s.suggestions.close(params.parse(req.params).id, z.object({ state: closing }).parse(req.body).state); return ok; });
+  app.post('/api/messages/:id/remind', (req) => { s.followUps.remind(params.parse(req.params).id, z.object({ days }).parse(req.body).days); return ok; });
+  app.post('/api/follow-ups/:id', (req) => {
+    const b = z.union([z.object({ state: closing }), z.object({ days })]).parse(req.body), one = params.parse(req.params).id;
+    if ('days' in b) s.followUps.postpone(one, b.days); else s.followUps.close(one, b.state);
+    return ok;
+  });
   app.get('/api/knowledge', () => knowledge.docs());
   app.post('/api/knowledge', async (req) => { const b = z.object({ name: line.min(1), contentBase64: z.string() }).parse(req.body); await knowledge.add(b.name, Buffer.from(b.contentBase64, 'base64')); return knowledge.docs(); });
   app.delete('/api/knowledge/:id', (req) => { knowledge.remove(params.parse(req.params).id); return knowledge.docs(); });

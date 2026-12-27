@@ -13,9 +13,12 @@ import { ClaudeEngine } from './ai/claude.ts';
 import type { AiEngine } from './ai/engine.ts';
 import { Assistant } from './ai/assistant.ts';
 import { AttachmentReader } from './ai/attachments.ts';
+import { FollowUps, remindAt } from './ai/followups.ts';
 import { Knowledge } from './ai/knowledge.ts';
 import { Mailbox } from './ai/mailbox.ts';
 import { AiPipeline } from './ai/pipeline.ts';
+import { Suggestions } from './ai/suggestions.ts';
+import { DayView } from './ai/today.ts';
 import { CalendarService } from './calendar/service.ts';
 import { Db } from './db.ts';
 import { fillDemo } from './demo.ts';
@@ -78,7 +81,10 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
   const engines: Record<'chatgpt' | 'claude', AiEngine> = { chatgpt: new ChatGptEngine(settings, { openExternal, ...opts.chatgpt }), claude };
   const files = new AttachmentReader(db, mail);
   const mailbox = new Mailbox(db, mail, calendar, pim, settings, files, knowledge);
-  const ai = new AiPipeline(db, mail, settings, bus, knowledge, files, mailbox, engines);
+  const suggestions = new Suggestions(db, mail, bus);
+  const ai = new AiPipeline(db, mail, settings, bus, knowledge, files, mailbox, suggestions, engines);
+  const followUps = new FollowUps(db, mail, settings, bus, ai);
+  const day = new DayView(db, mail, calendar, pim, settings, followUps, mailbox, ai);
   const assistant = new Assistant(db, mail, mailbox, ai, knowledge);
   ai.busy = (from, to) => calendar.busy(from, to);
 
@@ -90,11 +96,17 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     // Answers go first: a rule may move the mail out of reach.
     if (!first) await automation.autoReply(ids);
     const noAi = first ? new Set<number>() : await automation.applyRules(ids);
+    if (!first) suggestions.arrived(ids);
     ai.enqueueArrived(ids.filter((i) => !noAi.has(i)));
     if (first) return;
+    followUps.arrived();
     const fresh = ids.map((i) => store.row(i)).filter((m) => m && !m.seen && store.folderRow(m.folder_id)?.role === 'inbox');
     for (const m of fresh.slice(0, fresh.length > 3 ? 0 : 3)) bus.emit({ type: 'notify', kind: 'mail', title: m!.from_name || m!.from_addr, body: m!.subject || t('(No subject)'), messageId: m!.id });
     if (fresh.length > 3) bus.emit({ type: 'notify', kind: 'mail', title: t('New messages'), body: t('{n} new messages', { n: fresh.length }) });
+  };
+  mail.onSent = (ids) => followUps.sent(ids);
+  outbox.onDelivered = (p, m) => {
+    if (p.remindDays) followUps.add({ accountId: p.accountId, rfcId: m.messageId, person: m.to.map((a) => a.name || a.address).join(', '), subject: m.subject, sentAt: Date.now() }, 'waiting', '', remindAt(p.remindDays));
   };
   mail.onFullSync = async (accountId) => {
     const results = await Promise.allSettled([calendar.syncRemote(accountId), pim.syncRemote(accountId)]);
@@ -129,7 +141,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, drafts, calendar, pim, knowledge, ai, assistant, suggestions, followUps, day, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,
@@ -146,6 +158,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     try {
       for (const m of mail.wakeSnoozed()) bus.emit({ type: 'notify', kind: 'snooze', title: t('Snoozed message'), body: m.subject || t('(No subject)'), messageId: m.id });
       calendar.checkReminders();
+      followUps.check();
     } catch (e) { console.error('Reminders:', (e as Error).message); }
   };
   const timer = setInterval(tick, 30_000);
@@ -156,7 +169,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     url: `http://127.0.0.1:${port}/`, port, token, updater,
     close: () => (closing ??= (async () => {
       clearInterval(timer);
-      ai.stop(); claude.close();
+      ai.stop(); followUps.stop(); claude.close();
       app.server.closeAllConnections();
       await app.close();
       await updater.stop();

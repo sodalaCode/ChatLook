@@ -102,6 +102,8 @@ function Ai() {
         <Field label={t('Style and rules')} hint={t('e.g. “Always address customers formally. No promises about prices.”')}><Saved area={3} value={s.aiStyle} onSave={(aiStyle) => void save({ aiStyle })} /></Field>
         <Check label={t('Consider free times in the calendar')} hint={t('Only busy times are shared, no titles.')} checked={s.aiCalendarContext} onChange={(aiCalendarContext) => void save({ aiCalendarContext })} />
         <Check label={t('Read attachments')} hint={t('Text from PDF, Word, Excel and PowerPoint files goes to the AI together with the message. Scanned pages cannot be read.')} checked={s.aiAttachments} onChange={(aiAttachments) => void save({ aiAttachments })} />
+        <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
+        <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
       </section>
       <section><h2>{t('Limits')}</h2>
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>

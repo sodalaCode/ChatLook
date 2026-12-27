@@ -17,6 +17,9 @@ export class Outbox {
   #busy: Promise<void> | null = null;
   #stopped = false;
 
+  /** For what has to happen once a mail is really out. */
+  onDelivered: (payload: ComposePayload, mail: OutgoingMail) => void = () => {};
+
   constructor(db: Db, mail: MailService, bus: EventBus) { this.#db = db; this.#mail = mail; this.#bus = bus; }
 
   start() {
@@ -107,6 +110,7 @@ export class Outbox {
       this.#db.run(`UPDATE ai SET status = 'discarded' WHERE message_id = ? AND status IN ('ready', 'queued')`, source.id);
       await this.#mail.provider(p.accountId).setFlags(this.#mail.store.folderRow(source.folder_id)!.remote_id, [source.remote_id], { answered: true }).catch(() => {});
     }
+    this.onDelivered(p, mail);
     if (this.#mail.account(p.accountId).kind === 'demo') this.#storeDemoCopy(p, mail);
     this.#bus.emit({ type: 'mail' });
     void this.#mail.sync(p.accountId, 'all');
@@ -114,10 +118,11 @@ export class Outbox {
   #storeDemoCopy(p: ComposePayload, mail: OutgoingMail) {
     const sent = this.#mail.store.folderByRole(p.accountId, 'sent');
     if (!sent) return;
-    this.#mail.store.upsert(p.accountId, sent.id, {
+    const id = this.#mail.store.upsert(p.accountId, sent.id, {
       ...mail, remoteId: randomUUID(), replyTo: [], date: Date.now(), seen: true, flagged: false, answered: false, isDraft: false, ics: null, headers: {},
       attachments: mail.attachments.map((a, i) => ({ remoteId: String(i), filename: a.filename, contentType: a.contentType, size: a.content.length, inline: false })),
     });
+    if (id) this.#mail.onSent([id]);
   }
 
   /** Turns the compose form into a complete mail: quote, forwarded files, threading headers. */

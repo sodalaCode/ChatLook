@@ -6,6 +6,7 @@ import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { REMIND } from './reader.tsx';
 import { Button, Check, Dialog, Field, IconButton, Menu, useUi } from './ui.tsx';
 
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
@@ -116,6 +117,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         <Menu label={t('Options')} icon={<span className="dots">…</span>}>{() => <div className="menu-form">
           <Check label={t('High importance')} checked={p.importance === 'high'} onChange={(v) => change({ importance: v ? 'high' : 'normal' })} />
           <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
+          <Field label={t('Remind me if nobody answers')}><select value={p.remindDays ?? ''} onChange={(e) => change({ remindDays: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Never')}</option>{REMIND.map(([days, l]) => <option key={days} value={days}>{t(l)}</option>)}</select></Field>
         </div>}</Menu>
         <Button kind="quiet" className="push" onClick={() => void discard()}>{t('Discard')}</Button>
       </footer>

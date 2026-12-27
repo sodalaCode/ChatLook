@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, Plus, Upload, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
-import type { Address, AttendeeStatus, CalendarOccurrence, EventInput, EventScope } from '../../shared/types.ts';
+import type { Address, AttendeeStatus, Bootstrap, CalendarOccurrence, EventInput, EventScope } from '../../shared/types.ts';
 import { api, isoDay, isoLocal, refresh, time, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { People } from './compose.tsx';
@@ -43,7 +43,7 @@ export default function CalendarPage() {
   const from = days[0]!.getTime() - DAY, to = addDays(days.at(-1)!, 2).getTime();
   const all = useGet<CalendarOccurrence[]>('calendar', `/calendar?from=${from}&to=${to}`).data ?? [];
   const events = all.filter((e) => !hidden.has(e.accountId));
-  const calendars = [{ id: null as number | null, name: t('My calendar') }, ...boot.accounts.filter((a) => a.capabilities.calendar).map((a) => ({ id: a.id as number | null, name: a.email }))];
+  const calendars = calendarsOf(boot);
   const colorOf = (id: number | null) => `var(--cal-${(calendars.findIndex((c) => c.id === id) % 5) + 1})`;
 
   const move = (n: number) => setDay(view === 'month' ? new Date(day.getFullYear(), day.getMonth() + n, 1) : addDays(day, view === 'day' ? n : 7 * n));
@@ -158,7 +158,17 @@ const REPEAT = (start: string): [string, string][] => {
 };
 const ANSWER: Record<AttendeeStatus, string> = { accepted: msg('accepted'), tentative: msg('tentative'), declined: msg('declined'), 'needs-action': msg('no answer') };
 
-function EventDialog({ editing, calendars, onClose }: { editing: Editing; calendars: { id: number | null; name: string }[]; onClose: () => void }) {
+const calendarsOf = (boot: Bootstrap) => [{ id: null as number | null, name: t('My calendar') }, ...boot.accounts.filter((a) => a.capabilities.calendar).map((a) => ({ id: a.id as number | null, name: a.email }))];
+
+/** The form for a new event, filled in with what a mail says. */
+export function NewEvent({ title, location, start, end, allDay, onSaved, onClose }: { title: string; location: string; start: string; end: string; allDay: boolean; onSaved: () => void; onClose: () => void }) {
+  const { boot } = useApp();
+  const calendars = calendarsOf(boot);
+  const [editing] = useState<Editing>({ from: null, event: { accountId: calendars.at(-1)!.id, title, location, description: '', start, end, tz: TZ, allDay, rrule: null, reminderMinutes: allDay ? null : 15, showAs: 'busy', attendees: [] } });
+  return <EventDialog editing={editing} calendars={calendars} onClose={onClose} onSaved={onSaved} />;
+}
+
+function EventDialog({ editing, calendars, onClose, onSaved }: { editing: Editing; calendars: { id: number | null; name: string }[]; onClose: () => void; onSaved?: () => void }) {
   const { boot } = useApp();
   const ui = useUi();
   const { from } = editing;
@@ -182,7 +192,7 @@ function EventDialog({ editing, calendars, onClose }: { editing: Editing; calend
     const event = { ...e, rrule: base && !single ? base + end : null };
     const ok = await ui.attempt(from ? api('PUT', `/calendar/${from.eventId}`, { event, scope: from.recurring ? scope : 'series', occurrenceStart: from.start }) : api('POST', '/calendar', { event, sendFrom: e.accountId ? null : sendFrom }), e.attendees.length ? t('Saved, invitations are being sent') : t('Saved'));
     setBusy(false);
-    if (ok) { refresh('calendar'); onClose(); }
+    if (ok) { refresh('calendar'); onSaved?.(); onClose(); }
   };
   const remove = async () => {
     if (from!.attendees.length && !foreign && !confirm(t('Delete the event and cancel it for all attendees?'))) return;
@@ -203,7 +213,7 @@ function EventDialog({ editing, calendars, onClose }: { editing: Editing; calend
         </div>
         <Field label={t('Location')}><input value={e.location} onChange={(x) => set({ location: x.target.value })} /></Field>
         <div className="field"><span>{t('Attendees')}</span><People label={t('Attendees')} value={e.attendees} onChange={(attendees: Address[]) => set({ attendees })} /></div>
-        {from && from.attendees.length > 0 && <p className="answers"><Users size={14} />{from.attendees.map((a) => `${a.name || a.address}: ${ANSWER[a.status]}`).join(', ')}</p>}
+        {from && from.attendees.length > 0 && <p className="answers"><Users size={14} />{from.attendees.map((a) => `${a.name || a.address}: ${t(ANSWER[a.status])}`).join(', ')}</p>}
         {!from && !e.accountId && e.attendees.length > 0 && boot.accounts.length > 1 && <Field label={t('Send invitation from')}><select value={sendFrom ?? ''} onChange={(x) => setSendFrom(Number(x.target.value))}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
         <div className="two">
           {!single && <Field label={t('Repeat')}><select value={base} onChange={(x) => set({ rrule: x.target.value || null })}>{choices.map(([v, l]) => <option key={l} value={v}>{l}</option>)}{base && !choices.some(([v]) => v === base) && <option value={base}>{t('Custom rule')}</option>}</select></Field>}

@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, CheckSquare, Mail, MessageCircleQuestion, Settings as Cog, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CheckSquare, Mail, MessageCircleQuestion, Settings as Cog, Sun, Users } from 'lucide-react';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
@@ -8,6 +8,7 @@ import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
 import { useUi } from './ui.tsx';
 
+const TodayPage = lazy(() => import('./today.tsx'));
 const AskPage = lazy(() => import('./ask.tsx'));
 const CalendarPage = lazy(() => import('./calendar.tsx'));
 const ContactsPage = lazy(() => import('./contacts.tsx'));
@@ -15,7 +16,7 @@ const TasksPage = lazy(() => import('./tasks.tsx'));
 const KnowledgePage = lazy(() => import('./knowledge.tsx'));
 const SettingsPage = lazy(() => import('./settings.tsx'));
 
-const PAGES = [['mail', msg('Mail'), Mail], ['ask', msg('Ask'), MessageCircleQuestion], ['calendar', msg('Calendar'), CalendarDays], ['contacts', msg('Contacts'), Users], ['tasks', msg('Tasks'), CheckSquare], ['knowledge', msg('Knowledge'), BookOpen], ['settings', msg('Settings'), Cog]] as const;
+const PAGES = [['mail', msg('Mail'), Mail], ['today', msg('Today'), Sun], ['ask', msg('Ask'), MessageCircleQuestion], ['calendar', msg('Calendar'), CalendarDays], ['contacts', msg('Contacts'), Users], ['tasks', msg('Tasks'), CheckSquare], ['knowledge', msg('Knowledge'), BookOpen], ['settings', msg('Settings'), Cog]] as const;
 type Page = (typeof PAGES)[number][0];
 
 export interface AppState {
@@ -123,6 +124,7 @@ export function App() {
         </nav>
         <Suspense fallback={<main className="page" />}>
           {route.page === 'mail' && <MailPage />}
+          {route.page === 'today' && <TodayPage />}
           {route.page === 'ask' && <AskPage />}
           {route.page === 'calendar' && <CalendarPage />}
           {route.page === 'contacts' && <ContactsPage />}

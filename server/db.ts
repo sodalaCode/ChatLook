@@ -112,6 +112,21 @@ const MIGRATIONS = [
   );
   CREATE INDEX chat_turns_chat ON chat_turns (chat_id, id);
   `,
+  // 0.3: suggestions, follow-ups, the day at a glance
+  `
+  CREATE TABLE suggestions (
+    id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE, kind TEXT NOT NULL,
+    data TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL
+  );
+  CREATE INDEX suggestions_message ON suggestions (message_id);
+  CREATE TABLE followups (
+    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts ON DELETE CASCADE, rfc_id TEXT NOT NULL, kind TEXT NOT NULL,
+    text TEXT NOT NULL, person TEXT NOT NULL, subject TEXT NOT NULL, sent_at INTEGER NOT NULL, due INTEGER,
+    state TEXT NOT NULL DEFAULT 'open', reminded INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX followups_state ON followups (state, due);
+  CREATE TABLE briefs (day TEXT PRIMARY KEY, text TEXT NOT NULL, refs TEXT NOT NULL, created_at INTEGER NOT NULL);
+  `,
 ];
 
 export type Row = Record<string, any>;

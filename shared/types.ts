@@ -97,10 +97,20 @@ export interface InviteInfo {
   location: string; organizer: Address | null; recurring: boolean; myStatus: AttendeeStatus | null;
 }
 
+/** Something the user can add with one click. Until then it has no effect. */
+export type Suggestion = { id: number; messageId: number } & (
+  | { kind: 'event'; title: string; start: string; end: string | null; location: string } // wall clock; a day only: all-day
+  | { kind: 'task'; title: string; due: string | null }
+  | { kind: 'contact'; name: string; email: string; phone: string; company: string; jobTitle: string; address: string }
+  | { kind: 'folder'; folderId: number; path: string });
+
+/** An open matter from a message the user sent. */
+export interface FollowUp { id: number; kind: 'waiting' | 'promise'; text: string; person: string; subject: string; sentAt: number; due: number | null; messageId: number | null }
+
 export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threadUnread' | 'ai'> {
   cc: Address[]; bcc: Address[]; replyTo: Address[]; folderRole: FolderRole; folderName: string;
   html: string | null; text: string; hasRemoteImages: boolean;
-  attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null;
+  attachments: AttachmentInfo[]; invite: InviteInfo | null; ai: AiInfo | null; suggestions: Suggestion[];
 }
 
 export type ComposeMode = 'new' | 'reply' | 'replyAll' | 'forward';
@@ -120,6 +130,8 @@ export interface ComposePayload {
   attachments: OutgoingAttachment[];
   importance: 'high' | 'normal' | 'low';
   requestReadReceipt: boolean;
+  /** Remind the user if nobody has answered after this many days. */
+  remindDays?: number | null;
 }
 
 export interface LocalDraft { id: number; updatedAt: number; payload: ComposePayload }
@@ -129,6 +141,12 @@ export interface MailRef { id: number; from: string; subject: string; date: numb
 /** One question to the mailbox and its answer. The text marks its sources as [M12]. */
 export interface ChatTurn { id: number; chatId: number; question: string; answer: string; refs: MailRef[]; model: string | null; createdAt: number }
 export interface ChatInfo { id: number; title: string; updatedAt: number }
+
+export interface Brief { text: string; refs: MailRef[]; createdAt: number }
+export interface Today {
+  events: CalendarOccurrence[]; important: MessageSummary[]; drafts: MessageSummary[]; followUps: FollowUp[]; tasks: Task[];
+  suggestions: (Suggestion & { from: string; subject: string })[]; brief: Brief | null;
+}
 
 export interface OutboxItem {
   id: number; sendAt: number; status: 'queued' | 'sending' | 'failed' | 'uncertain';
@@ -226,6 +244,8 @@ export interface Settings {
   aiExcluded: string[];            // addresses or @domains never sent to the AI provider
   aiCalendarContext: boolean;      // share busy times (no titles)
   aiAttachments: boolean;          // hand over the text of attachments
+  aiSuggestions: boolean;          // look for appointments, tasks and contacts in new mail
+  aiFollowUps: boolean;            // read sent mail for open questions and promises
   aiDailyLimit: number;
   undoSeconds: number;
   syncDays: number;
@@ -258,5 +278,5 @@ export interface Bootstrap {
 export type ServerEvent =
   | { type: 'mail' } | { type: 'accounts' } | { type: 'outbox' } | { type: 'calendar' }
   | { type: 'contacts' } | { type: 'tasks' } | { type: 'settings' } | { type: 'update' }
-  | { type: 'ai'; messageId: number }
+  | { type: 'followups' } | { type: 'ai'; messageId: number }
   | { type: 'notify'; kind: 'mail' | 'reminder' | 'snooze' | 'error' | 'ai'; title: string; body: string; messageId?: number };

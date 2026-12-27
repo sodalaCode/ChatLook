@@ -9,6 +9,13 @@ import { askSchema, askShape, askSystem, fence } from './prompts.ts';
 const HISTORY = 6;
 const turn = (r: Row): ChatTurn => ({ id: r.id, chatId: r.chat_id, question: r.question, answer: r.answer, refs: JSON.parse(r.refs) as MailRef[], model: r.model, createdAt: r.created_at });
 
+/** References are only worth something if the mail was really shown to the AI. */
+export function cite(answer: string, seen: Map<number, MailRef>): { text: string; refs: MailRef[] } {
+  const cited = new Set<number>();
+  const text = answer.trim().replace(/\[M\d+(?:\s*[,;]\s*M?\d+)*\]/g, (group) => [...group.matchAll(/\d+/g)].map((x) => Number(x[0])).filter((id) => seen.has(id)).map((id) => { cited.add(id); return `[M${id}]`; }).join(' '));
+  return { text, refs: [...cited].map((c) => seen.get(c)!) };
+}
+
 /** Questions to the whole mailbox. Runs only when the user asks, reads only, and has no way out: online sources are not available here. */
 export class Assistant {
   #db: Db; #mail: MailService; #mailbox: Mailbox; #ai: AiPipeline; #knowledge: Knowledge;
@@ -42,11 +49,9 @@ export class Assistant {
     ].filter(Boolean).join('\n\n');
     const owner = this.#mail.accounts()[0];
     const r = await this.#ai.run({ purpose: 'ask', system: askSystem(owner?.name || owner?.email || 'the person'), user, schema: askSchema, validate: askShape, tools });
-    // References are only worth something if the mail was really read.
-    const cited = new Set<number>();
-    const answer = r.value.answer.trim().replace(/\[M\d+(?:\s*[,;]\s*M?\d+)*\]/g, (group) => [...group.matchAll(/\d+/g)].map((x) => Number(x[0])).filter((id) => seen.has(id)).map((id) => { cited.add(id); return `[M${id}]`; }).join(' '));
+    const { text: answer, refs } = cite(r.value.answer, seen);
     const id = chatId && earlier.length ? chatId : (this.#db.get('SELECT COALESCE(MAX(chat_id), 0) + 1 AS n FROM chat_turns')!.n as number);
-    const saved = this.#db.run('INSERT INTO chat_turns (chat_id, question, answer, refs, model, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, question, answer, JSON.stringify([...cited].map((c) => seen.get(c))), r.model, now);
+    const saved = this.#db.run('INSERT INTO chat_turns (chat_id, question, answer, refs, model, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, question, answer, JSON.stringify(refs), r.model, now);
     return turn(this.#db.get('SELECT * FROM chat_turns WHERE id = ?', saved.id)!);
   }
 }

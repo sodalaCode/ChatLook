@@ -44,6 +44,8 @@ export class MailService {
   #live = new Map<number, Runtime>();
   /** Unread mail that just arrived in an inbox; `first` marks the initial import. */
   onArrival: (messageIds: number[], first: boolean) => Promise<void> = async () => {};
+  /** Mail the user sent, on whatever device. Not called for the initial import. */
+  onSent: (messageIds: number[]) => void = () => {};
   /** Called after each full sync so that calendar, contacts and tasks can follow. */
   onFullSync: (accountId: number) => Promise<void> = async () => {};
 
@@ -219,7 +221,7 @@ export class MailService {
 
   async #syncFolder(accountId: number, provider: Provider, f: Row) {
     const first = !f.synced_at;
-    const arrived: number[] = [];
+    const arrived: number[] = [], sent: number[] = [];
     let firstRunAi = 0;
     const since = Date.now() - this.#settings.get().syncDays * 86_400_000;
     for await (const batch of provider.sync(f.remote_id, { syncState: f.sync_state, since, known: () => this.store.knownRemoteIds(f.id) })) {
@@ -233,6 +235,7 @@ export class MailService {
         for (const m of batch.upserts ?? []) {
           const isNew = this.store.upsert(accountId, f.id, m);
           changed++;
+          if (isNew && !first && f.role === 'sent') sent.push(isNew);
           if (isNew && f.role === 'inbox' && !m.seen && !m.isDraft) {
             if (!first) fresh.push(isNew);
             else if (m.date > Date.now() - FIRST_RUN_AI.days * 86_400_000 && firstRunAi < FIRST_RUN_AI.max) { firstRunAi++; fresh.push(isNew); }
@@ -246,6 +249,7 @@ export class MailService {
     this.#db.run('UPDATE folders SET synced_at = ? WHERE id = ?', Date.now(), f.id);
     // Only now: rules may move mail, which needs the mailbox the sync was holding.
     if (arrived.length) await this.onArrival(arrived, false);
+    if (sent.length) this.onSent(sent);
   }
 
   // ---- searching on the server ----

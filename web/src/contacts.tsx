@@ -14,15 +14,11 @@ export default function ContactsPage() {
   const all = useGet<Contact[]>('contacts', '/contacts').data ?? [];
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<number | null>(null);
-  const [edit, setEdit] = useState<(ContactInput & { id: number | null }) | null>(null);
+  const [edit, setEdit] = useState<Edited | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const list = all.filter((c) => `${c.name} ${c.email} ${c.company}`.toLowerCase().includes(q.trim().toLowerCase()));
   const c = all.find((x) => x.id === open);
   const books = boot.accounts.filter((a) => a.capabilities.contacts);
-  const save = async () => {
-    const { id, ...input } = edit!;
-    if (await ui.attempt(api(id ? 'PUT' : 'POST', `/contacts${id ? `/${id}` : ''}`, { accountId: input.accountId, name: input.name, email: input.email, phone: input.phone, company: input.company, jobTitle: input.jobTitle, address: input.address, notes: input.notes }), t('Saved'))) { refresh('contacts'); setEdit(null); }
-  };
   let letter = '';
   return (
     <main className={`page split${c ? ' reading' : ''}`}>
@@ -52,11 +48,26 @@ export default function ContactsPage() {
           <dl className="facts">{([[Mail, c.email], [Phone, c.phone], [Building2, c.company], [MapPin, c.address]] as const).filter(([, v]) => v).map(([Icon, v], i) => <div key={i}><Icon size={16} />{v}</div>)}</dl>
           {c.notes && <p className="text-body">{c.notes}</p>}
         </article>) : <Empty icon={<Users size={32} strokeWidth={1.3} />} title={t('No contact selected')} />}</section>
-      {edit && <Dialog title={edit.id ? t('Edit contact') : t('New contact')} onClose={() => setEdit(null)} footer={<Button kind="main" onClick={() => void save()}>{t('Save')}</Button>}>
+      {edit && <ContactDialog value={edit} onClose={() => setEdit(null)} />}
+    </main>
+  );
+}
+
+type Edited = ContactInput & { id: number | null };
+export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onClose: () => void; onSaved?: () => void }) {
+  const { boot } = useApp();
+  const ui = useUi();
+  const [edit, setEdit] = useState(value);
+  const books = boot.accounts.filter((a) => a.capabilities.contacts);
+  const save = async () => {
+    const { id, ...input } = edit;
+    if (await ui.attempt(api(id ? 'PUT' : 'POST', `/contacts${id ? `/${id}` : ''}`, { accountId: input.accountId, name: input.name, email: input.email, phone: input.phone, company: input.company, jobTitle: input.jobTitle, address: input.address, notes: input.notes }), t('Saved'))) { refresh('contacts'); onSaved?.(); onClose(); }
+  };
+  return (
+    <Dialog title={edit.id ? t('Edit contact') : t('New contact')} onClose={onClose} footer={<Button kind="main" onClick={() => void save()}>{t('Save')}</Button>}>
         <div className="two">{([['name', t('Name')], ['email', t('Email')], ['phone', t('Phone')], ['company', t('Company')], ['jobTitle', t('Job title')], ['address', t('Postal address')]] as const).map(([k, l], i) => <Field key={k} label={l}><input autoFocus={!i} type={k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></Field>)}</div>
         <Field label={t('Notes')}><textarea rows={4} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
         {!edit.id && books.length > 0 && <Field label={t('Save in')}><select value={edit.accountId ?? ''} onChange={(e) => setEdit({ ...edit, accountId: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Only in ChatLook')}</option>{books.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
-      </Dialog>}
-    </main>
+    </Dialog>
   );
 }

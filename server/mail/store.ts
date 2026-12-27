@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
-  Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary,
+  Address, AiInfo, Category, Folder, InviteInfo, MessageFull, MessageSummary, Suggestion,
 } from '../../shared/types.ts';
 import { marks, type Db, type Row } from '../db.ts';
 import type { FlagUpdate, RemoteFolder, RemoteMessage, SearchTerms } from '../providers/types.ts';
@@ -17,8 +17,10 @@ export function aiFromRow(r: Row): AiInfo {
   };
 }
 
+const suggestion = (r: Row) => ({ id: r.id, messageId: r.message_id, kind: r.kind, ...JSON.parse(r.data) }) as Suggestion;
+
 export type MessageQuery = {
-  folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai'; categoryId?: number;
+  folderId?: number; view?: 'inbox' | 'flagged' | 'snoozed' | 'ai' | 'important'; categoryId?: number;
   filter?: 'unread' | 'flagged' | 'attachments' | 'ai'; q?: string; before?: number; limit?: number;
 };
 
@@ -167,6 +169,8 @@ export class MailStore {
     if (q.view === 'inbox') add(`f.role = 'inbox'`);
     if (q.view === 'flagged') add(`m.flagged = 1 AND f.role IS NOT 'trash'`);
     if (q.view === 'ai') add(`EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.status = 'ready') AND f.role IS NOT 'trash'`);
+    if (q.view === 'important') add(`f.role = 'inbox' AND m.answered = 0 AND m.date > ? AND (m.flagged = 1 OR (m.importance = 'high' AND m.seen = 0)
+      OR EXISTS (SELECT 1 FROM ai WHERE ai.message_id = m.id AND ai.priority = 'high' AND ai.status NOT IN ('discarded', 'skipped')))`, Date.now() - 14 * 86_400_000);
     if (q.view === 'snoozed') add('m.snoozed_until IS NOT NULL'); else if (!q.q) add('m.snoozed_until IS NULL');
     if (q.categoryId) add('EXISTS (SELECT 1 FROM message_categories mc WHERE mc.message_id = m.id AND mc.category_id = ?)', q.categoryId);
     if (q.filter === 'unread') add('m.seen = 0');
@@ -199,8 +203,12 @@ export class MailStore {
       html: r.html ? cleanHtml(r.html) : null, hasRemoteImages: r.html ? hasRemoteImages(r.html) : false,
       attachments: this.#db.all('SELECT * FROM attachments WHERE message_id = ? ORDER BY id', r.id)
         .map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, inline: !!a.inline })),
-      invite, ai: this.ai(r.id),
+      invite, ai: this.ai(r.id), suggestions: this.#db.all(`SELECT * FROM suggestions WHERE message_id = ? AND state = 'open' ORDER BY id`, r.id).map(suggestion),
     };
+  }
+  openSuggestions(max: number): (Suggestion & { from: string; subject: string })[] {
+    return this.#db.all(`SELECT s.*, m.from_name, m.from_addr, m.subject FROM suggestions s JOIN messages m ON m.id = s.message_id JOIN folders f ON f.id = m.folder_id
+      WHERE s.state = 'open' AND s.kind IN ('event', 'task') AND f.role = 'inbox' ORDER BY m.date DESC, s.id LIMIT ?`, max).map((r) => ({ ...suggestion(r), from: r.from_name || r.from_addr, subject: r.subject }));
   }
 
   /** The conversation a message belongs to; trash and junk only show up if the message itself is in there. */
