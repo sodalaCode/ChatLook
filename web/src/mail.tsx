@@ -101,7 +101,7 @@ export function MailPage() {
   const act = async (targets: MessageSummary[], wish: Action, done?: string) => {
     const action = targets.length ? await certain(ui, targets, wish, boot.folders) : null;
     if (!action) return;
-    if (LEAVES.includes(action.type)) { goOn(targets.map((x) => x.id)); setMarked(new Set()); }
+    if (LEAVES.includes(action.type)) { latest.current(targets.map((x) => x.id)); setMarked(new Set()); }
     const ok = await change(ui, idsOf(targets), action, done);
     if (ok && action.type === 'move') void offerRule(ui, targets, action.folderId, boot.folders);
   };
