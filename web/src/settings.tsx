@@ -135,12 +135,12 @@ function Ai() {
         <Check label={t('Read attachments')} hint={t('Text from PDF, Word, Excel and PowerPoint files goes to the AI together with the message. Scanned pages cannot be read.')} checked={s.aiAttachments} onChange={(aiAttachments) => void save({ aiAttachments })} />
         <Check label={t('Suggest appointments, tasks, contacts and folders')} hint={t('ChatLook only suggests. Nothing is added or moved until you click.')} checked={s.aiSuggestions} onChange={(aiSuggestions) => void save({ aiSuggestions })} />
         <Check label={t('Keep an eye on open matters')} hint={t('The AI also reads the messages you send, and notes what you are waiting for and what you promised.')} checked={s.aiFollowUps} onChange={(aiFollowUps) => void save({ aiFollowUps })} />
+        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Check label={t('Read messages once more before sending')} hint={t('The AI looks for a wrong recipient, a missing attachment and unanswered questions. This takes a few seconds for every message.')} checked={s.aiCheckSending} onChange={(aiCheckSending) => void save({ aiCheckSending })} />
         </div>
       </section>
       <section><h2>{t('Limits')}</h2><div className="group">
         <Field label={t('Never give to the AI')} hint={t('Addresses or whole domains, one per line, e.g. @lawfirm.com')}><Saved area={3} value={s.aiExcluded.join('\n')} onSave={(v) => void save({ aiExcluded: v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean) })} /></Field>
-        <Field label={t('Write the overview of the day at')} hint={t('Once a day while ChatLook is running. If this is empty, it is only written when you ask for it.')}><Saved type="time" value={s.aiBriefAt} onSave={(aiBriefAt) => void save({ aiBriefAt })} /></Field>
         <Field label={t('Automatic drafts per day, at most')}><Saved type="number" value={String(s.aiDailyLimit)} onSave={(v) => void save({ aiDailyLimit: Math.max(0, Math.round(Number(v)) || 0) })} /></Field></div>
       </section>
       <section><h2>{t('Knowledge sources')}</h2>

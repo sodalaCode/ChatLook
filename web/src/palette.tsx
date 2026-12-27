@@ -1,11 +1,11 @@
-import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, ListFilter, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, SlidersHorizontal, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
 import { api, emptyMail, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { SearchForm, useWish } from './organize.tsx';
-import { Avatar, useUi } from './ui.tsx';
+import { IconButton, Avatar, useUi } from './ui.tsx';
 
 interface Item { id: string; group: string; icon: ReactNode; title: string; note?: string; side?: string; run: () => void }
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -47,7 +47,7 @@ export function Find({ onMail }: { onMail: boolean }) {
       ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)))] : []),
       make('event', <CalendarPlus size={17} />, t('New event'), () => go('calendar', 'new')),
       make('contact', <UserPlus size={17} />, t('New contact'), () => go('contacts', 'new')),
-      make('form', <ListFilter size={17} />, t('Search with a form'), () => setForm(true)),
+      make('form', <SlidersHorizontal size={17} />, t('Search with a form'), () => setForm(true)),
       make('sync', <RefreshCw size={17} />, t('Send and receive'), () => void ui.attempt(api('POST', '/sync')).then(() => refresh('boot', 'list'))),
       make('mail', <Mail size={17} />, t('Mail'), () => go('mail')),
       make('today', <Sunrise size={17} />, t('Today'), () => go('today')),
@@ -96,6 +96,7 @@ export function Find({ onMail }: { onMail: boolean }) {
           else if (e.key === 'Escape') { e.preventDefault(); if (query) setQuery(''); else { input.current?.blur(); setOpen(false); } }
         }} />
       <kbd aria-hidden>/</kbd>
+      <IconButton label={t('Search with a form')} onClick={() => { setOpen(false); setForm(true); }}><SlidersHorizontal size={16} /></IconButton>
       {open && <div className="found" id="found" role="listbox" aria-label={t('Suggestions')}>{items.map((item, i) => (
         <div key={item.id} role="presentation">{item.group && item.group !== items[i - 1]?.group && <h3 role="presentation">{item.group}</h3>}
           <button type="button" id={`found-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => { if (i !== at) setActive(i); }} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
