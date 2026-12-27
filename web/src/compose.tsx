@@ -1,20 +1,21 @@
-import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import { Bold, ChevronDown, Italic, Link2, List, ListOrdered, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal, Paperclip, Quote, ShieldCheck, Sparkles, SpellCheck, Strikethrough, NotepadText, Trash2, Underline, X } from 'lucide-react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { EXTENSIONS, insertPictures, isPicture, Toolbar } from './editor.tsx';
 import { MessageView, REMIND } from './reader.tsx';
 import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
-import { Avatar, Button, Check, Dialog, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Check, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
 
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null }
 /** Replies start next to the original where there is room, new messages in the corner; the last choice counts. */
 const sizeKey = (p: ComposePayload) => (p.mode === 'new' ? 'compose-new' : 'compose-reply');
 const startsLarge = (p: ComposePayload) => innerWidth >= 1000 && (localStorage.getItem(sizeKey(p)) ?? (p.mode === 'new' ? 'small' : 'large')) === 'large';
 const MAX_BYTES = 25 * 1024 * 1024;
+const tooLarge = (files: ComposePayload['attachments'], html: string) => (html.length + files.reduce((n, a) => n + a.contentBase64.length, 0)) * 0.75 > MAX_BYTES;
 
 export function Compose({ state, onClose }: { state: ComposeState; onClose: () => void }) {
   const { boot, send, check, go, wanted, query } = useApp();
@@ -25,7 +26,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
-  const [over, setOver] = useState(false);
+  const [over, setOver] = useState<'files' | 'pictures' | null>(null);
+  const [format, setFormat] = useState(() => localStorage.getItem('compose-format') !== 'off');
   const [keep, setKeep] = useState<string | null>(null);
   const templates = useTemplates();
   const draftId = useRef(state.draftId), touched = useRef(false), closed = useRef(false), saving = useRef<Promise<unknown>>(Promise.resolve());
@@ -50,8 +52,10 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const sign = p.sign ?? (boot.settings.smimeSign && !!ready?.own);
 
   const editor = useEditor({
-    extensions: [StarterKit.configure({ link: { openOnClick: false, defaultProtocol: 'https' } })], content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
-    textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' } },
+    extensions: EXTENSIONS, content: state.payload.html, autofocus: state.payload.to.length ? 'start' : false,
+    textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' },
+      // A copied picture goes into the text. Office programs add one to copied text as well; there the text counts.
+      handlePaste: (_view, e) => { const list = [...e.clipboardData?.files ?? []]; if (!list.length || e.clipboardData!.getData('text/plain').trim()) return false; place.current(list); return true; } },
     onUpdate: ({ editor: e }) => change({ html: e.getHTML() }),
   });
 
@@ -66,19 +70,23 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   // Another message takes the place of this one.
   useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot')); }, [save]);
 
+  /** Pictures into the text, everything else next to it. */
+  const place = useRef<(list: File[], at?: number) => void>(() => {});
   const attach = async (list: Iterable<File>) => {
     const added = await ui.attempt(Promise.all([...list].map(async (f) => ({ filename: f.name, contentType: f.type || 'application/octet-stream', contentBase64: await readBase64(f) }))));
     if (!added) return;
     const all = [...p.attachments, ...added];
-    if (all.reduce((n, a) => n + a.contentBase64.length * 0.75, 0) > MAX_BYTES) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
+    if (tooLarge(all, p.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
     change({ attachments: all });
   };
+  place.current = (list, at) => { const [inside, beside] = [list.filter(isPicture), list.filter((f) => !isPicture(f))]; if (inside.length) void ui.attempt(insertPictures(editor!, inside, at)); if (beside.length) void attach(beside); };
 
   const submit = async (sendAt: number | null = null) => {
     const all = [...p.to, ...p.cc, ...p.bcc], bad = all.find((a) => !validAddress(a.address));
     if (bad) return ui.toast(t('“{address}” is not a valid address.', { address: bad.address }), { error: true });
     if (!all.length) return ui.toast(t('Please enter at least one recipient.'), { error: true });
     if (p.encrypt && ready && (!ready.own || ready.missing.length)) return ui.toast(ready.own ? t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing[0]! }) : t('There is no valid certificate for {address}. You can add one in the settings.', { address: sender }), { error: true });
+    if (tooLarge(p.attachments, p.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
     setBusy(true);
     await saving.current;
     closed.current = true; // no late save may bring the draft back
@@ -107,8 +115,8 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
     {large && <div className="compose-desk">{pair && <aside className="original" aria-label={t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}><h2 className="subject" dir="auto">{source.subject || t('(No subject)')}</h2><MessageView m={source} open single onToggle={() => {}} /></aside>}</div>}
     <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}`} role="dialog" aria-label={title}
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (e.currentTarget === e.target) setOver(false); }}
-      onDrop={(e) => { setOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); void attach(e.dataTransfer.files); } }}>
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver([...e.dataTransfer.items].every(isPicture) ? 'pictures' : 'files'); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
+      onDropCapture={(e) => { setOver(null); const list = [...e.dataTransfer.files]; if (!list.length) return; e.preventDefault(); e.stopPropagation(); if ((e.target as Element).closest('.into')) { (e.target as Element).closest<HTMLElement>('.drop-hint')!.style.display = 'none'; place.current(list, editor?.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos); } else void attach(list); }}>
       <header><h2>{title}</h2>{saved && <small role="status">{t('Saved')}</small>}<span className="push" /><span className="not-small"><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={resize}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></header>
       <div className="compose-fields">
         {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
@@ -135,9 +143,11 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder={t('e.g. Ask politely to move the meeting to next week')} aria-label={t('Instruction for the AI')} />
         <Button type="submit" disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? t('Writing …') : t('Write')}</Button>{ai.note && <small>{ai.note}</small>}</form>}
       {p.encrypt && ready && ready.missing.length > 0 && <p className="notice"><Lock size={16} /><span>{t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing.join(', ') })}</span></p>}
+      {editor && format && <Toolbar editor={editor} people={[...p.to, ...p.cc]} accountId={p.accountId} />}
       <footer>
         <div className="send"><Button kind="main" disabled={busy} title={t('Ctrl+Enter')} onClick={() => void submit()}>{t('Send')}</Button>
           <Menu label={t('Send later')} icon={<ChevronDown size={16} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu></div>
+        <IconButton label={t('Formatting')} on={format} onClick={() => { localStorage.setItem('compose-format', format ? 'off' : 'on'); setFormat(!format); }}><ALargeSmall size={19} /></IconButton>
         <IconButton label={t('Attach file')} onClick={() => files.current?.click()}><Paperclip size={17} /></IconButton>
         <input ref={files} type="file" multiple hidden onChange={(e) => { void attach(e.target.files ?? []); e.target.value = ''; }} />
         {boot.settings.aiEnabled && <IconButton label={t('Write with AI')} on={ai.open} onClick={() => setAi({ ...ai, open: !ai.open, note: '' })}><Sparkles size={17} /></IconButton>}
@@ -153,10 +163,9 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
           <Check label={t('Request a read receipt')} checked={p.requestReadReceipt} onChange={(v) => change({ requestReadReceipt: v })} />
           <Field label={t('Remind me if nobody answers')}><select value={p.remindDays ?? ''} onChange={(e) => change({ remindDays: e.target.value ? Number(e.target.value) : null })}><option value="">{t('Never')}</option>{REMIND.map(([days, l]) => <option key={days} value={days}>{t(l)}</option>)}</select></Field>
         </div>}</Menu>
-        {editor && <Toolbar editor={editor} />}
         <span className="push"><IconButton label={t('Discard')} onClick={() => void discard()}><Trash2 size={17} /></IconButton></span>
       </footer>
-      {over && <div className="drop-hint"><Paperclip size={30} strokeWidth={1.5} />{t('Attach file')}</div>}
+      {over && <div className="drop-hint">{over === 'pictures' && <div className="into"><ImagePlus size={30} strokeWidth={1.5} />{t('Insert picture')}</div>}<div><Paperclip size={30} strokeWidth={1.5} />{t('Attach file')}</div></div>}
       {keep !== null && <TemplateDialog value={{ id: null, name: '', html: keep }} onClose={() => setKeep(null)} />}
     </section>
   </>);
@@ -169,46 +178,18 @@ function Later({ onPick }: { onPick: (at: number) => void }) {
   return <div className="menu-form"><label className="field"><span>{t('Send on')}</span><input type="datetime-local" value={value} min={isoLocal(new Date())} onChange={(e) => setValue(e.target.value)} /><small>{t('ChatLook has to be running at that time.')}</small></label><Button kind="main" disabled={!(at > Date.now())} onClick={() => onPick(at)}>{t('Schedule')}</Button></div>;
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
-  const s = useEditorState({ editor, selector: ({ editor: e }) => ({ bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), quote: e.isActive('blockquote'), link: e.isActive('link') }) });
-  const c = () => editor.chain().focus();
-  const [asking, setAsking] = useState(false);
-  const link = () => { if (s.link) c().extendMarkRange('link').unsetLink().run(); else setAsking(true); };
-  const setLink = (href: string) => {
-    setAsking(false);
-    if (editor.state.selection.empty) c().insertContent({ type: 'text', text: href.replace(/^mailto:/, ''), marks: [{ type: 'link', attrs: { href } }] }).run();
-    else c().setLink({ href }).run();
-  };
-  const i = { size: 16 };
-  return (
-    <div className="toolbar" role="toolbar" aria-label={t('Formatting')}>
-      <IconButton label={t('Bold')} on={s.bold} onClick={() => c().toggleBold().run()}><Bold {...i} /></IconButton><IconButton label={t('Italic')} on={s.italic} onClick={() => c().toggleItalic().run()}><Italic {...i} /></IconButton>
-      <IconButton label={t('Underline')} on={s.underline} onClick={() => c().toggleUnderline().run()}><Underline {...i} /></IconButton><IconButton label={t('Strikethrough')} on={s.strike} onClick={() => c().toggleStrike().run()}><Strikethrough {...i} /></IconButton>
-      <IconButton label={t('Bulleted list')} on={s.ul} onClick={() => c().toggleBulletList().run()}><List {...i} /></IconButton><IconButton label={t('Numbered list')} on={s.ol} onClick={() => c().toggleOrderedList().run()}><ListOrdered {...i} /></IconButton>
-      <IconButton label={t('Quote')} on={s.quote} onClick={() => c().toggleBlockquote().run()}><Quote {...i} /></IconButton><IconButton label={t('Link')} on={s.link} onClick={link}><Link2 {...i} /></IconButton>
-      {asking && <LinkDialog onClose={() => setAsking(false)} onPick={setLink} />}
-    </div>
-  );
-}
-
-/** Own dialog, because window.prompt does not exist in the desktop app. */
-function LinkDialog({ onClose, onPick }: { onClose: () => void; onPick: (href: string) => void }) {
-  const [value, setValue] = useState('');
-  const text = value.trim();
-  const href = !text || /\s/.test(text) ? '' : /^(https?:\/\/|mailto:)./i.test(text) ? text : validAddress(text) ? `mailto:${text}` : /^[^:/]+\.[^:/]+(:\d+)?(\/|$)/.test(text) ? `https://${text}` : '';
-  return (
-    <Dialog title={t('Insert link')} onClose={onClose} footer={<><Button onClick={onClose}>{t('Cancel')}</Button><Button kind="main" disabled={!href} onClick={() => onPick(href)}>{t('Insert')}</Button></>}>
-      <Field label={t('Address')}><input autoFocus value={value} placeholder="https://" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && href) { e.preventDefault(); onPick(href); } }} /></Field>
-    </Dialog>
-  );
-}
-
 /** Address field with suggestions from contacts and mail history. */
 export function People({ label, value, onChange, autoFocus, placeholder }: { label: string; placeholder?: string; value: Address[]; onChange: (v: Address[]) => void; autoFocus?: boolean }) {
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
+  const groups = useApp().boot.groups;
   const found = useGet<Address[]>('suggest', text.trim().length > 1 ? `/suggest?q=${encodeURIComponent(text.trim())}` : null).data ?? [];
-  const list = text.trim().length > 1 ? found.filter((f) => !value.some((v) => v.address.toLowerCase() === f.address.toLowerCase())) : [];
+  const fresh = (l: Address[]) => l.filter((f) => !value.some((v) => v.address.toLowerCase() === f.address.toLowerCase()));
+  const asked = text.trim().toLocaleLowerCase();
+  // A group stands for its members; everyone sees who else gets the message.
+  const list: { key: string; group: string; people: Address[] }[] = asked.length > 1 ? [
+    ...groups.filter((g) => g.name.toLocaleLowerCase().includes(asked) && fresh(g.members).length).map((g) => ({ key: `g${g.id}`, group: g.name, people: fresh(g.members) })),
+    ...fresh(found).map((a) => ({ key: a.address, group: '', people: [a] }))] : [];
   const add = (a: Address[]) => { if (a.length) onChange([...value, ...a]); setText(''); setActive(0); };
   return (
     <div className="people">
@@ -219,11 +200,11 @@ export function People({ label, value, onChange, autoFocus, placeholder }: { lab
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); setActive((active + 1) % list.length); }
           else if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); setActive((active + list.length - 1) % list.length); }
-          else if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey) || e.key === ',' || e.key === ';' || (e.key === 'Tab' && text.trim())) { if (!text.trim()) return; e.preventDefault(); add(list[active] && !validAddress(text.trim()) ? [list[active]] : parseAddresses(text)); }
+          else if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey) || e.key === ',' || e.key === ';' || (e.key === 'Tab' && text.trim())) { if (!text.trim()) return; e.preventDefault(); add(list[active] && !validAddress(text.trim()) ? list[active].people : parseAddresses(text)); }
           else if (e.key === 'Backspace' && !text && value.length) onChange(value.slice(0, -1));
           else if (e.key === 'Escape' && list.length) { e.preventDefault(); e.stopPropagation(); setText(''); }
         }} />
-      {list.length > 0 && <div className="suggestions">{list.map((a, i) => <button key={a.address} type="button" className={i === active ? 'on' : ''} onPointerDown={(e) => { e.preventDefault(); add([a]); }}><Avatar {...a} /><b>{a.name || a.address}</b>{a.name && <span>{a.address}</span>}</button>)}</div>}
+      {list.length > 0 && <div className="suggestions">{list.map(({ key, group, people: [a, ...more] }, i) => <button key={key} type="button" className={i === active ? 'on' : ''} onPointerDown={(e) => { e.preventDefault(); add([a!, ...more]); }}>{group ? <><span className="avatar"><Users size={15} /></span><b>{group}</b><span>{[a!, ...more].map(nameOf).join(', ')}</span></> : <><Avatar {...a!} /><b>{a!.name || a!.address}</b>{a!.name && <span>{a!.address}</span>}</>}</button>)}</div>}
     </div>
   );
 }
