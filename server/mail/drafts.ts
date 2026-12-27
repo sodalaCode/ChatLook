@@ -27,6 +27,12 @@ export class Drafts {
   /** Only those the drafts folder does not show yet. */
   list(): LocalDraft[] { return this.#db.all(`SELECT * FROM drafts d WHERE ${UNSEEN_DRAFT} ORDER BY updated_at DESC`).map(local); }
 
+  get(id: number): LocalDraft {
+    const r = this.#db.get('SELECT * FROM drafts WHERE id = ?', id);
+    if (!r) throw new Error(t('The draft no longer exists.'));
+    return local(r);
+  }
+
   /** `done`: the window was closed, so there is no need to wait for more changes. */
   save(id: number | null, payload: ComposePayload, done: boolean): number {
     const old = id ? this.#db.get('SELECT * FROM drafts WHERE id = ?', id) : undefined, now = Date.now();
