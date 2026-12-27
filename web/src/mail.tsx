@@ -79,13 +79,17 @@ export function MailPage() {
   const choose = (p: Place) => { setPlace(p); setQuery(''); setSearch(''); setFilter(''); setLimit(PAGE); setMarked(new Set()); setOpen(null); setDrawer(false); listRef.current?.scrollTo(0, 0); };
   useEffect(() => { if (wanted) { setOpen(wanted); want(null); } }, [wanted, want]);
 
+  /** The open message goes with those that leave the list; the next one takes its place. */
+  const goOn = (ids: number[]) => {
+    const gone = new Set(ids), at = rows.findIndex((r) => r.id === open);
+    if (open && gone.has(open)) setOpen(boot.settings.afterMove === 'list' ? null : rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
+  };
+  const latest = useRef(goOn);
+  latest.current = goOn;
+  useEffect(() => { const channel = new BroadcastChannel('left'); channel.onmessage = (e: MessageEvent<Left>) => latest.current(e.data.ids); return () => channel.close(); }, []);
   const act = async (targets: MessageSummary[], action: Action, done?: string) => {
     if (!targets.length) return;
-    if (LEAVES.includes(action.type)) {
-      const gone = new Set(targets.map((x) => x.id)), at = rows.findIndex((r) => r.id === open);
-      if (open && gone.has(open)) setOpen(boot.settings.afterMove === 'list' ? null : rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
-      setMarked(new Set());
-    }
+    if (LEAVES.includes(action.type)) { goOn(targets.map((x) => x.id)); setMarked(new Set()); }
     const ok = await change(ui, idsOf(targets), action, done);
     if (ok && action.type === 'move') void offerRule(ui, targets, action.folderId, boot.folders);
   };
@@ -222,21 +226,23 @@ export function MailPage() {
   );
 }
 
-/** Several messages at once: a pile instead of the one that happened to be open. */
 /** One message in a window of its own. It closes when the message has gone elsewhere. */
 export function MailWindow({ id }: { id: number }) {
   const ui = useUi();
   const leave = () => { if (!document.querySelector('.compose')) window.close(); };
+  const subject = useGet<MessageFull[]>('thread', `/messages/${id}/thread`).data?.find((m) => m.id === id)?.subject;
+  useEffect(() => { document.title = subject || 'ChatLook'; }, [subject]);
   const act = async (rows: MessageSummary[], action: Action, done?: string) => {
     if (!LEAVES.includes(action.type)) return void await change(ui, idsOf(rows), action, done);
     const r = await ui.attempt(api<{ undo: number | null }>('POST', '/messages/actions', { ids: idsOf(rows), action }));
     if (!r) return;
     const tell = new BroadcastChannel('left');
-    tell.postMessage({ done: done ?? '', undo: r.undo } satisfies Left); tell.close(); leave();
+    tell.postMessage({ ids: idsOf(rows), done: done ?? '', undo: r.undo } satisfies Left); tell.close(); leave();
   };
   return <main className="page alone"><section className="read-pane" aria-label={t('Message')}><Reader id={id} act={act} summary={undefined} onBack={leave} actions={(m) => <RowActions full={m} onGone={leave} rows={[{ ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} /></section></main>;
 }
 
+/** Several messages at once: a pile instead of the one that happened to be open. */
 function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void>; onClear: () => void }) {
   return (
     <div className="several">

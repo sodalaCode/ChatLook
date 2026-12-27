@@ -1,5 +1,5 @@
 import { useEditor } from '@tiptap/react';
-import { ArrowDown, ArrowUp, Copy, ListFilter, Mail, Plus, SlidersHorizontal, NotepadText, Sparkles, Tag, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleUser, Copy, ListFilter, Mail, NotepadText, Palette, Plus, SlidersHorizontal, Sparkles, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import { MAIL_FONTS, MAIL_SIZES, type MailFont } from '../../shared/mailfont.ts';
@@ -13,7 +13,7 @@ import { QuickSteps, Senders } from './steps.tsx';
 import { Templates } from './templates.tsx';
 import { Avatar, Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
-const TABS = [['accounts', msg('Accounts'), Mail], ['ai', msg('AI'), Sparkles], ['rules', msg('Rules'), ListFilter], ['templates', msg('Templates'), NotepadText], ['categories', msg('Categories'), Tag], ['general', msg('General'), SlidersHorizontal]] as const;
+const TABS = [['accounts', msg('Accounts'), CircleUser], ['mail', msg('Mail'), Mail], ['ai', msg('AI'), Sparkles], ['rules', msg('Rules'), ListFilter], ['templates', msg('Templates'), NotepadText], ['categories', msg('Categories'), Tag], ['look', msg('Appearance'), Palette], ['general', msg('General'), SlidersHorizontal]] as const;
 type Patch = Omit<Partial<Settings>, 'mcpServers'> & { mcpServers?: Omit<McpServer, 'hasToken'>[]; googleClientSecret?: string | null; githubToken?: string | null; mcpTokens?: Record<string, string | null> };
 
 export default function SettingsPage() {
@@ -27,7 +27,7 @@ export default function SettingsPage() {
       <nav ref={nav} aria-label={t('Sections of the settings')}><h1>{t('Settings')}</h1>{TABS.map(([k, l, Icon]) => <a key={k} href={`#/settings/${k}`} aria-current={k === tab ? 'page' : undefined}><Icon size={17} />{t(l)}</a>)}</nav>
       <div className="settings-body" key={tab}>
       <h2 className="title">{t(title)}</h2>
-      {tab === 'accounts' && <Accounts />}{tab === 'ai' && <Ai />}{tab === 'rules' && <Rules />}{tab === 'templates' && <Templates />}{tab === 'categories' && <Categories />}{tab === 'general' && <General />}
+      {tab === 'accounts' && <Accounts />}{tab === 'ai' && <Ai />}{tab === 'rules' && <Rules />}{tab === 'templates' && <Templates />}{tab === 'categories' && <Categories />}{tab === 'mail' && <Mails />}{tab === 'look' && <Look />}{tab === 'general' && <General />}
       <p className="soft version">ChatLook {boot.version}{boot.demo && ', Demo'} · © 2026 sodalaCode · {t('Free software')}: <a href="/license.txt" target="_blank">GNU AGPL 3</a> · <a href={`https://github.com/sodalaCode/ChatLook/tree/v${boot.version}`} target="_blank" rel="noreferrer">{t('Source code')}</a> · <a href="/third-party-licenses.txt" target="_blank">{t('Third-party software')}</a></p>
       </div>
     </main>
@@ -381,14 +381,11 @@ function Updates() {
     </div></section>
   );
 }
-function General() {
-  const { boot } = useApp();
-  const save = useSave();
-  const s = boot.settings;
-  const [permission, setPermission] = useState('Notification' in window ? Notification.permission : 'denied');
+function Look() {
+  const save = useSave(), s = useApp().boot.settings;
   return (
     <>
-      <section><h2 id="appearance">{t('Appearance')}</h2><div className="themes" role="radiogroup" aria-labelledby="appearance">{([['system', t('Same as the system')], ['light', t('Light')], ['dark', t('Dark')]] as const).map(([k, l]) => (
+      <section><div className="themes" role="radiogroup" aria-label={t('Appearance')}>{([['system', t('Same as the system')], ['light', t('Light')], ['dark', t('Dark')]] as const).map(([k, l]) => (
         <label key={k}><input type="radio" name="theme" checked={s.theme === k} onChange={() => void save({ theme: k })} /><span className="preview" aria-hidden>{(k === 'system' ? ['light', 'dark'] : [k]).map((scheme) => <span key={scheme} className={scheme}><i /><i /><i /></span>)}</span>{l}</label>))}</div></section>
       <section><h2 id="accent">{t('Accent color')}</h2><div className="accents" role="radiogroup" aria-labelledby="accent">{([['plum', t('Plum')], ['blue', t('Blue')], ['teal', t('Teal')], ['green', t('Green')], ['graphite', t('Graphite')]] as const).map(([k, l]) => (
         <label key={k}><input type="radio" name="accent" checked={s.accent === k} onChange={() => void save({ accent: k })} /><i data-accent={k} aria-hidden />{l}</label>))}</div></section>
@@ -396,18 +393,39 @@ function General() {
         <label key={k}><input type="radio" name="readingPane" checked={s.readingPane === k} onChange={() => void save({ readingPane: k })} /><span className={`preview plan ${k}`} aria-hidden><span>{[0, 1, 2].map((i) => <i key={i} />)}</span><span /></span>{l}</label>))}</div></section>
       <section><h2 id="rows">{t('Message list')}</h2><div className="themes plans" role="radiogroup" aria-labelledby="rows">{([[false, t('With preview')], [true, t('Compact')]] as const).map(([k, l]) => (
         <label key={l}><input type="radio" name="compactList" checked={s.compactList === k} onChange={() => void save({ compactList: k })} /><span className={`preview plan rows${k ? ' dense' : ''}`} aria-hidden><span>{Array.from({ length: k ? 5 : 2 }, (_, i) => <i key={i} />)}</span></span>{l}</label>))}</div></section>
-      <div className="group">
-      <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
+    </>
+  );
+}
+function Mails() {
+  const { boot } = useApp();
+  const save = useSave();
+  const s = boot.settings;
+  return (
+    <>
+      <section><h2>{t('Messages')}</h2><div className="group">
+      <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+      <Field label={t('Mark opened messages as read')}><select value={s.markRead} onChange={(e) => void save({ markRead: e.target.value as Settings['markRead'] })}><option value="now">{t('At once')}</option><option value="delay">{t('After a few seconds')}</option><option value="never">{t('Only by hand')}</option></select></Field>
+      <Field label={t('After deleting or moving the open message')}><select value={s.afterMove} onChange={(e) => void save({ afterMove: e.target.value as Settings['afterMove'] })}><option value="next">{t('Open the next message')}</option><option value="list">{t('Back to the list')}</option></select></Field>
+      <Check label={t('Group by conversation')} hint={t('Shows one line per conversation instead of one per message.')} checked={s.conversations} onChange={(conversations) => void save({ conversations })} />
+      <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
+      <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
+      </div></section>
+      <section><h2>{t('Write')}</h2><div className="group">
+      {boot.accounts.length > 1 && <Field label={t('Write new messages from')} hint={t('In a folder of another account, that account counts.')}><select value={s.defaultAccount ?? boot.accounts[0]!.id} onChange={(e) => void save({ defaultAccount: Number(e.target.value) })}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
       <Field label={t('Font of new messages')} hint={t('Others see it too. What you format yourself while writing stays as it is.')}><select value={s.mailFont} onChange={(e) => void save({ mailFont: e.target.value as MailFont })}>{(Object.keys(MAIL_FONTS) as MailFont[]).map((k) => <option key={k} value={k} style={{ fontFamily: MAIL_FONTS[k] }}>{k || t('Automatic')}</option>)}</select></Field>
       <Field label={t('Font size of new messages')}><select value={s.mailSize} onChange={(e) => void save({ mailSize: Number(e.target.value) })}>{MAIL_SIZES.map((n) => <option key={n} value={n}>{n ? `${n} pt` : t('Automatic')}</option>)}</select></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
-      <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-      <Field label={t('Mark opened messages as read')}><select value={boot.settings.markRead} onChange={(e) => void save({ markRead: e.target.value as Settings['markRead'] })}><option value="now">{t('At once')}</option><option value="delay">{t('After a few seconds')}</option><option value="never">{t('Only by hand')}</option></select></Field>
-      <Field label={t('After deleting or moving the open message')}><select value={s.afterMove} onChange={(e) => void save({ afterMove: e.target.value as Settings['afterMove'] })}><option value="next">{t('Open the next message')}</option><option value="list">{t('Back to the list')}</option></select></Field>
-      {boot.accounts.length > 1 && <Field label={t('Write new messages from')} hint={t('In a folder of another account, that account counts.')}><select value={s.defaultAccount ?? boot.accounts[0]!.id} onChange={(e) => void save({ defaultAccount: Number(e.target.value) })}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
-      <Check label={t('Group by conversation')} hint={t('Shows one line per conversation instead of one per message.')} checked={boot.settings.conversations} onChange={(conversations) => void save({ conversations })} />
-      <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
-      <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
+      </div></section>
+    </>
+  );
+}
+function General() {
+  const save = useSave(), s = useApp().boot.settings;
+  const [permission, setPermission] = useState('Notification' in window ? Notification.permission : 'denied');
+  return (
+    <>
+      <div className="group">
+      <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       </div>
       <section><h2>{t('Calendar')}</h2><div className="group">
         <Field label={t('Second time zone')} hint={t('Its time stands next to your own in the calendar.')}><select value={s.secondZone} onChange={(e) => void save({ secondZone: e.target.value })}><option value="">{t('None')}</option>{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z}>{z.replaceAll('_', ' ')}</option>)}</select></Field>

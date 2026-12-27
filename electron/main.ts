@@ -287,6 +287,10 @@ const windowOptions = (): BrowserWindowConstructorOptions => ({
   },
 });
 
+/** Windows in which the UI draws the title bar itself, next to the main one: messages of their own. Pictures and files keep the bar of the system. */
+const framed = new Set<BrowserWindow>();
+const drawsBar = (url: string) => isOwn(url) && new URL(url).hash.startsWith('#/message/');
+
 /** Applies to every window: navigation only within the own server, everything else goes to the browser. */
 function guard(contents: WebContents): void {
   contents.on('will-frame-navigate', (event) => {
@@ -306,12 +310,13 @@ function guard(contents: WebContents): void {
   contents.setWindowOpenHandler(({ url }) => {
     if (isOwn(url) || url === 'about:blank' || (url.startsWith('blob:') && isOwn(url.slice(5)))) {
       // Show only once there is content: if the address leads to a download, an empty window would remain otherwise.
-      return { action: 'allow', overrideBrowserWindowOptions: { ...windowOptions(), width: 960, height: 760, show: url === 'about:blank' } };
+      return { action: 'allow', overrideBrowserWindowOptions: { ...windowOptions(), ...(drawsBar(url) && frameOptions(process.platform, nativeTheme.shouldUseDarkColors, state.value.accent)), width: 960, height: 760, show: url === 'about:blank' } };
     }
     openExternal(url);
     return { action: 'deny' };
   });
-  contents.on('did-create-window', (child) => {
+  contents.on('did-create-window', (child, { url }) => {
+    if (drawsBar(url)) { framed.add(child); child.once('closed', () => framed.delete(child)); }
     child.once('ready-to-show', () => child.show());
   });
   contents.on('context-menu', (_event, params) => {
@@ -397,10 +402,12 @@ function createWindow(token: string): BrowserWindow {
 
 /** The window buttons follow light and dark, whether the setting or the system changes. */
 function paintFrame(): void {
-  if (!window || window.isDestroyed()) return;
   const colors = FRAME[state.value.accent][nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
-  window.setBackgroundColor(colors.color);
-  if (process.platform !== 'darwin') window.setTitleBarOverlay(colors);
+  for (const w of [window, ...framed]) {
+    if (!w || w.isDestroyed()) continue;
+    w.setBackgroundColor(colors.color);
+    if (process.platform !== 'darwin') w.setTitleBarOverlay(colors);
+  }
 }
 
 /** Without a menu bar the page has a button for the menu. Position in CSS pixels. */

@@ -667,3 +667,5 @@ form.seek input:not(:disabled, [hidden]) { padding: 6px 0; background: none; box
 /* Once the AI has something to show, the pile makes room for it. */
 .several:has(.gather :is(table, .answer, .placed)) .pile { display: none; } .gather > small { text-align: center; text-wrap: balance; } .gather .working { display: flex; align-items: center; gap: 8px; color: var(--soft); } .gather .working svg { color: var(--plum); animation: pulse 1.4s ease-in-out infinite; }
 .gather .buttons.file { position: sticky; bottom: -32px; width: 100%; max-width: 640px; padding: 10px 0; border-radius: 0; background: linear-gradient(transparent, var(--paper) 10px); }
+.mentions b:last-child { flex: 1; max-width: none; text-align: start; }
+.alone .reader-head > .only-small:first-child { display: none; } .group small { text-wrap: pretty; }
