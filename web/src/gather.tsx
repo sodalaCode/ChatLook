@@ -31,7 +31,7 @@ export function Gather({ rows, onDone }: { rows: MessageSummary[]; onDone: () =>
     const steps = new Map<string, { action: object; ids: number[] }>(), undo: number[] = [];
     const add = (action: object, ids: number[]) => { const k = JSON.stringify(action), s = steps.get(k); if (s) s.ids.push(...ids); else steps.set(k, { action, ids }); };
     const chosen = plan!.items.filter((i) => !skip.has(i.ref.id)), of = (i: Placed) => idsOf(rows.filter((r) => r.id === i.ref.id));
-    for (const i of chosen) if (i.categoryId) add({ type: 'category', categoryId: i.categoryId }, of(i));
+    for (const i of chosen) if (i.categoryId) add({ type: 'category', categoryId: i.categoryId }, [i.ref.id]);
     for (const i of chosen) if (i.folderId) add({ type: 'move', folderId: i.folderId }, of(i)); else if (i.archive) add({ type: 'archive' }, of(i));
     const marked = [...steps.values()].filter((x) => 'categoryId' in x.action);
     let ok = true;

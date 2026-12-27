@@ -490,7 +490,7 @@ function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
       <div className="row-2" dir="auto">{i.subject || t('(No subject)')}</div>
       <div className={`row-3${i.status === 'failed' || i.status === 'uncertain' ? ' error' : ''}`}>{status(i)}{i.error ? `: ${i.error}` : ''}</div>
       <div className="row-buttons">
-        <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload); }}>{t('Edit')}</Button>
+        <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload, null, true); }}>{t('Edit')}</Button>
         {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm(t('The message may already have been sent. Send it once more anyway?'))) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
       </div>
       </div>

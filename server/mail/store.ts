@@ -46,6 +46,9 @@ export const UNSEEN_DRAFT = `NOT EXISTS (SELECT 1 FROM folders f CROSS JOIN mess
 /** What a line in a list needs. Without the text, which would make long lists slow. */
 const SUMMARY = 'id, account_id, folder_id, thread_id, from_name, from_addr, to_json, subject, date, snippet, seen, flagged, answered, has_attachments, importance, snoozed_until, flag_due';
 
+/** The next number that no row ever had. */
+const unused = (table: 'messages' | 'attachments') => `(SELECT MAX(IFNULL((SELECT MAX(id) FROM ${table}), 0), IFNULL((SELECT id FROM used_ids WHERE kind = '${table}'), 0)) + 1)`;
+
 export class MailStore {
   #db: Db;
   constructor(db: Db) { this.#db = db; }
@@ -132,16 +135,17 @@ export class MailStore {
         id = existing.id;
         this.#db.run(`UPDATE messages SET from_name=?, from_addr=?, to_json=?, cc_json=?, bcc_json=?, reply_to_json=?, subject=?, date=?,
           snippet=?, text=?, html=?, seen=?, flagged=?, answered=?, importance=?, has_attachments=?, ics=?, headers=?, bulk=? WHERE id=?`, ...values, id);
-        this.#db.run('DELETE FROM attachments WHERE message_id = ?', id);
         this.#db.run('DELETE FROM messages_fts WHERE rowid = ?', id);
       } else {
-        id = this.#db.run(`INSERT INTO messages (from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, html,
+        id = this.#db.run(`INSERT INTO messages (id, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, html,
           seen, flagged, answered, importance, has_attachments, ics, headers, bulk, account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id)
-          VALUES (${Array(26).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
+          VALUES (${unused('messages')}, ${Array(26).fill('?').join(',')})`, ...values, accountId, folderId, m.remoteId, m.messageId, m.inReplyTo, m.references.join(' '), this.#threadFor(accountId, m)).id;
       }
-      for (const a of m.attachments) {
-        this.#db.run('INSERT INTO attachments (message_id, remote_id, filename, content_type, size, inline) VALUES (?, ?, ?, ?, ?, ?)',
-          id, a.remoteId, a.filename, a.contentType, a.size, Number(a.inline));
+      // Files keep their numbers as long as they are the same: a message that waits to be forwarded refers to them.
+      const files = m.attachments.map((a) => [a.remoteId, a.filename, a.contentType, a.size, Number(a.inline)]);
+      if (!existing || JSON.stringify(files) !== JSON.stringify(this.#db.all('SELECT remote_id, filename, content_type, size, inline FROM attachments WHERE message_id = ? ORDER BY id', id).map((a) => Object.values(a)))) {
+        if (existing) this.#db.run('DELETE FROM attachments WHERE message_id = ?', id);
+        for (const a of files) this.#db.run(`INSERT INTO attachments (id, message_id, remote_id, filename, content_type, size, inline) VALUES (${unused('attachments')}, ?, ?, ?, ?, ?, ?)`, id, ...a);
       }
       const people = [...m.to, ...m.cc].map((a) => `${a.name} ${a.address}`).join(' ');
       this.#db.run('INSERT INTO messages_fts (rowid, subject, sender, recipients, body) VALUES (?, ?, ?, ?, ?)', id, m.subject, `${m.from.name} ${m.from.address}`, people, m.text);
