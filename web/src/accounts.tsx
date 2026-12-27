@@ -1,6 +1,7 @@
+import { Languages } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { t } from '../../shared/i18n.ts';
-import type { Account, AccountDefaults, AutoReply } from '../../shared/types.ts';
+import { LANGUAGES, t } from '../../shared/i18n.ts';
+import type { Account, AccountDefaults, AutoReply, Settings } from '../../shared/types.ts';
 import { api, isoLocal, refresh, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { Button, Check, Dialog, Field, useUi } from './ui.tsx';
@@ -8,6 +9,13 @@ import { Button, Check, Dialog, Field, useUi } from './ui.tsx';
 type Form = Omit<AccountDefaults, 'kind' | 'auth'> & { id: number | null; kind: 'imap' | 'ews'; name: string; signature: string; password: string; username: string; ewsUrl: string };
 const VENDORS = { microsoft: 'Microsoft', google: 'Google' };
 const base = { signature: '', password: '', username: '', ewsUrl: '', name: '' };
+
+export function LanguageSelect() {
+  const { boot } = useApp();
+  const ui = useUi();
+  const choose = async (language: string) => { await ui.attempt(api<Settings>('PATCH', '/settings', { language })); refresh('boot', 'ai'); };
+  return <select value={boot.settings.language} onChange={(e) => void choose(e.target.value)}><option value="system">{t('Same as the system')}</option>{Object.entries(LANGUAGES).map(([k, l]) => <option key={k} value={k} lang={k}>{l}</option>)}</select>;
+}
 
 export function Welcome() {
   const { go } = useApp();
@@ -18,6 +26,8 @@ export function Welcome() {
       <p>{t('Connect your mailbox first. Then you can sign in to ChatGPT or Claude, so that replies are ready when you open a message.')}</p>
       <AccountWizard onDone={() => go('mail')} />
       <button type="button" className="text-btn" onClick={() => go('settings', 'ai')}>{t('Set up the AI first')}</button>
+      {/* The icon is for people who cannot read the language ChatLook has started in. */}
+      <label className="language" title={t('Language')}><Languages size={18} role="img" aria-label={t('Language')} /><LanguageSelect /></label>
     </main>
   );
 }

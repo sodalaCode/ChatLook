@@ -2,9 +2,9 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { LANGUAGES, msg, t } from '../../shared/i18n.ts';
+import { msg, t } from '../../shared/i18n.ts';
 import type { Account, AiConnection, AiProvider, ConnectorTool, McpServer, McpToolInfo, Rule, RuleAction, RuleCondition, Settings, UpdateStatus } from '../../shared/types.ts';
-import { AccountWizard, AutoReplyForm } from './accounts.tsx';
+import { AccountWizard, AutoReplyForm, LanguageSelect } from './accounts.tsx';
 import { api, folderTree, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
@@ -304,7 +304,7 @@ function General() {
   const [permission, setPermission] = useState('Notification' in window ? Notification.permission : 'denied');
   return (
     <>
-      <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><select value={s.language} onChange={(e) => void save({ language: e.target.value as Settings['language'] })}><option value="system">{t('Same as the system')}</option>{Object.entries(LANGUAGES).map(([k, l]) => <option key={k} value={k} lang={k}>{l}</option>)}</select></Field>
+      <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       <Field label={t('Appearance')}><select value={s.theme} onChange={(e) => void save({ theme: e.target.value as Settings['theme'] })}><option value="system">{t('Same as the system')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>

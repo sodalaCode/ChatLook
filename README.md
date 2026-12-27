@@ -34,7 +34,7 @@ With Exchange and Microsoft 365, calendar, contacts, tasks, categories and autom
 
 English, Chinese (Simplified and Traditional), Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian, Urdu, German, Japanese, Nigerian Pidgin, Marathi, Vietnamese, Telugu, Hausa, Turkish, Western Punjabi, Swahili, Filipino, Tamil, Persian, Korean, Thai, Javanese, Italian and Gujarati.
 
-ChatLook starts in the language of the system. If it does not have that language, it starts in English. You can choose another one under **Settings › General**. Drafts are written in the language of the mail, whatever you choose there.
+ChatLook starts in the language of the system. If it does not have that language, it starts in English. You can choose another one on the welcome screen or later under **Settings › General**. Drafts are written in the language of the mail, whatever you choose there.
 
 The selection follows the ranking by total number of speakers. Spoken languages without a written standard of their own share an entry: Egyptian Arabic uses Arabic, Wu uses Simplified Chinese, Cantonese uses Traditional Chinese. Except for German and English, the translations have not been checked by native speakers. Corrections are welcome.
 
