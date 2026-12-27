@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'Hoàn tác',
   'Loading ChatLook …': 'Đang tải ChatLook …',
   'Sections': 'Các mục',
+  'Menu': 'Menu',
   'Update available': 'Có bản cập nhật',
   'My calendar': 'Lịch của tôi',
   'New event': 'Sự kiện mới',

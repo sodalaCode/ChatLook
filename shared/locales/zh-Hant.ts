@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': '復原',
   'Loading ChatLook …': '正在載入 ChatLook …',
   'Sections': '區段',
+  'Menu': '選單',
   'Update available': '有可用的更新',
   'My calendar': '我的行事曆',
   'New event': '新增活動',

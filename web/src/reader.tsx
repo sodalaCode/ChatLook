@@ -5,7 +5,7 @@ import type { AiInfo, AttendeeStatus, MessageFull, MessageSummary } from '../../
 import { answer, api, emptyMail, longDate, nameOf, refresh, size, textToHtml, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import type { Action } from './mail.tsx';
-import { Button, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, IconButton, Menu, useUi } from './ui.tsx';
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
   const { boot, compose } = useApp();
@@ -55,7 +55,7 @@ function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: bool
   return (
     <section className="message" id={`t${m.id}`}>
       <header>
-        <div className="avatar" aria-hidden>{(nameOf(m.from).match(/\p{L}/gu)?.[0] ?? '?').toUpperCase()}</div>
+        <Avatar {...m.from} />
         <div className="message-who">
           <div><b>{nameOf(m.from)}</b>{m.from.name && <span className="soft"> {m.from.address}</span>}</div>
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>

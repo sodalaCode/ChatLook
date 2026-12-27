@@ -1,9 +1,10 @@
-import { BookOpen, CalendarDays, CheckSquare, Mail, Settings as Cog, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CheckSquare, Mail, Search, Settings as Cog, Users } from 'lucide-react';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { isRtl, msg, t } from '../../shared/i18n.ts';
 import type { Bootstrap, ComposePayload, UpdateStatus } from '../../shared/types.ts';
 import { api, emptyMail, escapeHtml, listen, parseAddresses, refresh, useBoot, useGet } from './api.ts';
 import { Compose, type ComposeState } from './compose.tsx';
+import { TitleBar } from './frame.tsx';
 import { MailPage } from './mail.tsx';
 import { Welcome } from './accounts.tsx';
 import { useUi } from './ui.tsx';
@@ -25,6 +26,8 @@ export interface AppState {
   send: (payload: ComposePayload, options?: { sendAt?: number | null; draftId?: number | null }) => Promise<boolean>;
   /** Message to open, e.g. after a click on a notification. */
   wanted: number | null; want: (id: number | null) => void;
+  /** Mail search in the title bar. */
+  query: string; setQuery: (q: string) => void;
 }
 const Context = createContext<AppState>(null as never);
 export const useApp = () => useContext(Context);
@@ -46,6 +49,8 @@ export function App() {
   const [route, setRoute] = useState(readHash);
   const [compose, setCompose] = useState<ComposeState | null>(null);
   const [wanted, want] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const bootRef = useRef(boot);
   bootRef.current = boot;
 
@@ -77,6 +82,19 @@ export function App() {
     } else ui.toast(`${n.title}: ${n.body}`, { error: n.kind === 'error', ms: n.kind === 'reminder' ? 20_000 : 7_000, action: open && { label: t('Open'), run: open } });
   }), [go, ui]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
+      if (mod ? e.key.toLowerCase() !== 'f' || e.shiftKey : e.key !== '/' || e.altKey) return;
+      e.preventDefault(); searchRef.current?.focus();
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => { if (route.page !== 'mail') setQuery(''); }, [route.page]);
+
   const update = useGet<UpdateStatus>('update', '/update').data;
   const newer = update?.version ?? null;
   useEffect(() => {
@@ -104,17 +122,23 @@ export function App() {
     return true;
   }, [openCompose, ui]);
 
-  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, wanted, want } : null, [boot, go, route.detail, openCompose, send, wanted]);
+  const state = useMemo<AppState | null>(() => boot ? { boot, go, detail: route.detail, compose: openCompose, send, wanted, want, query, setQuery } : null, [boot, go, route.detail, openCompose, send, wanted, query]);
   if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
-  if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><Welcome /></Context.Provider>;
+  if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Welcome /></div></Context.Provider>;
   return (
     <Context.Provider value={state}>
       <div className="app" key={boot.language}>
+        <TitleBar>
+          <label className="find" role="search"><Search size={16} />
+            <input ref={searchRef} type="search" placeholder={t('Search, e.g. from:smith has:attachment')} aria-label={t('Search')} value={query}
+              title={t('from: to: subject: text: has:attachment is:unread is:flagged\nbefore:2026-01-31 after:2026-01-01 "exact phrase"')}
+              onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && route.page !== 'mail') go('mail'); }} />
+            <kbd aria-hidden>/</kbd></label>
+        </TitleBar>
         <nav className="rail" aria-label={t('Sections')}>
-          <img src="/icon.svg" alt="" className="logo" />
           {PAGES.map(([page, label, Icon]) => (
             <a key={page} href={`#/${page}`} aria-current={route.page === page ? 'page' : undefined} className={page === 'settings' ? 'last' : ''}>
-              <Icon size={21} strokeWidth={1.75} /><span>{t(label)}</span>
+              <i><Icon size={20} strokeWidth={1.75} /></i><span>{t(label)}</span>
               {page === 'mail' && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}
               {page === 'settings' && newer && <b aria-label={t('Update available')}>1</b>}
             </a>

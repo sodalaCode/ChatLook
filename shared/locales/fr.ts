@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'Annuler',
   'Loading ChatLook …': 'Chargement de ChatLook …',
   'Sections': 'Sections',
+  'Menu': 'Menu',
   'Update available': 'Mise à jour disponible',
   'My calendar': 'Mon calendrier',
   'New event': 'Nouvel événement',

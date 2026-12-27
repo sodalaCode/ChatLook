@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'Geri al',
   'Loading ChatLook …': 'ChatLook yükleniyor …',
   'Sections': 'Bölümler',
+  'Menu': 'Menü',
   'Update available': 'Güncelleştirme var',
   'My calendar': 'Takvimim',
   'New event': 'Yeni etkinlik',

@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'I-undo',
   'Loading ChatLook …': 'Naglo-load ang ChatLook …',
   'Sections': 'Mga seksyon',
+  'Menu': 'Menu',
   'Update available': 'May available na update',
   'My calendar': 'Aking kalendaryo',
   'New event': 'Bagong event',

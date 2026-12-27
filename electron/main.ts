@@ -7,10 +7,11 @@ import { basename, join } from 'node:path';
 import tls from 'node:tls';
 import { inspect } from 'node:util';
 import {
-  app, BrowserWindow, dialog, Menu, nativeImage, Notification, safeStorage, session, shell, Tray,
+  app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, session, shell, Tray,
   type BrowserWindowConstructorOptions, type WebContents,
 } from 'electron';
 import { msg, onLanguageChange, region, setLanguage, t } from '../shared/i18n.ts';
+import { FRAME, frameOptions } from './frame.ts';
 import { chromiumLocale, spellCheckerLanguages } from './language.ts';
 import { buildAppMenu, showContextMenu } from './menu.ts';
 import { isMailto, parseFlags, portableDataDir } from './paths.ts';
@@ -221,6 +222,10 @@ async function launchServer(token: string, secretKey: Buffer): Promise<RunningSe
     openExternal,
     languages: systemLanguages,
     onLanguage: (wanted) => { if (wanted !== state.value.language) state.update({ language: wanted }); },
+    onTheme: (wanted) => {
+      nativeTheme.themeSource = wanted;
+      if (wanted !== state.value.theme) state.update({ theme: wanted });
+    },
     updates: {
       auto: app.isPackaged && !smoke,
       api: flags.smokeUpdate,
@@ -344,7 +349,11 @@ function updateSpellChecker(): void {
 }
 
 function createWindow(token: string): BrowserWindow {
-  const created = new BrowserWindow({ ...windowOptions(), ...state.initialBounds(), show: false, backgroundColor: '#ffffff' });
+  const options = windowOptions();
+  const created = new BrowserWindow({
+    ...options, ...state.initialBounds(), ...frameOptions(process.platform, nativeTheme.shouldUseDarkColors), show: false,
+    webPreferences: { ...options.webPreferences, preload: join(import.meta.dirname, 'preload.cjs') },
+  });
   state.track(created);
   // When pinned to the taskbar, Windows would otherwise start the unpacked folder, which the next update removes.
   if (process.platform === 'win32' && program) created.setAppDetails({ appId: APP_ID, relaunchCommand: `"${program}"`, relaunchDisplayName: 'ChatLook', appIconPath: program, appIconIndex: 0 });
@@ -383,6 +392,22 @@ function createWindow(token: string): BrowserWindow {
     log(`UI not loaded: ${message}`);
   });
   return created;
+}
+
+/** The window buttons follow light and dark, whether the setting or the system changes. */
+function paintFrame(): void {
+  if (!window || window.isDestroyed()) return;
+  const colors = FRAME[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+  window.setBackgroundColor(colors.color);
+  if (process.platform !== 'darwin') window.setTitleBarOverlay(colors);
+}
+
+/** Without a menu bar the page has a button for the menu. Position in CSS pixels. */
+function openMenu(event: Electron.IpcMainEvent, x: unknown, y: unknown): void {
+  if (!window || event.senderFrame !== window.webContents.mainFrame || !isOwn(event.senderFrame.url)) return;
+  const zoom = window.webContents.getZoomFactor();
+  const at = (value: unknown) => Math.round((Number(value) || 0) * zoom);
+  Menu.getApplicationMenu()?.popup({ window, x: at(x), y: at(y) });
 }
 
 function showWindow(): void {
@@ -630,6 +655,9 @@ async function main(): Promise<void> {
     setCloseToTray: (closeToTray) => state.update({ closeToTray }),
   }));
   setAppMenu();
+  ipcMain.on('menu', openMenu);
+  nativeTheme.themeSource = state.value.theme;
+  nativeTheme.on('updated', paintFrame);
   onLanguageChange(() => {
     setAppMenu();
     tray?.setContextMenu(trayMenu());

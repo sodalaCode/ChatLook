@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': '실행 취소',
   'Loading ChatLook …': 'ChatLook을 불러오는 중 …',
   'Sections': '섹션',
+  'Menu': '메뉴',
   'Update available': '업데이트 있음',
   'My calendar': '내 일정',
   'New event': '새 일정',

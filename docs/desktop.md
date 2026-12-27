@@ -66,7 +66,7 @@ ChatLook speaks 30 languages (see the [README](../README.md#languages)). It star
 
 ## In the background
 
-When you close the window, ChatLook keeps running in the notification area (macOS: in the Dock) so that new mail is fetched and reply drafts are prepared. To quit, use the icon → **Quit ChatLook**, Ctrl+Q or Cmd+Q. You can turn this off in the menu **File** → **Keep running in the notification area when closed** (on Windows and Linux, Alt shows the menu bar; on the Mac the item is in the menu **ChatLook**).
+When you close the window, ChatLook keeps running in the notification area (macOS: in the Dock) so that new mail is fetched and reply drafts are prepared. To quit, use the icon → **Quit ChatLook**, Ctrl+Q or Cmd+Q. You can turn this off in the menu **File** → **Keep running in the notification area when closed** (on Windows and Linux, the button next to the logo or Alt opens the menu; on the Mac the item is in the menu **ChatLook**).
 
 ChatLook accepts `mailto:` links but does not make itself the default program. On the Mac you choose it in the settings of Apple Mail, on Linux in the default applications (for this the AppImage must be integrated into the menu, for example with “Gear Lever”). On Windows this is not possible without an installation; `ChatLook.exe "mailto:…"` works.
 
@@ -109,7 +109,7 @@ Create a folder named **`ChatLook-Data`** next to the program file. ChatLook the
 
 Chromium uses a sandbox to separate the display of web pages and mail from the rest of the system. It needs *unprivileged user namespaces*. Ubuntu 24.04 and later blocks these through AppArmor for unknown programs, and without root an AppImage can set up neither an AppArmor profile nor a setuid helper.
 
-ChatLook therefore always starts **with** the sandbox first. Only if Chromium reports that none is usable does it start a second time with `--no-sandbox`. **Help → About ChatLook** shows which case applies (Alt shows the menu bar).
+ChatLook therefore always starts **with** the sandbox first. Only if Chromium reports that none is usable does it start a second time with `--no-sandbox`. **Help → About ChatLook** shows which case applies (Alt opens the menu).
 
 Without the sandbox: ChatLook cleans mail HTML on the local server and runs no scripts in it. These layers of protection remain. But the last one is missing: a security hole in Chromium itself could then be exploited with the rights of the signed-in user. If you have root rights once, you should allow the sandbox:
 

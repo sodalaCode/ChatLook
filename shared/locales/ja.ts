@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': '元に戻す',
   'Loading ChatLook …': 'ChatLook を読み込んでいます …',
   'Sections': 'セクション',
+  'Menu': 'メニュー',
   'Update available': '更新があります',
   'My calendar': '自分の予定表',
   'New event': '新しい予定',

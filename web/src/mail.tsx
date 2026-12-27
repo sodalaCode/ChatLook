@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, Menu as MenuIcon, MoreHorizontal, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
+  AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, MoreHorizontal, PanelLeft, Paperclip, PenLine, RefreshCw, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
@@ -7,7 +7,7 @@ import type { Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from
 import { answer, api, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Reader } from './reader.tsx';
-import { Button, Dialog, Empty, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Dialog, Empty, IconButton, Menu, useUi } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { local: 'drafts' | 'outbox' };
@@ -22,22 +22,26 @@ export function snoozeTimes(): [string, number][] {
 }
 
 export function MailPage() {
-  const { boot, compose, wanted, want } = useApp();
+  const { boot, compose, wanted, want, query, setQuery } = useApp();
   const ui = useUi();
   const [place, setPlace] = useState<Place>({ view: 'inbox' });
   const [filter, setFilter] = useState<Filter>('');
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(query.trim());
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState<number | null>(null);
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const [drawer, setDrawer] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null), searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { const timer = setTimeout(() => setSearch(query.trim()), 220); return () => clearTimeout(timer); }, [query]);
-  const isLocal = 'local' in place;
+  useEffect(() => {
+    setLimit(PAGE);
+    // On a small window the open message covers the results.
+    if (search && matchMedia('(max-width: 760px)').matches) setOpen(null);
+  }, [search]);
+  const isLocal = 'local' in place && !search;
   const path = useMemo(() => {
-    if ('local' in place) return null;
+    if ('local' in place && !search) return null;
     const p = new URLSearchParams(search ? { q: search } : Object.entries(place).map(([k, v]) => [k, String(v)]));
     if (filter) p.set('filter', filter);
     p.set('limit', String(Math.min(limit, 200)));
@@ -83,7 +87,7 @@ export function MailPage() {
       const run = (fn: () => unknown) => { e.preventDefault(); void fn(); };
       if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
       if (mod && key === 'r') return run(() => reply(e.shiftKey ? 'replyAll' : 'reply'));
-      if (mod && key === 'f') return run(() => (e.shiftKey ? reply('forward') : searchRef.current?.focus()));
+      if (mod && e.shiftKey && key === 'f') return run(() => reply('forward'));
       if (mod || e.altKey) return;
       if (e.key === 'ArrowDown') return run(() => step(1));
       if (e.key === 'ArrowUp') return run(() => step(-1));
@@ -91,7 +95,6 @@ export function MailPage() {
       if (key === 'e') return run(() => act(selection, { type: 'archive' }, t('Archived')));
       if (key === 'u') return run(() => act(selection, { type: 'unread' }));
       if (key === 'm') return run(() => act(selection, { type: current?.flagged ? 'unflag' : 'flag' }));
-      if (key === '/') return run(() => searchRef.current?.focus());
       if (e.key === 'Escape') { setMarked(new Set()); setOpen(null); }
     };
     addEventListener('keydown', onKey);
@@ -105,11 +108,6 @@ export function MailPage() {
     <main className={`mail${open ? ' reading' : ''}`}>
       <FolderPane place={place} onChoose={choose} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
       <section className="list-pane" aria-label={t('Messages')}>
-        <div className="search">
-          <span className="only-small"><IconButton label={t('Folders')} onClick={() => setDrawer(true)}><MenuIcon size={19} /></IconButton></span>
-          <label><Search size={16} /><input ref={searchRef} type="search" placeholder={t('Search, e.g. from:smith has:attachment')} aria-label={t('Search')} value={query}
-            title={t('from: to: subject: text: has:attachment is:unread is:flagged\nbefore:2026-01-31 after:2026-01-01 "exact phrase"')} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} /></label>
-        </div>
         {marked.size > 1 ? (
           <div className="list-head marked">
             <strong>{t('{n} selected', { n: marked.size })}</strong>
@@ -118,6 +116,7 @@ export function MailPage() {
           </div>
         ) : (
           <div className="list-head">
+            <span className="only-drawer"><IconButton label={t('Folders')} onClick={() => setDrawer(true)}><PanelLeft size={18} /></IconButton></span>
             <h1>{search ? t('Search results') : title}</h1>
             {!isLocal && (
               <select aria-label={t('Filter')} value={filter} onChange={(e) => { setFilter(e.target.value as Filter); setLimit(PAGE); }}>
@@ -127,7 +126,7 @@ export function MailPage() {
           </div>
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
-          {isLocal ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
+          {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
             : !rows.length ? !isPending && <Empty icon={<Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')} />
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
@@ -262,8 +261,10 @@ function Row({ r, on, marked, onOpen, onDrag, act }: { r: MessageSummary; on: bo
   const categories = boot.categories.filter((c) => r.categoryIds.includes(c.id));
   const status = r.ai?.status;
   return (
-    <div id={`m${r.id}`} role="option" aria-selected={on || marked} tabIndex={0} draggable onDragStart={onDrag} className={`row${on ? ' on' : ''}${marked ? ' marked' : ''}${r.threadUnread ? ' unread' : ''}`}
+    <div id={`m${r.id}`} role="option" aria-selected={on || marked} tabIndex={0} draggable onDragStart={onDrag} className={`row faced${on ? ' on' : ''}${marked ? ' marked' : ''}${r.threadUnread ? ' unread' : ''}`}
       onClick={onOpen} onKeyDown={(e: KeyEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(e); } }}>
+      <Avatar name={sent ? r.to[0]?.name ?? '' : r.from.name} address={sent ? r.to[0]?.address ?? '' : r.from.address} />
+      <div className="row-main">
       <div className="row-1"><span className="who">{who}{r.threadCount > 1 && <i>{r.threadCount}</i>}</span>
         {r.importance === 'high' && <AlertTriangle size={13} className="high" aria-label={t('Important')} />}{r.hasAttachments && <Paperclip size={13} aria-label={t('With attachment')} />}{r.flagged && <Flag size={13} className="flagged" aria-label={t('Flagged')} />}
         <time>{r.snoozedUntil ? t('until {when}', { when: when(r.snoozedUntil) }) : when(r.date)}</time></div>
@@ -276,6 +277,7 @@ function Row({ r, on, marked, onOpen, onDrag, act }: { r: MessageSummary; on: bo
           {categories.map((c) => <span key={c.id} className="chip"><i className="swatch" style={{ background: c.color }} />{c.name}</span>)}
         </div>
       )}
+      </div>
       <div className="row-hover" onClick={(e) => e.stopPropagation()}>
         <IconButton label={t('Archive')} tabIndex={-1} onClick={() => void act([r], { type: 'archive' }, t('Archived'))}><Archive size={15} /></IconButton>
         <IconButton label={t('Delete')} tabIndex={-1} onClick={() => void act([r], { type: 'delete' }, t('Deleted'))}><Trash2 size={15} /></IconButton>

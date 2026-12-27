@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'کالعدم کریں',
   'Loading ChatLook …': 'ChatLook لوڈ ہو رہا ہے …',
   'Sections': 'حصے',
+  'Menu': 'مینو',
   'Update available': 'اپ ڈیٹ دستیاب ہے',
   'My calendar': 'میرا کیلنڈر',
   'New event': 'نیا ایونٹ',

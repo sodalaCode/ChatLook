@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'เลิกทำ',
   'Loading ChatLook …': 'กำลังโหลด ChatLook …',
   'Sections': 'ส่วนต่างๆ',
+  'Menu': 'เมนู',
   'Update available': 'มีอัปเดต',
   'My calendar': 'ปฏิทินของฉัน',
   'New event': 'กิจกรรมใหม่',

@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'Urungkan',
   'Loading ChatLook …': 'Memuat ChatLook …',
   'Sections': 'Bagian',
+  'Menu': 'Menu',
   'Update available': 'Pembaruan tersedia',
   'My calendar': 'Kalender saya',
   'New event': 'Acara baru',

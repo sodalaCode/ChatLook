@@ -12,12 +12,14 @@ export interface ShellState {
   trayHintShown: boolean;
   /** Copy of the setting in the server's database, needed before the server runs. */
   language: 'system' | Language;
+  /** Likewise a copy, so that the window opens in the right color. */
+  theme: 'system' | 'light' | 'dark';
 }
 
 /** Small settings of the desktop shell; everything else is in the server's database. */
 export class StateStore {
   readonly #path: string;
-  readonly value: ShellState = { closeToTray: true, trayHintShown: false, language: 'system' };
+  readonly value: ShellState = { closeToTray: true, trayHintShown: false, language: 'system', theme: 'system' };
 
   constructor(dataDir: string) {
     this.#path = join(dataDir, 'window.json');
@@ -28,6 +30,7 @@ export class StateStore {
       // first start or damaged: defaults
     }
     if (!isLanguage(this.value.language)) this.value.language = 'system';
+    if (!['light', 'dark'].includes(this.value.theme)) this.value.theme = 'system';
   }
 
   update(patch: Partial<ShellState>): void {

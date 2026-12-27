@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'Tendua',
   'Loading ChatLook …': 'Inapakia ChatLook …',
   'Sections': 'Sehemu',
+  'Menu': 'Menyu',
   'Update available': 'Sasisho linapatikana',
   'My calendar': 'Kalenda yangu',
   'New event': 'Tukio jipya',

@@ -1,10 +1,10 @@
-import { Building2, Download, Mail, MapPin, Phone, Plus, Upload, Users } from 'lucide-react';
+import { Building2, Download, Mail, MapPin, Phone, Plus, Search, Upload, Users } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Contact, ContactInput } from '../../shared/types.ts';
 import { api, emptyMail, refresh, useGet } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, Dialog, Empty, Field, IconButton, useUi } from './ui.tsx';
+import { Avatar, Button, Dialog, Empty, Field, IconButton, useUi } from './ui.tsx';
 
 const EMPTY: ContactInput = { accountId: null, name: '', email: '', phone: '', company: '', jobTitle: '', address: '', notes: '' };
 
@@ -33,17 +33,17 @@ export default function ContactsPage() {
           <a className="icon-btn" href="/api/contacts.vcf" download aria-label={t('Export as vCard')} title={t('Export as vCard')}><Download size={17} /></a>
           <input ref={file} type="file" accept=".vcf,text/vcard" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const r = await ui.attempt(f.text().then((vcf) => api<{ imported: number }>('POST', '/contacts/import', { vcf }))); if (r) ui.toast(t('Contacts imported: {n}', { n: r.imported })); }} />
         </header>
-        <div className="search"><label><input type="search" placeholder={t('Search contacts')} aria-label={t('Search contacts')} value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
+        <div className="search"><label><Search size={16} /><input type="search" placeholder={t('Search contacts')} aria-label={t('Search contacts')} value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
         <div className="list">{list.map((x) => {
           const l = (x.name || x.email)[0]?.toUpperCase() ?? '', head = l !== letter && <div className="day">{l}</div>;
           letter = l;
-          return <div key={x.id}>{head}<button type="button" className={`row${x.id === open ? ' on' : ''}`} onClick={() => setOpen(x.id)}><div className="row-1"><span className="who">{x.name || x.email}</span></div><div className="row-3">{x.company || x.email}</div></button></div>;
+          return <div key={x.id}>{head}<button type="button" className={`row faced${x.id === open ? ' on' : ''}`} onClick={() => setOpen(x.id)}><Avatar name={x.name} address={x.email} /><div className="row-main"><div className="row-1"><span className="who">{x.name || x.email}</span></div><div className="row-3">{x.company || x.email}</div></div></button></div>;
         })}{!list.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No contacts yet')} />}</div>
       </section>
       <section className="read-pane">{c ? (
         <article className="card-view">
           <span className="only-small"><Button onClick={() => setOpen(null)}>{t('Back')}</Button></span>
-          <h1>{c.name || c.email}</h1>{(c.jobTitle || c.company) && <p className="soft">{[c.jobTitle, c.company].filter(Boolean).join(', ')}</p>}
+          <header className="card-head"><Avatar name={c.name} address={c.email} /><div><h1>{c.name || c.email}</h1>{(c.jobTitle || c.company) && <p className="soft">{[c.jobTitle, c.company].filter(Boolean).join(', ')}</p>}</div></header>
           <div className="buttons">
             {c.email && <Button kind="main" icon={<Mail size={16} />} onClick={() => { const a = boot.accounts[0]!; go('mail'); compose({ ...emptyMail(a.id, a.signature), to: [{ name: c.name, address: c.email }] }); }}>{t('Write email')}</Button>}
             <Button onClick={() => setEdit(c)}>{t('Edit')}</Button>

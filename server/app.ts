@@ -36,6 +36,8 @@ export interface StartOptions {
   languages?: string[];
   /** Called at the start and whenever the language setting changes. */
   onLanguage?: (wanted: Settings['language']) => void;
+  /** Likewise for light and dark. */
+  onTheme?: (wanted: Settings['theme']) => void;
   /** Additional page address allowed to call the API (Vite during development). */
   devOrigin?: string;
   updates?: UpdateOptions;
@@ -62,6 +64,8 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     opts.onLanguage?.(wanted);
   };
   await applyLanguage();
+  const applyTheme = () => opts.onTheme?.(settings.get().theme);
+  applyTheme();
   const store = new MailStore(db);
   const mail = new MailService(db, box, settings, bus, store);
   const outbox = new Outbox(db, mail, bus);
@@ -121,7 +125,7 @@ export async function startServer(opts: StartOptions): Promise<{ url: string; po
     console.error(e);
     return reply.code(500).send({ error: t('Unexpected error. The log has the details.') });
   });
-  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, updater, applyLanguage, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
+  registerRoutes(app, { db, bus, settings, mail, outbox, calendar, pim, knowledge, ai, claude, automation, updater, applyLanguage, applyTheme, demo: !!opts.demo, version: VERSION, port: () => port, openExternal });
   if (existsSync(opts.webDir)) {
     await app.register(fastifyStatic, {
       root: opts.webDir, cacheControl: false,

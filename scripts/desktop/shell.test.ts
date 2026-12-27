@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parseFlags, portableDataDir } from '../../electron/paths.ts';
 import { chromiumLocale, spellCheckerLanguages } from '../../electron/language.ts';
+import { FRAME, frameOptions } from '../../electron/frame.ts';
 import { assetName, programFile, removeOldProgram, replaceProgram, whyBlocked } from '../../electron/update.ts';
 import { KEY_FILE, KeyUnreadableError, loadSecretKey, recordedBackend, replaceSecretKey, type KeyVault } from '../../electron/secret-key.ts';
 import { setLanguage } from '../../shared/i18n.ts';
@@ -21,6 +22,18 @@ const vault = (user = 7, available = true, backend = 'gnome_libsecret'): KeyVaul
     return { result: data.subarray(1).toString(), shouldReEncrypt: false };
   },
   getSelectedStorageBackend: () => backend,
+});
+
+test('Window buttons stand on the color of the title bar', () => {
+  const css = readFileSync(join(import.meta.dirname, '../../web/src/styles.css'), 'utf8');
+  const color = (name: string) => new RegExp(`--${name}: light-dark\\((#\\w+), (#\\w+)\\)`).exec(css)!.slice(1);
+  assert.deepEqual([FRAME.light.color, FRAME.dark.color], color('desk'));
+  assert.deepEqual([FRAME.light.symbolColor, FRAME.dark.symbolColor], color('ink'));
+  // The buttons are always those of the system.
+  for (const platform of ['win32', 'darwin', 'linux'] as const) {
+    const { titleBarStyle, titleBarOverlay, frame } = frameOptions(platform, true);
+    assert.deepEqual([titleBarStyle, !!titleBarOverlay, frame], ['hidden', true, undefined], platform);
+  }
 });
 
 test('Key stays the same across restarts and is not stored in plain text', async () => {

@@ -72,6 +72,7 @@ const texts: Dictionary = {
   'Undo': 'Urungake',
   'Loading ChatLook …': 'Ngemot ChatLook …',
   'Sections': 'Bagean',
+  'Menu': 'Menu',
   'Update available': 'Ana nganyari',
   'My calendar': 'Kalenderku',
   'New event': 'Acara anyar',
