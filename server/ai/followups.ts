@@ -19,7 +19,11 @@ function morning(at: number): number {
   return d.getTime();
 }
 export const remindAt = (days: number) => morning(Date.now() + days * DAY);
-const dayOf = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T09:00:00`)) ? new Date(`${s}T09:00:00`).getTime() : null);
+/** Nine in the morning of that day. If that is over when the message is sent, late in the afternoon, or else the next morning. */
+export function dayOf(s: string, sent: number): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T09:00:00`))) return null;
+  return [`${s}T09:00:00`, `${s}T17:00:00`].map((x) => new Date(x).getTime()).find((x) => x > sent + 3_600_000) ?? morning(sent + DAY);
+}
 
 /** Keeps an eye on what is still open after sending: answers the user waits for, and things they promised. */
 export class FollowUps {
@@ -85,7 +89,7 @@ export class FollowUps {
     const { value } = await this.#ai.run({ purpose: 'triage', system: sentSystem(), user: fence()('Message', describe(m, 8_000)), schema: sentSchema, validate: sentShape });
     if (this.#stopped || !this.#mail.store.row(id)) return;
     const about = { accountId: m.account_id as number, rfcId: m.message_id as string, person: people(m), subject: m.subject as string, sentAt: m.date as number };
-    if (value.waitingFor.trim()) this.add(about, 'waiting', value.waitingFor.trim(), dayOf(value.replyBy) ?? morning(m.date + DEFAULT_DAYS * DAY));
-    if (value.promise.trim()) this.add(about, 'promise', value.promise.trim(), dayOf(value.promiseBy));
+    if (value.waitingFor.trim()) this.add(about, 'waiting', value.waitingFor.trim(), dayOf(value.replyBy, m.date) ?? morning(m.date + DEFAULT_DAYS * DAY));
+    if (value.promise.trim()) this.add(about, 'promise', value.promise.trim(), dayOf(value.promiseBy, m.date));
   }
 }

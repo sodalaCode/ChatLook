@@ -78,7 +78,12 @@ test('ChatGPT: unsupported features are left out, a limit pauses instead of fail
     await t.api('POST', `/messages/${t.mail.id}/ai`, { instruction: 'Once more' });
     const reason = await until('pause', async () => (await t.api('GET', '/ai/status')).pauseReason);
     assert.match(reason, /usage limit/);
-    assert.equal((await t.api('GET', `/messages/${t.mail.id}`)).ai.status, 'queued');
+    // The draft stays usable while a wish cannot be fulfilled; what has no draft yet waits.
+    const { ai } = await t.api('GET', `/messages/${t.mail.id}`);
+    assert.deepEqual([ai.status, ai.draft, ai.error], ['ready', draft.reply, reason]);
+    const other = (await t.api('GET', '/messages?view=inbox')).find((m: any) => m.id !== t.mail.id);
+    await t.api('POST', `/messages/${other.id}/ai`, { instruction: null });
+    assert.equal((await t.api('GET', `/messages/${other.id}`)).ai.status, 'queued');
   } finally { await t.stop(); }
 });
 

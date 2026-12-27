@@ -125,7 +125,7 @@ export class Outbox {
     const source = p.relatedMessageId && p.mode !== 'forward' && p.mode !== 'new' ? this.#mail.store.row(p.relatedMessageId) : undefined;
     if (source) {
       this.#db.run('UPDATE messages SET answered = 1 WHERE id = ?', source.id);
-      this.#db.run(`UPDATE ai SET status = 'discarded' WHERE message_id = ? AND status IN ('ready', 'queued')`, source.id);
+      this.#db.run(`UPDATE ai SET status = 'discarded' WHERE message_id = ? AND status IN ('ready', 'queued', 'triaging', 'drafting')`, source.id);
       await this.#mail.provider(p.accountId).setFlags(this.#mail.store.folderRow(source.folder_id)!.remote_id, [source.remote_id], { answered: true }).catch(() => {});
     }
     this.onDelivered(p, mail);

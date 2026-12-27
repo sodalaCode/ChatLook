@@ -108,9 +108,12 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
   const askAi = async () => {
     if (!editor || !ai.prompt.trim()) return;
     setAi({ ...ai, busy: true, note: '' });
-    const signature = splitSignature(editor.getHTML(), account).signature || (p.mode === 'new' ? account.signature : replySignature(account));
-    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc].map((a) => a.address) }));
-    if (r) { editor.commands.setContent(textToHtml(r.reply) + signature, { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: r.openQuestions.length ? t('Still open: {questions}', { questions: r.openQuestions.join(' ') }) : t('Inserted. Ctrl+Z brings back the previous text.') }); }
+    const before = editor.getHTML(), signature = splitSignature(before, account).signature || (p.mode === 'new' ? account.signature : replySignature(account));
+    const r = await ui.attempt(api<{ reply: string; openQuestions: string[] }>('POST', '/ai/compose', { accountId: p.accountId, prompt: ai.prompt.trim(), current: editor.getText({ blockSeparator: '\n' }).trim(), relatedMessageId: p.relatedMessageId, recipients: [...p.to, ...p.cc, ...p.bcc].map((a) => a.address), encrypt: !!p.encrypt }));
+    if (editor.isDestroyed) return;
+    // What was written in the meantime stays, below the text of the AI.
+    const now = editor.getHTML(), kept = now !== before;
+    if (r) { editor.commands.setContent(textToHtml(r.reply) + (kept ? now : signature), { emitUpdate: true }); setAi({ open: true, prompt: '', busy: false, note: kept ? t('Inserted above, because you have gone on writing.') : r.openQuestions.length ? t('Still open: {questions}', { questions: r.openQuestions.join(' ') }) : t('Inserted. Ctrl+Z brings back the previous text.') }); }
     else setAi((x) => ({ ...x, busy: false }));
   };
   const forwarded = source?.attachments.filter((a) => p.forwardAttachmentIds.includes(a.id)) ?? [];

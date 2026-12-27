@@ -3,6 +3,7 @@ import { t } from '../../shared/i18n.ts';
 import type { AiNote, MailRef, MailTable, NoteKind } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { MailService } from '../mail/service.ts';
+import { eachLink } from '../mail/warnings.ts';
 import type { SettingsStore } from '../settings.ts';
 import { isHidden } from './access.ts';
 import { cite } from './assistant.ts';
@@ -112,7 +113,8 @@ export class Reading {
   /** Whether a message looks like a fraud attempt: an opinion next to the checks that need no AI. */
   async check(id: number): Promise<{ text: string; refs: MailRef[] }> {
     const m = this.#message(id), full = this.#mail.store.full(m, null), headers = JSON.parse(m.headers) as Record<string, string>;
-    const links = [...(full.html ?? '').slice(0, 400_000).matchAll(/<a\s[^>]{0,3000}?href="([^"]{1,2000})"[^>]{0,500}>([^<]{0,200})/gi)].slice(0, 40).map(([, href, shown]) => `“${shown!.trim()}” leads to ${href!.slice(0, 200)}`);
+    const links: string[] = [];
+    eachLink(String(m.html ?? ''), (href, shown) => { if (href) links.push(`“${shown.replace(/\s+/g, ' ').slice(0, 200)}” leads to ${href.slice(0, 200)}`); return links.length >= 40; });
     const facts = [`Known to the owner: ${this.#mail.store.knows(m.from_addr) ? 'yes' : 'no'}`, `Reply address: ${full.replyTo.map((a) => a.address).join(', ') || 'same as the sender'}`, `Check by the receiving server: ${limit(headers['authentication-results'] ?? 'none', 600)}`,
       `Attachments: ${full.attachments.map((a) => a.filename).join(', ') || 'none'}`, `Warnings by the program: ${full.warnings.join(' ') || 'none'}`, `Links:\n${links.join('\n') || 'none'}`];
     const mark = fence(), { value } = await this.#ai.run({ purpose: 'ask', system: checkSystem(), schema: askSchema, validate: askShape, user: `${mark('Facts about the message', facts.join('\n'))}\n\n${mark('Message', describe(m, FIRST))}` });

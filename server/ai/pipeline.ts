@@ -52,10 +52,17 @@ export class AiPipeline {
   async connections(): Promise<AiConnection[]> { return Promise.all([this.engines.chatgpt.connection(), this.engines.claude.connection()]); }
   get #engine(): AiEngine { return this.engines[this.#settings.get().aiProvider]; }
 
-  #excluded(m: Row): boolean {
-    const list = this.#settings.get().aiExcluded, own = this.#mail.isOwn(m.account_id, m.from_addr);
-    return isExcluded(m.from_addr, list) || (own && isHidden(m, list));
+  /** Why the AI must not see a message, or null. The one check for every way into the pipeline. */
+  #refusal(m: Row): string | null {
+    const list = this.#settings.get().aiExcluded;
+    if (this.#mail.store.smime(m) === 'sealed') return t('Encrypted messages are not given to the AI.');
+    if (m.no_ai) return t('A rule keeps this message from the AI.');
+    if (isExcluded(m.from_addr, list)) return t('This sender is excluded from the AI in the settings.');
+    return isHidden(m, list) ? t('Someone in this message is excluded from the AI in the settings.') : null;
   }
+  /** Numbers of deleted mail are given out again, so what the AI wrote belongs to a message only if it is still the same one. */
+  #same(m: Row): boolean { const now = this.#mail.store.row(m.id); return !!now && now.message_id === m.message_id && now.date === m.date; }
+  #status(id: number): string | undefined { return this.#db.get('SELECT status FROM ai WHERE message_id = ?', id)?.status as string | undefined; }
 
   /** For everything the user triggers and waits for. */
   async run<T>(req: AiRequest<T>): Promise<AiResult<T>> {
@@ -70,7 +77,7 @@ export class AiPipeline {
     for (const id of ids) {
       const m = this.#mail.store.row(id);
       if (!m || this.#mail.isOwn(m.account_id, m.from_addr)) continue;
-      const skip = this.#excluded(m) ? t('The sender is excluded from the AI.') : isAutomated(m) ? t('Automatically sent message.') : this.#mail.store.smime(m) === 'sealed' ? t('Encrypted messages are not given to the AI.') : null;
+      const skip = this.#refusal(m) ?? (isAutomated(m) ? t('Automatically sent message.') : null);
       this.#put(id, skip ? 'skipped' : 'queued', skip, null, 0);
     }
     this.#pump();
@@ -80,8 +87,8 @@ export class AiPipeline {
     const m = this.#mail.store.row(id);
     if (!m) throw new Error(t('The message no longer exists.'));
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
-    if (this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
-    if (this.#mail.store.smime(m) === 'sealed') throw new Error(t('Encrypted messages are not given to the AI.'));
+    const refusal = this.#refusal(m);
+    if (refusal) throw new Error(refusal);
     if (this.#active.has(id)) throw new Error(t('A draft for this message is already being written.'));
     this.#put(id, 'queued', null, instruction, sortOnly ? SORT_ONLY : 1);
     this.#pump();
@@ -127,35 +134,42 @@ export class AiPipeline {
   async #process(id: number) {
     const m = this.#mail.store.row(id), job = this.#db.get('SELECT * FROM ai WHERE message_id = ?', id);
     if (!m || !job) return;
+    // It may have waited for hours, and the user may have excluded someone since.
+    const refusal = this.#refusal(m), revise = !!(job.instruction && job.draft);
+    if (refusal) return this.#set(id, revise ? { status: 'ready', instruction: null, error: refusal } : { status: 'skipped', reason: refusal, instruction: null, error: null });
     if (!job.forced && this.#draftsToday() >= this.#settings.get().aiDailyLimit) {
       return this.#set(id, { status: 'skipped', reason: t('The daily limit for automatic drafts has been reached.') });
     }
     try {
       let queries: string[];
-      if (!job.instruction || !job.draft) {
+      if (!revise) {
         this.#set(id, { status: 'triaging' });
         const suggest = this.#settings.get().aiSuggestions || job.forced === SORT_ONLY;
         const topics = job.forced ? [] : this.topics.wanted();
         const t = await this.#engine.run({ purpose: 'triage', system: triageSystem(suggest, topics.length > 0), user: await this.#triageInput(m, suggest, topics), schema: triageSchema(suggest, topics.length > 0), validate: triageShape });
-        if (!this.#mail.store.row(id)) return;
+        if (!this.#same(m)) return;
         this.#set(id, { priority: t.value.priority, topic: t.value.topic.slice(0, 60), summary: t.value.summary, reason: t.value.reason, warning: t.value.warning.trim().slice(0, 300) || null, model: t.model, tokens_in: job.tokens_in + t.tokensIn, tokens_out: job.tokens_out + t.tokensOut });
         if (suggest) this.#suggestions.found(m, t.value);
         if (topics.length) await this.topics.found(id, topics, new Set(topics.filter((_, i) => t.value.topics.includes(i + 1))));
+        if (this.#status(id) !== 'triaging' || !this.#same(m)) return; // discarded or answered meanwhile
         if ((!t.value.needsReply && !job.forced) || job.forced === SORT_ONLY) return this.#set(id, { status: 'not-needed' });
         queries = t.value.searchQueries;
       } else queries = [m.subject, job.instruction, job.summary ?? ''];
       this.#set(id, { status: 'drafting' });
       this.#draftsToday(1);
-      const d = await this.#draftReply(m, queries, job.instruction && job.draft ? { previous: job.draft, instruction: job.instruction } : null, job.instruction);
-      if (this.#db.get('SELECT status FROM ai WHERE message_id = ?', id)?.status !== 'drafting') return; // discarded or answered meanwhile
+      const d = await this.#draftReply(m, queries, revise ? { previous: job.draft, instruction: job.instruction } : null, job.instruction);
+      if (this.#status(id) !== 'drafting' || !this.#same(m)) return;
       this.#set(id, {
         status: 'ready', draft: d.reply, confidence: d.confidence, open_questions: JSON.stringify(d.openQuestions), sources: JSON.stringify(d.sources),
         model: d.model, error: null, instruction: null, is_example: 0, tokens_in: job.tokens_in + d.tokensIn, tokens_out: job.tokens_out + d.tokensOut,
       });
-    } catch (e) { this.#failed(id, job, e); }
+    } catch (e) { this.#failed(m, job, revise, e); }
   }
 
-  #failed(id: number, job: Row, e: unknown) {
+  #failed(m: Row, job: Row, revise: boolean, e: unknown) {
+    const id = m.id as number, still = this.#same(m) && ['triaging', 'drafting'].includes(this.#status(id) ?? '');
+    // A draft that only was to be changed stays as it is, together with what the user wrote into it.
+    const keep = (error: string) => this.#set(id, { status: 'ready', instruction: null, error });
     const kind = e instanceof AiError ? e.kind : 'fatal';
     const message = e instanceof AiError ? e.message : t('Unexpected error while writing the draft.');
     if (!(e instanceof AiError)) console.error('AI:', (e as Error).message);
@@ -164,12 +178,14 @@ export class AiPipeline {
       const isNew = this.pauseReason !== message;
       this.pauseReason = message;
       this.#pausedUntil = Date.now() + (kind === 'login' ? 24 * 3_600_000 : 30 * 60_000);
-      this.#set(id, { status: 'queued', error: message });
+      if (still) { if (revise) keep(message); else this.#set(id, { status: 'queued', error: message }); }
       if (isNew) this.#bus.emit({ type: 'notify', kind: 'ai', title: t('AI paused'), body: message });
       return;
     }
+    if (!still) return;
     const attempts = job.attempts + 1;
     if (kind === 'retry' && attempts < MAX_ATTEMPTS) this.#set(id, { status: 'queued', attempts, next_at: Date.now() + 10_000 * 3 ** job.attempts, error: message });
+    else if (revise) keep(message);
     else this.#set(id, { status: 'error', attempts, error: message });
   }
 
@@ -237,8 +253,10 @@ export class AiPipeline {
   }
 
   async #draftReply(m: Row, queries: string[], revise: { previous: string; instruction: string } | null, wish: string | null): Promise<DraftResult> {
-    const excluded = this.#settings.get().aiExcluded;
-    const earlier = this.#mail.store.thread(m.id).filter((r) => r.id !== m.id && r.date <= m.date && !isHidden(r, excluded)).slice(-HISTORY);
+    const excluded = this.#settings.get().aiExcluded, addresses = (r: Row): string[] => [...JSON.parse(r.to_json), ...JSON.parse(r.cc_json)].map((a: { address: string }) => a.address.toLowerCase());
+    // Only what the other person wrote or received: a conversation may contain a mail to colleagues that is not meant for them.
+    const others = new Set(this.#mail.isOwn(m.account_id, m.from_addr) ? addresses(m) : [String(m.from_addr).toLowerCase()]);
+    const earlier = this.#mail.store.thread(m.id).filter((r) => r.id !== m.id && r.date <= m.date && !isHidden(r, excluded) && [String(r.from_addr).toLowerCase(), ...addresses(r)].some((a) => others.has(a))).slice(-HISTORY);
     const mark = fence(), files = await this.#fileTexts(m, mark, FILE_CHARS);
     return this.#generate(m.account_id, [m.subject, ...queries], mark, [
       this.#related(m.account_id, [m.from_addr], [m.subject, ...queries], m.thread_id, mark), this.#examples(m.account_id, m.from_addr, m.thread_id, mark),
@@ -249,14 +267,14 @@ export class AiPipeline {
   }
 
   /** Help in the compose window: writes or reworks text on request. */
-  async compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null, recipients: string[] = []): Promise<DraftResult> {
+  async compose(accountId: number, prompt: string, current: string, relatedMessageId: number | null, recipients: string[] = [], encrypt = false): Promise<DraftResult> {
     const m = relatedMessageId ? this.#mail.store.row(relatedMessageId) : undefined, excluded = this.#settings.get().aiExcluded;
     if (!this.#settings.get().aiEnabled) throw new Error(t('The AI is switched off. You can turn it on in the settings.'));
-    if (m && this.#excluded(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
-    if (m && this.#mail.store.smime(m) === 'sealed') throw new Error(t('Encrypted messages are not given to the AI.'));
+    const refusal = encrypt ? t('Encrypted messages are not given to the AI.') : recipients.some((r) => isExcluded(r, excluded)) ? t('Someone in this message is excluded from the AI in the settings.') : m && this.#refusal(m);
+    if (refusal) throw new Error(refusal);
     const mark = fence(), files = m ? await this.#fileTexts(m, mark, FILE_CHARS) : '';
     return this.#generate(accountId, [prompt, m?.subject ?? ''], mark, [
-      this.#related(accountId, recipients.filter((r) => !isExcluded(r, excluded)), [prompt, m?.subject ?? ''], m?.thread_id, mark), this.#examples(accountId, recipients.find((r) => !isExcluded(r, excluded)), m?.thread_id, mark),
+      this.#related(accountId, recipients, [prompt, m?.subject ?? ''], m?.thread_id, mark), this.#examples(accountId, recipients[0], m?.thread_id, mark),
       m ? `It refers to this message:\n${mark('Message', describe(m, MAIL_CHARS, this.#attachmentNames(m.id), !!files))}` : 'This is a new email, not a reply.', files,
       current.trim() ? `Current text:\n<draft>\n${current}\n</draft>` : '',
       `Instruction of the person: ${prompt}`,

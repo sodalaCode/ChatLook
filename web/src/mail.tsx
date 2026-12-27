@@ -12,7 +12,7 @@ import { Digest } from './notes.tsx';
 import { FolderItems, MoreItems, OrganizeDialogs, SearchDialog, offerRule, StepItems, TopSenders, useSteps, useWish, type Asked } from './organize.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Bones, Button, Dialog, Empty, Failed, IconButton, Marked, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, dragCard, Empty, Failed, IconButton, Marked, Menu, Slide, useUi } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'pin' | 'unpin' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number } | { type: 'due'; day: string | null };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { q: string } | { local: 'drafts' | 'outbox' };
@@ -145,7 +145,7 @@ export function MailPage() {
     : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : 'q' in place ? boot.searches.find((s) => s.query === place.q)?.name ?? t('Search results') : place.local === 'drafts' ? t('Drafts') : t('Outbox');
   const EmptyIcon = search ? Search : 'view' in place ? { inbox: Inbox, ai: PenLine, flagged: Flag, snoozed: Clock }[place.view] : 'folderId' in place ? ROLE_ICONS[boot.folders.find((f) => f.id === place.folderId)?.role ?? 'none'] : 'categoryId' in place ? Tag : Inbox;
   // The rows only get what stays the same between two drawings; otherwise every key press would draw all of them again.
-  const onRow = { act, drag: (r: MessageSummary, e: DragEvent) => e.dataTransfer.setData('application/x-chatlook', JSON.stringify(marked.has(r.id) ? [...marked] : [r.id])),
+  const onRow = { act, drag: (r: MessageSummary, e: DragEvent) => { const ids = marked.has(r.id) ? [...marked] : [r.id]; e.dataTransfer.setData('application/x-chatlook', JSON.stringify(ids)); dragCard(e, r.subject || t('(No subject)'), ids.length); },
     open: (r: MessageSummary, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
       if (e.ctrlKey || e.metaKey) {
         const n = new Set(marked.size ? marked : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id);
@@ -198,6 +198,7 @@ export function MailPage() {
                   </div>
                 );
               })}
+          <Slide of={JSON.stringify([place, search, filter, part, sort, limit])} count={rows.length} />
           {rows.length >= limit && limit < MOST && <More key={limit} onMore={() => setLimit(Math.min(limit * 2, MOST))} />}
           {!!search && rows.length > 0 && rows.length < limit && <div className="more-hint"><ServerSearch key={search} q={search} /></div>}
           {rows.length >= MOST && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
