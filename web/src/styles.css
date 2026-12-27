@@ -671,3 +671,5 @@ form.seek input:not(:disabled, [hidden]) { padding: 6px 0; background: none; box
 .alone .reader-head > .only-small:first-child { display: none; } .group small { text-wrap: pretty; }
 .together > span:first-child { width: auto; white-space: nowrap; } .together .buttons { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 0; } .together .btn { padding: 4px 11px; font-weight: 500; }
 :is(.settings, .with-icon) textarea { field-sizing: content; min-height: 60px; max-height: 40vh; resize: none; } .page section.group { gap: 0; }
+.sheet-text table { width: 100%; } .sheet-text td { max-width: 320px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+a.btn { text-decoration: none; }

@@ -5,6 +5,8 @@ import type { MailService } from '../mail/service.ts';
 import { extractText, SUPPORTED } from './knowledge.ts';
 
 const MAX_BYTES = 20 * 1024 * 1024, MAX_CHARS = 400_000;
+/** Enough for that many characters, with all that office programs write around them. More would only hold up everything else. */
+const LOOK = 8 * 1024 * 1024;
 const BY_TYPE: Record<string, string> = {
   'application/pdf': '.pdf', 'text/plain': '.txt', 'text/csv': '.csv', 'text/html': '.html', 'message/rfc822': '.eml',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
@@ -29,7 +31,7 @@ export class AttachmentReader {
     else if (a.size > MAX_BYTES) error = 'The file is too large to be read.';
     else {
       const { content } = await this.#mail.attachment(id); // a failed connection is not remembered
-      try { text = (await extractText(`x${ext}`, content)).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_CHARS); } catch { error = 'The file could not be read.'; }
+      try { text = (await extractText(`x${ext}`, content, LOOK)).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_CHARS); } catch { error = 'The file could not be read.'; }
       if (!text && !error) error = 'The file contains no text; it is probably a scan.';
     }
     if (this.#db.get('SELECT 1 FROM attachments WHERE id = ?', id)) this.#db.run('INSERT OR REPLACE INTO attachment_texts VALUES (?, ?, ?)', id, text, error);

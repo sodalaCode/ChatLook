@@ -54,6 +54,7 @@ const digestSystem = () => `You give the owner of a mailbox an overview of newsl
 ${RULES}`;
 
 /** Reads for the user what is already in the mailbox: only when they ask for it, and only what the AI may see. */
+const PREVIEW = 200_000;
 export class Reading {
   #db: Db; #mail: MailService; #settings: SettingsStore; #ai: AiPipeline; #files: AttachmentReader; #mailbox: Mailbox;
   constructor(db: Db, mail: MailService, settings: SettingsStore, ai: AiPipeline, files: AttachmentReader, mailbox: Mailbox) {
@@ -134,6 +135,15 @@ export class Reading {
     return this.#save(`m${id}`, 'translation', value.answer.trim());
   }
 
+  /** The text of a file to look into, read on this computer and without the AI. */
+  async preview(attachmentId: number): Promise<{ text: string; more: boolean }> {
+    const m = this.#db.get('SELECT m.* FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.id = ?', attachmentId);
+    if (!m) throw new Error(t('The attachment no longer exists.'));
+    // Text that is read is kept in the database, which nobody expects of encrypted messages.
+    const { text } = this.#mail.store.smime(m) === 'sealed' ? { text: '' } : await this.#files.read(attachmentId);
+    if (!text) throw new Error(t('No text could be read from this file.'));
+    return { text: text.slice(0, PREVIEW), more: text.length > PREVIEW };
+  }
   async file(attachmentId: number): Promise<AiNote> {
     const a = this.#db.get('SELECT message_id, filename FROM attachments WHERE id = ?', attachmentId);
     if (!a) throw new Error(t('The attachment no longer exists.'));

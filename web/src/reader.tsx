@@ -7,7 +7,7 @@ import { useApp } from './app.tsx';
 import { Find } from './find.tsx';
 import { darken, replaceBlocked } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
-import { askAbout, FileNotes, FileSummary, Notes } from './notes.tsx';
+import { askAbout, FileNotes, FileSummary, Notes, READABLE } from './notes.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx';
@@ -16,6 +16,7 @@ import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx
 const ProposeTime = lazy(() => import('./propose.tsx').then((m) => ({ default: m.ProposeTime })));
 const PersonDialog = lazy(() => import('./contacts.tsx').then((m) => ({ default: m.PersonDialog })));
 const AttachedDialog = lazy(() => import('./attached.tsx'));
+const TextDialog = lazy(() => import('./attached.tsx').then((m) => ({ default: m.TextDialog })));
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
@@ -87,14 +88,14 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
 
 export function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: boolean; single: boolean; onToggle: () => void }) {
   const { boot } = useApp();
-  const [details, setDetails] = useState(false), [person, setPerson] = useState(false), [mail, setMail] = useState<AttachmentInfo | null>(null);
+  const [details, setDetails] = useState(false), [person, setPerson] = useState(false), [mail, setMail] = useState<AttachmentInfo | null>(null), [look, setLook] = useState<AttachmentInfo | null>(null);
   const files = m.attachments.filter((a) => (!a.inline || !m.html) && !(m.smime && SIGNATURE_FILE.test(a.filename)));
   const body = m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>;
   const all = files.length > 1 && m.smime !== 'sealed';
   const fileList = files.length > 0 && <ul className="files">{files.map((a) => {
     const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
     if (m.smime !== 'sealed' && (/^message\/rfc822$/i.test(a.contentType) || /\.eml$/i.test(a.filename))) return <li key={a.id}><Mail size={14} /><button type="button" onClick={() => setMail(a)}>{a.filename}</button><span className="soft">{size(a.size)}</span><a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a></li>;
-    return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}{m.smime !== 'sealed' && <FileSummary file={a} />}</li>;
+    return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}{m.smime !== 'sealed' && !viewable && READABLE.test(a.filename) && <button type="button" className="save" onClick={() => setLook(a)}>{t('View')}</button>}{m.smime !== 'sealed' && <FileSummary file={a} />}</li>;
   })}{all && <li><a className="save" href={`/api/messages/${m.id}/attachments.zip`} download>{t('Save all')}</a></li>}</ul>;
   if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><Avatar {...m.from} /><b>{nameOf(m.from)}</b><span dir="auto">{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
@@ -111,6 +112,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
         {!single && <IconButton label={t('Collapse')} onClick={onToggle}><ChevronUp size={16} /></IconButton>}
       </header>
       {person && <Suspense><PersonDialog person={m.from} onClose={() => setPerson(false)} /></Suspense>}
+      {look && <Suspense><TextDialog file={look} onClose={() => setLook(null)} /></Suspense>}
       {mail && <Suspense><AttachedDialog file={mail} onClose={() => setMail(null)} /></Suspense>}
       {m.warnings.length > 0 && <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('Be careful with this message')}</b><ul>{m.warnings.map((w) => <li key={w} dir="auto">{w}</li>)}</ul>{boot.settings.aiEnabled && m.smime !== 'sealed' && <button type="button" className="text-btn" onClick={() => askAbout(m.id, true)}><Sparkles size={14} />{t('Ask the AI for its opinion')}</button>}</div></div>}
       {m.invite && <Invite m={m} />}

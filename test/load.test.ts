@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ICAL from 'ical.js';
+import { strToU8, zipSync } from 'fflate';
+import { extractText } from '../server/ai/knowledge.ts';
 import { ahead, startTime } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
 import { ANSWERS, Db } from '../server/db.ts';
@@ -215,4 +217,13 @@ test('The number of a deleted message is never used again, and files keep theirs
   store.upsert(1, folder, mail('2', { attachments: [{ ...file, size: 10 }] })); assert.ok(files().length === 1 && files()[0]! > first!);
   db.run('DELETE FROM messages WHERE id = ?', last);
   assert.ok(store.upsert(1, folder, mail('3'))! > last);
+});
+
+test('Of files that others have sent, only as much is read as is needed', async () => {
+  const zip = (files: Record<string, string>) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, strToU8(xml)]))));
+  const p = '<w:p><w:r><w:t>word</w:t></w:r></w:p>', doc = zip({ 'word/document.xml': p.repeat(5_000), 'word/other.xml': p });
+  assert.equal((await extractText('a.docx', doc)).match(/word/g)!.length, 5_000);
+  assert.equal((await extractText('a.docx', doc, p.length * 100)).match(/word/g)!.length, 100);
+  const sheet = zip({ 'xl/sharedStrings.xml': '<si><t>Ann</t></si><si><t>Ben</t></si>', 'xl/worksheets/sheet1.xml': '<row><c t="s"><v>1</v></c><c t="s"><v>0</v></c><c><v>7</v></c></row><row><c t="s"><v>1</v></c><c t="s"><v>9</v></c></row>' });
+  for (const most of [undefined, 10_000]) assert.equal(await extractText('a.xlsx', sheet, most), 'Ben | Ann | 7\nBen | ');
 });
