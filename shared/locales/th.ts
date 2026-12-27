@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'มักรวมอยู่ด้วย',
   'Everyone gets a message of their own, but the text names {name}.': 'ทุกคนจะได้รับข้อความของตนเอง แต่ในเนื้อหามีชื่อ {name}',
   'The message you are quoting no longer exists.': 'ข้อความที่คุณกำลังอ้างอิงไม่มีอยู่แล้ว',
+  'Make pictures smaller': 'ย่อขนาดรูปภาพ',
 };
 export default texts;

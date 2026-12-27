@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Часто в получателях',
   'Everyone gets a message of their own, but the text names {name}.': 'Каждый получит отдельное письмо, но в тексте упоминается {name}.',
   'The message you are quoting no longer exists.': 'Письмо, которое вы цитируете, больше не существует.',
+  'Make pictures smaller': 'Уменьшить изображения',
 };
 export default texts;

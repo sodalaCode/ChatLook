@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Sering disertakan',
   'Everyone gets a message of their own, but the text names {name}.': 'Setiap orang menerima pesan masing-masing, tetapi teksnya menyebut {name}.',
   'The message you are quoting no longer exists.': 'Pesan yang Anda kutip sudah tidak ada.',
+  'Make pictures smaller': 'Perkecil gambar',
 };
 export default texts;

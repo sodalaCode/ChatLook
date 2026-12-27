@@ -9,7 +9,7 @@ import { AdviceMenu } from './advice.tsx';
 import { api, isoLocal, nameOf, openDraft, parseAddresses, readBase64, refresh, size, tell, textToHtml, useGet, validAddress, when } from './api.ts';
 import { Together } from './together.tsx';
 import { useApp } from './app.tsx';
-import { EXTENSIONS, insertPictures, isPicture, Toolbar } from './editor.tsx';
+import { EXTENSIONS, heavy, insertPictures, isPicture, smaller, Toolbar } from './editor.tsx';
 import { Mentions } from './mention.tsx';
 import { MessageView, REMIND } from './reader.tsx';
 import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
@@ -116,6 +116,14 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
     if (tooLarge([...latest.current.attachments, ...added], latest.current.html)) return ui.toast(t('Together, the attachments are larger than 25 MB. Most servers do not accept that.'), { error: true });
     change({}); setP((x) => ({ ...x, attachments: [...x.attachments, ...added] }));
   };
+  /** Pictures that would not become smaller are not offered again. */
+  const [kept, setKept] = useState<string[]>([]);
+  const shrink = async () => {
+    const made = await ui.attempt(Promise.all(latest.current.attachments.map(async (a) => [a, await smaller(a)] as const)));
+    if (!made) return;
+    const by = new Map(made);
+    setKept(made.map(([, b]) => b.contentBase64)); change({}); setP((x) => ({ ...x, attachments: x.attachments.map((a) => by.get(a) ?? a) }));
+  };
   place.current = (list, at) => { const [inside, beside] = [list.filter(isPicture), list.filter((f) => !isPicture(f))]; if (inside.length) void ui.attempt(insertPictures(editor!, inside, at)); if (beside.length) void attach(beside); };
 
   const submit = async (sendAt: number | null = null) => {
@@ -211,6 +219,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
       {(p.attachments.length > 0 || forwarded.length > 0) && <ul className="files">
         {forwarded.map((a) => <li key={`f${a.id}`}><Kind name={a.filename} /><b>{a.filename}</b><span className="soft">{size(a.size)}</span><IconButton label={t('Remove {name}', { name: a.filename })} onClick={() => change({ forwardAttachmentIds: p.forwardAttachmentIds.filter((x) => x !== a.id) })}><X size={13} /></IconButton></li>)}
         {p.attachments.map((a, i) => <li key={i}><Kind name={a.filename} /><b>{a.filename}</b><span className="soft">{size(a.contentBase64.length * 0.75)}</span><IconButton label={t('Remove {name}', { name: a.filename })} onClick={() => change({ attachments: p.attachments.filter((_, j) => j !== i) })}><X size={13} /></IconButton></li>)}
+        {p.attachments.some((a) => heavy(a) && !kept.includes(a.contentBase64)) && <li><button type="button" className="save" disabled={busy} onClick={() => void shrink()}>{t('Make pictures smaller')}</button></li>}
       </ul>}
       {ai.open && <form className="wishes" onSubmit={(e) => { e.preventDefault(); void askAi(); }}><Sparkles size={17} className={ai.busy ? 'thinking' : ''} />
         <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder={t('e.g. Ask politely to move the meeting to next week')} aria-label={t('Instruction for the AI')} />

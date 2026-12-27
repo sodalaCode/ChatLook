@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Madalas kasama',
   'Everyone gets a message of their own, but the text names {name}.': 'May sariling mensahe ang bawat isa, pero binabanggit sa text si {name}.',
   'The message you are quoting no longer exists.': 'Wala na ang mensaheng sinisipi mo.',
+  'Make pictures smaller': 'Paliitin ang mga larawan',
 };
 export default texts;

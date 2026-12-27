@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'Asring dilebokake',
   'Everyone gets a message of their own, but the text names {name}.': 'Saben wong nampa pesen dhewe-dhewe, nanging tekse nyebut {name}.',
   'The message you are quoting no longer exists.': 'Pesen sing sampeyan kutip wis ora ana.',
+  'Make pictures smaller': 'Cilikake gambar',
 };
 export default texts;

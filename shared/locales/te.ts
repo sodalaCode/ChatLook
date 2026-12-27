@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'తరచుగా చేర్చబడేవారు',
   'Everyone gets a message of their own, but the text names {name}.': 'ప్రతి ఒక్కరికీ వారి సొంత సందేశం వెళ్తుంది, కానీ టెక్స్ట్‌లో {name} పేరు ఉంది.',
   'The message you are quoting no longer exists.': 'మీరు ఉటంకిస్తున్న సందేశం ఇక లేదు.',
+  'Make pictures smaller': 'చిత్రాలను చిన్నవిగా చేయి',
 };
 export default texts;

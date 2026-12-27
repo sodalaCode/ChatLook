@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'اغلب همراه',
   'Everyone gets a message of their own, but the text names {name}.': 'هر کس پیامی جداگانه دریافت می‌کند، اما در متن نام {name} آمده است.',
   'The message you are quoting no longer exists.': 'پیامی که از آن نقل می‌کنید دیگر وجود ندارد.',
+  'Make pictures smaller': 'کوچک کردن تصویرها',
 };
 export default texts;

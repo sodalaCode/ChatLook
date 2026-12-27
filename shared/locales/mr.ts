@@ -1501,5 +1501,6 @@ const texts: Dictionary = {
   'Often included': 'अनेकदा समाविष्ट',
   'Everyone gets a message of their own, but the text names {name}.': 'प्रत्येकाला स्वतंत्र संदेश मिळतो, पण मजकुरात {name} यांचे नाव आहे.',
   'The message you are quoting no longer exists.': 'तुम्ही उद्धृत करत असलेला संदेश आता अस्तित्वात नाही.',
+  'Make pictures smaller': 'चित्रे लहान करा',
 };
 export default texts;
