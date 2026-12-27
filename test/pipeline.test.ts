@@ -144,3 +144,14 @@ test('the opinion on a suspicious message: real targets of the links, and quick 
     await assert.rejects(t.api('POST', url), /excluded/);
   } finally { await t.stop(); }
 });
+
+test('what matters to the user stands outside the message and only when something is written there', async () => {
+  const t = await setup();
+  const sent = async () => { const n = t.ai.requests.length; await t.api('POST', t.url, { instruction: null, sortOnly: true }); await until('the AI', async () => t.ai.requests.length > n); await t.settled(); return JSON.stringify(t.ai.requests[n]); };
+  try {
+    assert.doesNotMatch(await sent(), /What matters to the mailbox owner, in/);
+    await t.api('PATCH', '/settings', { aiImportant: 'Everything about the trade fair' });
+    const s = await sent(); assert.match(s, /in their own words: Everything about the trade fair/); assert.ok(s.indexOf('trade fair') < s.indexOf('<<'+ s.split('<<')[2]!.slice(0, 5)));
+    await assert.rejects(t.api('PATCH', '/settings', { aiImportant: 'x'.repeat(2_001) }));
+  } finally { await t.stop(); }
+});

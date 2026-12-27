@@ -31,8 +31,8 @@ test('Conversations, lists and counters do not read whole mails', () => {
   db.get = (sql, ...args) => { note(sql, args as never[]); return get(sql, ...args); };
   store.upsert(1, folder, mail('1'));
   store.upsert(1, folder, mail('2', { inReplyTo: '<1@x>', references: ['<1@x>'] }));
-  store.folders(); store.counts(); store.list({ folderId: folder });
-  const bad = plans.filter((p) => /^SCAN (messages|m)\b(?!.*USING)/.test(p) || /USING INDEX messages_\w+ \(account_id=\?\)$/.test(p) || /USING INDEX messages_list/.test(p));
+  store.folders(); store.counts(); store.list({ folderId: folder }); store.list({ folderId: folder, sort: 'important' });
+  const bad = plans.filter((p) => /^SCAN (messages|m)\b(?!.*USING)/.test(p) || /USING INDEX messages_\w+ \(account_id=\?\)$/.test(p) || /USING INDEX messages_lines/.test(p));
   assert.deepEqual(bad, []);
 });
 
@@ -41,7 +41,7 @@ test('Answers join their conversation in any order', () => {
   store.upsert(1, folder, mail('3', { inReplyTo: '<2@x>', references: [] }));
   store.upsert(1, folder, mail('1'));
   store.upsert(1, folder, mail('2', { inReplyTo: '<1@x>', references: ['<1@x>'] }));
-  const list = store.list({ folderId: folder });
+  const list = store.list({ folderId: folder }); store.list({ folderId: folder, sort: 'important' });
   assert.deepEqual(list.map((m) => [m.subject, m.threadCount, m.threadUnread]), [['3', 3, 3]]);
 });
 

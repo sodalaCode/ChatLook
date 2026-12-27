@@ -127,6 +127,8 @@ function Ai() {
         {s.aiEnabled && data?.pauseReason && <p className="notice">{t('Paused: {reason}', { reason: data.pauseReason })}</p>}
         {s.aiEnabled && active && active.state !== 'connected' && !data?.pauseReason && <p className="notice">{t('Not signed in to {provider} yet.', { provider: NAMES[s.aiProvider] })}</p>}
       </section>
+      <section><h2>{t('What matters to you')}</h2><div className="group">
+        <Field label={t('What the AI should mark as important')} hint={t('Applies to new messages. “Most important first” puts them at the top of the list.')}><Saved area={3} placeholder={t('e.g. Everything about the trade fair and from our three largest customers. Offers from suppliers can wait.')} value={s.aiImportant} onSave={(aiImportant) => void save({ aiImportant })} /></Field></div></section>
       <section className="providers">{(['chatgpt', 'claude'] as const).map((p) => <Provider key={p} id={p} c={data?.connections.find((c) => c.provider === p)} chosen={s.aiProvider === p} onChoose={() => void save({ aiProvider: p })} />)}</section>
       <section><h2>{t('How the AI writes')}</h2><div className="group">
         <Field label={t('About you')} hint={t('Role, company, responsibilities')}><Saved area={3} value={s.aiAboutMe} onSave={(aiAboutMe) => void save({ aiAboutMe })} /></Field>
