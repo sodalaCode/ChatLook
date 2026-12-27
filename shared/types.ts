@@ -138,6 +138,8 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
   /** sealed: the text is only readable after decrypting or unpacking. */
   smime: 'signed' | 'sealed' | null;
   /** New messages of this conversation go straight to the trash. */
+  /** An answer to it waits in the outbox. */
+  answering: { id: number; sendAt: number } | null;
   ignored: boolean;
   /** Which lists the sender is on. */
   senderLists: SenderList[];
@@ -372,6 +374,7 @@ export interface Settings {
   language: 'system' | Language;
   microsoftClientId: string; microsoftTenant: string;
   googleClientId: string; hasGoogleClientSecret: boolean;
+  markRead: 'now' | 'delay' | 'never'; // when an opened message counts as read
   conversations: boolean;          // one line per conversation instead of one per message
   focusedInbox: boolean;           // split the inbox into what matters and the rest
   showBirthdays: boolean;

@@ -7,7 +7,7 @@ import { toMbox } from '../shared/mbox.ts';
 import { mailPage } from './mail-page.ts';
 import { cleanHtml, textToHtml } from './mail/html.ts';
 import { attachmentFromMime } from './mail/mime.ts';
-import { REWRITE } from './ai/writing.ts';
+import { REWRITE, TEXT } from './ai/writing.ts';
 import { attachmentName, fileName } from './mail/names.ts';
 import type { AttachedMail, ComposePayload } from '../shared/types.ts';
 import type { Services } from './routes.ts';
@@ -48,6 +48,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.get('/api/messages/:id/notes', (req) => s.reading.notes(params.parse(req.params).id));
   app.post('/api/messages/:id/summary', (req) => s.reading.conversation(params.parse(req.params).id));
   app.post('/api/messages/:id/question', (req) => s.reading.question(params.parse(req.params).id, z.object({ question: line.pipe(z.string().trim().min(1)) }).parse(req.body).question));
+  app.post('/api/messages/:id/check', (req) => s.reading.check(params.parse(req.params).id));
   app.post('/api/messages/:id/translate', (req) => s.reading.translate(params.parse(req.params).id));
   app.get('/api/attachments/:id/summary', (req) => ({ note: s.reading.fileNote(params.parse(req.params).id) }));
   app.post('/api/attachments/:id/summary', (req) => s.reading.file(params.parse(req.params).id));
@@ -56,7 +57,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   app.post('/api/advice', (req) => s.writing.advice(composeShape.parse(req.body)));
   app.post('/api/subjects', async (req) => ({ subjects: await s.writing.subjects(composeShape.parse(req.body)) }));
   app.post('/api/rewrite', async (req) => {
-    const b = z.object({ payload: composeShape, text: z.string().trim().min(1).max(20_000), how: z.enum(Object.keys(REWRITE) as [keyof typeof REWRITE]).nullable(), language: z.string().max(60) }).parse(req.body);
+    const b = z.object({ payload: composeShape, text: z.string().trim().min(1).max(TEXT), how: z.enum(Object.keys(REWRITE) as [keyof typeof REWRITE]).nullable(), language: z.string().max(60) }).parse(req.body);
     return { text: await s.writing.rewrite(b.payload, b.text, b.how, b.language) };
   });
   app.post('/api/messages/:id/replies', async (req) => ({ replies: await s.writing.replies(params.parse(req.params).id) }));
@@ -91,7 +92,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
     const ids = s.db.all('SELECT id FROM messages WHERE folder_id = ? ORDER BY date', f.id).map((r) => r.id as number);
     async function* parts() {
       for (const m of ids) {
-        const row = mail.store.row(m), source = row && await mail.source(row);
+        const row = mail.store.row(m), source = row && await mail.source(row).catch(() => mail.source(row)); // a second try before the whole file fails
         if (row && source) yield toMbox(source, String(row.from_addr), row.date);
       }
     }
@@ -118,6 +119,9 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
     if (!a) throw new Error(t('The attachment no longer exists.'));
     return reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(a.filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`).type('application/octet-stream').send(await attachmentFromMime(source, p.index));
   });
+  /** Whether messages of a sender keep being put into the same folder by hand. */
+  app.get('/api/habit', (req) => { const b = z.object({ address: line, folderId: id }).parse(req.query); return { often: tools.habit(b.address, b.folderId) }; });
+  app.post('/api/habit', (req) => { const b = z.object({ address: name, name: line, folderId: id }).parse(req.body); tools.always(b.address, b.name, b.folderId); return ok; });
   app.get('/api/top-senders', () => tools.topSenders());
 
   /** The message exactly as it travelled, to keep as a file or to look into. */
