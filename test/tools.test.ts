@@ -160,3 +160,38 @@ test('quiet hours and links to online meetings', () => {
   assert.equal(meetingLink('', 'Join: <https://teams.microsoft.com/l/meetup-join/19%3a>.'), 'https://teams.microsoft.com/l/meetup-join/19%3a');
   assert.equal(meetingLink('https://zoom.us.evil.example/j/1', 'http://zoom.us/j/1'), null);
 });
+
+test('pinned mail leads its list; more words for the search; all files at once', async () => {
+  const t = await demo(nothing);
+  try {
+    const list = (q: string) => t.api<MessageSummary[]>('GET', `/messages?${q}`), last = (await list('view=inbox')).at(-1)!;
+    await t.api('POST', '/messages/actions', { ids: [last.id], action: { type: 'pin' } });
+    assert.equal((await list('view=inbox'))[0]!.id, last.id); assert.equal((await list('view=inbox'))[0]!.pinned, true);
+    await t.api('POST', '/messages/actions', { ids: [last.id], action: { type: 'unpin' } });
+    assert.equal((await list('view=inbox')).at(-1)!.id, last.id);
+
+    const q = (text: string) => list(`q=${encodeURIComponent(text)}`);
+    assert.deepEqual((await q('in:projects')).map((m) => m.subject), ['Library floor plan, version 3']);
+    assert.ok((await q('category:invoices')).every((m) => /Invoice/.test(m.subject))); assert.equal((await q('category:%')).length, 0);
+    assert.deepEqual((await q('larger:5M')).map((m) => m.subject), ['Catalog proofs']);
+
+    const m = await t.find(/Question about quote/);
+    t.sql(`INSERT INTO attachments (message_id, remote_id, filename, content_type, size, inline) SELECT message_id, '0', '../' || filename, content_type, size, 0 FROM attachments WHERE message_id = ?`, m.id);
+    assert.ok((await t.api('GET', '/top-senders')).every((s: { count: number }) => s.count > 2));
+  } finally { await t.stop(); }
+});
+
+test('short answers and rewriting respect what is kept from the AI', async () => {
+  const t = await demo((r: any) => ({ json: /exactly three items/.test(JSON.stringify(r)) ? { replies: [{ label: 'Yes', text: 'Hello,\n\nyes.' }, { label: '', text: 'x' }] } : { text: 'Better.' } }));
+  try {
+    const m = await t.find(/Question about quote/), { accounts } = await t.boot();
+    assert.deepEqual((await t.api('POST', `/messages/${m.id}/replies`)).replies.map((r: any) => r.label), ['Yes']);
+    const payload = { accountId: accounts[0]!.id, mode: 'reply', to: [m.from], cc: [], bcc: [], subject: 'x', html: '', relatedMessageId: m.id, includeQuote: false, forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false };
+    const rewrite = (more: object = {}) => t.api('POST', '/rewrite', { payload: { ...payload, ...more }, text: 'Good', how: 'shorter', language: '' });
+    assert.equal((await rewrite()).text, 'Better.');
+    await t.api('PATCH', '/settings', { aiExcluded: [m.from.address] });
+    const n = t.ai.requests.length;
+    await assert.rejects(t.api('POST', `/messages/${m.id}/replies`)); await assert.rejects(rewrite()); await assert.rejects(rewrite({ relatedMessageId: null })); await assert.rejects(rewrite({ to: [], relatedMessageId: null, encrypt: true }));
+    assert.equal(t.ai.requests.length, n);
+  } finally { await t.stop(); }
+});

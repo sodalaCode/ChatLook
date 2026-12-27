@@ -95,6 +95,8 @@ export interface MessageSummary {
   seen: boolean; flagged: boolean; answered: boolean; hasAttachments: boolean;
   importance: 'high' | 'normal' | 'low';
   categoryIds: number[]; snoozedUntil: number | null;
+  /** Stays at the top of its list. */
+  pinned: boolean;
   /** Day by which a flagged message should be dealt with. */
   flagDue: string | null;
   /** Number of messages in the conversation, within the listed scope. */
@@ -137,6 +139,7 @@ export interface MessageFull extends Omit<MessageSummary, 'threadCount' | 'threa
 
 /** blocked: straight to junk. images: remote images are loaded. focused, other: where their mail is shown in the inbox. */
 export type SenderList = 'blocked' | 'images' | 'focused' | 'other';
+export interface SenderCount { from: Address; count: number; unread: number; latest: number; messageId: number }
 export interface SenderEntry { address: string; list: SenderList }
 
 /** Several steps on one click. Whatever writes a message only opens the editor. */

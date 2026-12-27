@@ -177,7 +177,7 @@ export class MailStore {
       from: { name: r.from_name, address: r.from_addr } as Address, to: JSON.parse(r.to_json) as Address[],
       subject: r.subject as string, date: r.date as number, snippet: r.snippet as string,
       seen: !!r.seen, flagged: !!r.flagged, answered: !!r.answered, hasAttachments: !!r.has_attachments,
-      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.#categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null, flagDue: r.flagged ? r.flag_due as string | null : null,
+      importance: r.importance as 'high' | 'normal' | 'low', categoryIds: this.#categoryIds(r.id), snoozedUntil: r.snoozed_until as number | null, pinned: !!(r.thread_pinned ?? r.pinned), flagDue: r.flagged ? r.flag_due as string | null : null,
     };
   }
 
@@ -202,9 +202,9 @@ export class MailStore {
       WITH hits AS (
         SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.thread_id ORDER BY m.date DESC, m.id DESC) AS rn,
           COUNT(*) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_count,
-          SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread
+          SUM(m.seen = 0) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_unread, MAX(m.pinned) OVER (PARTITION BY m.account_id, m.thread_id) AS thread_pinned
         FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ') || '1'}
-      ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY ${ORDER_BY[q.sort ?? 'newest']} LIMIT ?`,
+      ) SELECT * FROM hits WHERE rn = 1 AND date < ? ORDER BY ${q.view === 'inbox' || q.folderId ? 'thread_pinned DESC, ' : ''}${ORDER_BY[q.sort ?? 'newest']} LIMIT ?`,
       ...args, q.before ?? Number.MAX_SAFE_INTEGER, Math.min(q.limit ?? 60, 2000));
     return rows.map((r) => {
       const ai = this.ai(r.id);
@@ -309,11 +309,12 @@ export class MailStore {
   }
 }
 
+const likeQuote = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 const ftsQuote = (s: string) => `"${s.replace(/"/g, '""')}"`;
 const COLUMN = { from: 'sender', to: 'recipients', subject: 'subject', body: 'body' } as const;
 const FIELD: Record<string, keyof typeof COLUMN> = { von: 'from', from: 'from', an: 'to', to: 'to', betreff: 'subject', subject: 'subject', text: 'body' };
 
-/** Supports from: to: subject: text: has:attachment is:unread|read|flagged before:2026-01-31 after:2026-01-01 "exact phrase", and the German names of these. */
+/** Supports from: to: subject: text: in:folder category: larger:5M has:attachment is:unread|read|flagged before:2026-01-31 after:2026-01-01 "exact phrase", and the German names of these. */
 export function parseSearch(input: string): SearchTerms {
   const out: SearchTerms = { words: [] };
   for (const [, key = '', quoted, bare] of input.matchAll(/(?:(\p{L}+):)?(?:"([^"]*)"|(\S+))/gu)) {
@@ -322,6 +323,9 @@ export function parseSearch(input: string): SearchTerms {
     if (['hat', 'has'].includes(k) && /^(anlage|anhang|attachment)/i.test(value)) out.attachments = true;
     else if (['ist', 'is'].includes(k) && /^(un)?(gelesen|read)$/i.test(value)) out.seen = !/^un/i.test(value);
     else if (['ist', 'is'].includes(k) && /^(markiert|flagged)$/i.test(value)) out.flagged = true;
+    else if (['in', 'folder', 'ordner'].includes(k) && value) out.folder = value;
+    else if (['category', 'kategorie'].includes(k) && value) out.category = value;
+    else if (['larger', 'größer', 'groesser'].includes(k) && /^\d+(k|m)?b?$/i.test(value)) out.larger = parseInt(value, 10) * (/k/i.test(value) ? 1024 : 1_048_576);
     else if (['vor', 'before'].includes(k) && !Number.isNaN(day)) out.before = day;
     else if (['nach', 'after'].includes(k) && !Number.isNaN(day)) out.after = day;
     else {
@@ -337,6 +341,9 @@ export function searchClauses(input: string): { sql: string; args: (string | num
   if (t.attachments) out.push({ sql: 'm.has_attachments = 1', args: [] });
   if (t.seen !== undefined) out.push({ sql: 'm.seen = ?', args: [Number(t.seen)] });
   if (t.flagged) out.push({ sql: 'm.flagged = 1', args: [] });
+  if (t.folder) out.push({ sql: `f.name LIKE ? ESCAPE '\\'`, args: [`${likeQuote(t.folder)}%`] });
+  if (t.category) out.push({ sql: `EXISTS (SELECT 1 FROM message_categories mc JOIN categories c ON c.id = mc.category_id WHERE mc.message_id = m.id AND c.name LIKE ? ESCAPE '\\')`, args: [`${likeQuote(t.category)}%`] });
+  if (t.larger) out.push({ sql: '(SELECT COALESCE(SUM(size), 0) FROM attachments a WHERE a.message_id = m.id) > ?', args: [t.larger] });
   if (t.before !== undefined) out.push({ sql: 'm.date < ?', args: [t.before] });
   if (t.after !== undefined) out.push({ sql: 'm.date >= ?', args: [t.after] });
   const fts = t.words.map((w) => `${w.field ? `${COLUMN[w.field]} : ` : ''}${ftsQuote(w.text)}${w.exact ? '' : '*'}`);
