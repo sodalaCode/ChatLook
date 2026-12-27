@@ -1,4 +1,4 @@
-import { AlignLeft, Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, Users } from 'lucide-react';
+import { AlignLeft, Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip, Phone, Plus, Search, Sparkles, StickyNote, Trash2, Upload, UserRound, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Address, AiNote, CalendarOccurrence, Contact, ContactGroup, ContactInput, MessageSummary } from '../../shared/types.ts';
@@ -57,7 +57,7 @@ export default function ContactsPage() {
           <div className="buttons">
             {g.members.length > 0 && <Button kind="main" icon={<Mail size={16} />} onClick={() => write(g.members)}>{t('Write email')}</Button>}
             <Button onClick={() => setChange(g)}>{t('Edit')}</Button>
-            <IconButton label={t('Delete')} onClick={async () => { if (confirm(t('Delete the group “{name}”? The contacts stay.', { name: g.name })) && await ui.attempt(api('DELETE', `/groups/${g.id}`), t('Group deleted'))) { refresh('boot'); setGroup(null); } }}><Trash2 size={17} /></IconButton>
+            <IconButton label={t('Delete')} onClick={async () => { if (await ui.ask(t('Delete the group “{name}”? The contacts stay.', { name: g.name }), t('Delete')) && await ui.attempt(api('DELETE', `/groups/${g.id}`), t('Group deleted'))) { refresh('boot'); setGroup(null); } }}><Trash2 size={17} /></IconButton>
           </div>
           <div className="shared"><Block icon={<Users size={16} />} title={t('Members')}>{g.members.map((m) => { const known = all.find((x) => x.email.toLowerCase() === m.address.toLowerCase()); return (
             <li key={m.address}><button type="button" onClick={() => { if (known) { setGroups(false); setOpen(known.id); } else write([m]); }}><Avatar {...m} /><span><b dir="auto">{nameOf(m)}</b>{m.name && <small>{m.address}</small>}</span></button></li>); })}</Block></div>
@@ -69,7 +69,7 @@ export default function ContactsPage() {
           <div className="buttons">
             {c.email && <Button kind="main" icon={<Mail size={16} />} onClick={() => write([{ name: c.name, address: c.email }])}>{t('Write email')}</Button>}
             <Button onClick={() => setEdit(c)}>{t('Edit')}</Button>
-            <IconButton label={t('Delete')} onClick={async () => { if (confirm(t('Delete {name}?', { name: c.name || c.email })) && await ui.attempt(api('DELETE', `/contacts/${c.id}`), t('Contact deleted'))) { refresh('contacts'); setOpen(null); } }}><Trash2 size={17} /></IconButton>
+            <IconButton label={t('Delete')} onClick={async () => { if (await ui.ask(t('Delete {name}?', { name: c.name || c.email }), t('Delete')) && await ui.attempt(api('DELETE', `/contacts/${c.id}`), t('Contact deleted'))) { refresh('contacts'); setOpen(null); } }}><Trash2 size={17} /></IconButton>
           </div>
           <dl className="facts">{([[Mail, t('Email'), c.email], [Phone, t('Phone'), c.phone], [Building2, t('Company'), c.company], [MapPin, t('Postal address'), c.address], [Cake, t('Birthday'), birthday(c.birthday)], [StickyNote, t('Notes'), c.notes]] as const).filter(([, , v]) => v).map(([Icon, l, v]) => (
             <div key={l}><Icon size={17} /><dt>{l}</dt><dd dir="auto">{v}</dd>{(Icon === Mail || Icon === Phone || Icon === MapPin) && <IconButton label={`${t('Copy')}: ${l}`} onClick={() => void ui.attempt(navigator.clipboard.writeText(v), t('Copied'))}><Copy size={15} /></IconButton>}</div>))}</dl>
@@ -121,7 +121,7 @@ export function ContactDialog({ value, onClose, onSaved }: { value: Edited; onCl
   const line = (k: 'email' | 'phone' | 'company' | 'jobTitle' | 'address', label: string, type = 'text') => <input type={type} value={edit[k]} placeholder={label} aria-label={label} dir="auto" onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />;
   return (
     <Dialog title={edit.id ? t('Edit contact') : t('New contact')} onClose={onClose} footer={<Button kind="main" onClick={() => void save()}>{t('Save')}</Button>}>
-        <div className="titled"><Avatar name={edit.name} address={edit.email} /><input className="headline" value={edit.name} autoFocus={!edit.name} placeholder={t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
+        <div className="titled">{edit.name || edit.email ? <Avatar name={edit.name} address={edit.email} /> : <span className="avatar nobody" aria-hidden><UserRound size={20} /></span>}<input className="headline" value={edit.name} autoFocus={!edit.name} placeholder={t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></div>
         <div className="with-icon"><Mail size={18} />{line('email', t('Email'), 'email')}</div>
         <div className="with-icon"><Phone size={18} />{line('phone', t('Phone'), 'tel')}</div>
         <div className="with-icon"><Building2 size={18} /><div className="two">{line('company', t('Company'))}{line('jobTitle', t('Job title'))}</div></div>

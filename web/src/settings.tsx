@@ -61,7 +61,7 @@ function Accounts() {
           {a.kind !== 'demo' && <Button onClick={() => setDialog({ kind: 'edit', account: a })}>{a.state === 'auth-error' ? t('Sign in again') : t('Connection')}</Button>}
           {a.kind === 'imap' && <Button onClick={() => setDialog({ kind: 'dav', account: a })}>{t('Calendar and contacts')}</Button>}
           {(a.kind === 'graph' || a.kind === 'ews') && !a.shared && <Button onClick={() => setDialog({ kind: 'shared', account: a })}>{t('Add shared mailbox')}</Button>}
-          <IconButton label={t('Remove {name}', { name: a.email })} onClick={async () => { if (confirm(t('Remove {email} from ChatLook? Everything stays on the server.', { email: a.email })) && await ui.attempt(api('DELETE', `/accounts/${a.id}`), t('Account removed'))) refresh('boot', 'list'); }}><Trash2 size={16} /></IconButton></li>
+          <IconButton label={t('Remove {name}', { name: a.email })} onClick={async () => { if (await ui.ask(t('Remove {email} from ChatLook? Everything stays on the server.', { email: a.email }), t('Remove')) && await ui.attempt(api('DELETE', `/accounts/${a.id}`), t('Account removed'))) refresh('boot', 'list'); }}><Trash2 size={16} /></IconButton></li>
       ))}</ul>
       <Button kind="main" icon={<Plus size={16} />} disabled={boot.demo} onClick={() => setDialog({ kind: 'new' })}>{t('Add account')}</Button>
       <details className="more-settings group"><summary>{t('Signing and encrypting (S/MIME)')}</summary>
@@ -185,7 +185,7 @@ function Provider({ id, c, chosen, onChoose }: { id: AiProvider; c: AiConnection
     refresh('ai');
   };
   const logout = async () => {
-    if (id === 'claude' && !confirm(t('This signs Claude Code out on this computer, for other programs as well. Continue?'))) return;
+    if (id === 'claude' && !await ui.ask(t('This signs Claude Code out on this computer, for other programs as well. Continue?'), t('Sign out'), false)) return;
     await ui.attempt(api('POST', `/ai/${id}/logout`), t('Signed out')); refresh('ai');
   };
   const models = c?.models ?? [];
@@ -235,7 +235,7 @@ function McpServers() {
     <>
       {list.map((m) => (
         <div key={m.id} className="mcp"><div className="mcp-head"><Check label={m.label} hint={m.url} checked={m.enabled} onChange={(enabled) => void put(m.id, { enabled })} />
-          <Button onClick={() => setEdit({ id: m.id, label: m.label, url: m.url, token: '', isNew: false })}>{t('Edit')}</Button><IconButton label={t('Remove {name}', { name: m.label })} onClick={() => { if (confirm(t('Remove {name}?', { name: m.label }))) void save({ mcpServers: list.filter((x) => x.id !== m.id).map(plain) }); }}><Trash2 size={16} /></IconButton></div>
+          <Button onClick={() => setEdit({ id: m.id, label: m.label, url: m.url, token: '', isNew: false })}>{t('Edit')}</Button><IconButton label={t('Remove {name}', { name: m.label })} onClick={async () => { if (await ui.ask(t('Remove {name}?', { name: m.label }), t('Remove'))) void save({ mcpServers: list.filter((x) => x.id !== m.id).map(plain) }); }}><Trash2 size={16} /></IconButton></div>
           {tools[m.id] ? <ToolList tools={tools[m.id]!.map((x) => ({ id: x.name, name: x.name, hint: x.description, readOnly: x.readOnly }))} allowed={m.allowedTools} onChange={(allowedTools) => void put(m.id, { allowedTools })} />
             : <button type="button" className="text-btn" onClick={() => void load(m.id)}>{m.allowedTools.length ? t('{n} tools allowed', { n: m.allowedTools.length }) : t('Allow tools')}</button>}</div>
       ))}
@@ -300,7 +300,7 @@ function Rules() {
       {boot.settings.aiEnabled && <form className="quick composer" onSubmit={(x) => { x.preventDefault(); void ask(); }}><Sparkles size={18} aria-hidden /><input value={wish.text} disabled={wish.busy} onChange={(x) => setWish({ ...wish, text: x.target.value })} aria-label={t('Describe a rule')} placeholder={t('e.g. Move invoices from the hosting company to “Invoices” and mark them as read')} /><Button type="submit" disabled={wish.busy || wish.text.trim().length < 3}>{wish.busy ? t('Working …') : t('Create rule')}</Button></form>}
       <ul className="items group">{rules.map((r, i) => <li key={r.id}><input type="checkbox" aria-label={t('{name} is active', { name: r.name })} checked={r.enabled} onChange={(x) => void store(rules.map((y) => ({ ...strip(y), enabled: y.id === r.id ? x.target.checked : y.enabled })))} /><div><b>{r.name}</b><small>{describe(r)}</small></div>
         <IconButton label={t('Move up')} disabled={!i} onClick={() => swap(i, -1)}><ArrowUp size={16} /></IconButton><IconButton label={t('Move down')} disabled={i === rules.length - 1} onClick={() => swap(i, 1)}><ArrowDown size={16} /></IconButton>
-        <Button onClick={() => setEdit({ at: i, rule: strip(r) })}>{t('Edit')}</Button><IconButton label={t('Delete {name}', { name: r.name })} onClick={() => { if (confirm(t('Delete the rule “{name}”?', { name: r.name }))) void store(rules.filter((x) => x.id !== r.id).map(strip)); }}><Trash2 size={16} /></IconButton></li>)}</ul>
+        <Button onClick={() => setEdit({ at: i, rule: strip(r) })}>{t('Edit')}</Button><IconButton label={t('Delete {name}', { name: r.name })} onClick={async () => { if (await ui.ask(t('Delete the rule “{name}”?', { name: r.name }), t('Delete'))) void store(rules.filter((x) => x.id !== r.id).map(strip)); }}><Trash2 size={16} /></IconButton></li>)}</ul>
       <div className="buttons"><Button kind="main" icon={<Plus size={16} />} onClick={() => setEdit({ at: null, rule: { name: '', enabled: true, match: 'all', conditions: [{ field: 'from', value: '' }], actions: [{ type: 'move', value: '' }], stop: false } })}>{t('New rule')}</Button>
         {rules.some((r) => r.enabled) && <Button title={t('Flagged messages stay where they are.')} onClick={async () => { const r = await ui.attempt(api<{ checked: number }>('POST', '/rules/run')); if (r) ui.toast(t('Rules applied to {n} messages', { n: r.checked })); }}>{t('Apply to the inbox now')}</Button>}</div>
       {e && <Dialog title={t('Rule')} wide onClose={shut} footer={<Button kind="main" disabled={!complete} onClick={async () => { const l = rules.map(strip); l[edit.at ?? l.length] = { ...e, name: e.name.trim() || t('Rule') }; if (await store(l)) shut(); }}>{t('Save')}</Button>}>
@@ -345,7 +345,7 @@ function Categories() {
   const put = async (id: number | null, n: string, c: string) => { const ok = await ui.attempt(api('POST', '/categories', { id, name: n.trim(), color: c })); refresh('boot'); return ok; };
   return (
     <>
-      <div className="group categories"><ul className="items">{boot.categories.map((c) => <li key={c.id}><input type="color" aria-label={t('Color of {name}', { name: c.name })} value={c.color} onChange={(e) => void put(c.id, c.name, e.target.value)} /><div><Saved value={c.name} onSave={(n) => { if (n.trim()) void put(c.id, n, c.color); }} /></div><IconButton label={t('Delete {name}', { name: c.name })} onClick={() => { if (confirm(t('Delete the category “{name}”?', { name: c.name }))) void ui.attempt(api('DELETE', `/categories/${c.id}`)).then(() => refresh('boot')); }}><Trash2 size={16} /></IconButton></li>)}</ul>
+      <div className="group categories"><ul className="items">{boot.categories.map((c) => <li key={c.id}><input type="color" aria-label={t('Color of {name}', { name: c.name })} value={c.color} onChange={(e) => void put(c.id, c.name, e.target.value)} /><div><Saved value={c.name} onSave={(n) => { if (n.trim()) void put(c.id, n, c.color); }} /></div><IconButton label={t('Delete {name}', { name: c.name })} onClick={async () => { if (await ui.ask(t('Delete the category “{name}”?', { name: c.name }), t('Delete'))) void ui.attempt(api('DELETE', `/categories/${c.id}`)).then(() => refresh('boot')); }}><Trash2 size={16} /></IconButton></li>)}</ul>
       <form className="quick" onSubmit={async (e) => { e.preventDefault(); if (name.trim() && await put(null, name, color)) setName(''); }}><input type="color" aria-label={t('Color')} value={color} onChange={(e) => setColor(e.target.value)} /><input value={name} placeholder={t('New category')} aria-label={t('New category')} onChange={(e) => setName(e.target.value)} /><Button type="submit" kind="main" disabled={!name.trim()}>{t('Add')}</Button></form></div>
     </>
   );
