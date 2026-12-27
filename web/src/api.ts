@@ -1,17 +1,22 @@
 import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query';
+import { isRtl, locale, setLanguage, t } from '../../shared/i18n.ts';
 import type { Address, Bootstrap, ComposeMode, ComposePayload, Folder, MessageFull, MessageSummary, ServerEvent } from '../../shared/types.ts';
 
 export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
-    .catch(() => { throw new Error('ChatLook antwortet nicht. Läuft das Programm noch?'); });
+    .catch(() => { throw new Error(t('ChatLook does not respond. Is the program still running?')); });
   if (r.ok) return r.json() as Promise<T>;
-  throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? 'Die Anfrage ist fehlgeschlagen.');
+  throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? t('The request failed.'));
 }
 export const queries = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1, refetchOnWindowFocus: false } } });
 export const useGet = <T,>(key: string, path: string | null, more: { refetchInterval?: number } = {}) =>
   useQuery({ queryKey: [key, path], queryFn: () => api<T>('GET', path!), enabled: path !== null, placeholderData: keepPreviousData, ...more });
 export const refresh = (...keys: string[]) => { for (const k of keys) void queries.invalidateQueries({ queryKey: [k] }); };
-export const useBoot = () => useGet<Bootstrap>('boot', '/bootstrap').data;
+/** Loads the chosen language along with the data, so that nothing is ever drawn in the wrong one. */
+export const useBoot = () => useQuery({
+  queryKey: ['boot', '/bootstrap'],
+  queryFn: async () => { const boot = await api<Bootstrap>('GET', '/bootstrap'); await setLanguage(boot.language, [boot.locale]); return boot; },
+}).data;
 
 const AFFECTED: Record<ServerEvent['type'], string[]> = {
   mail: ['boot', 'list', 'thread', 'drafts'], accounts: ['boot'], outbox: ['outbox', 'boot'], calendar: ['calendar', 'thread'], contacts: ['contacts'],
@@ -33,23 +38,25 @@ export function listen(onNotify: (n: Extract<ServerEvent, { type: 'notify' }>) =
 
 // ---- formatting ----
 const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-export const time = (t: number) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-export function when(t: number): string {
-  const d = new Date(t), now = new Date();
-  if (same(d, now)) return time(t);
-  if (Math.abs(now.getTime() - t) < 6 * 86_400_000) return `${d.toLocaleDateString('de-DE', { weekday: 'short' })} ${time(t)}`;
-  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: d.getFullYear() === now.getFullYear() ? undefined : '2-digit' });
+/** Keeps "8:00 AM" and "47 KB" together where the text around them runs from right to left. */
+const isolate = (s: string) => (isRtl() ? `\u2068${s}\u2069` : s);
+export const time = (ms: number) => isolate(new Date(ms).toLocaleTimeString(locale(), { timeStyle: 'short' }));
+export function when(ms: number): string {
+  const d = new Date(ms), now = new Date();
+  if (same(d, now)) return time(ms);
+  if (Math.abs(now.getTime() - ms) < 6 * 86_400_000) return `${d.toLocaleDateString(locale(), { weekday: 'short' })} ${time(ms)}`;
+  return d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: d.getFullYear() === now.getFullYear() ? undefined : '2-digit' });
 }
-export const longDate = (t: number) => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-export function dayGroup(t: number): string {
+export const longDate = (ms: number) => new Date(ms).toLocaleString(locale(), { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+export function dayGroup(ms: number): string {
   const start = new Date(); start.setHours(0, 0, 0, 0);
-  const days = Math.ceil((start.getTime() - t) / 86_400_000);
-  if (days <= 0) return 'Heute';
-  if (days === 1) return 'Gestern';
-  if (days < 7) return 'Letzte 7 Tage';
-  return new Date(t).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+  const days = Math.ceil((start.getTime() - ms) / 86_400_000);
+  if (days <= 0) return t('Today');
+  if (days === 1) return t('Yesterday');
+  if (days < 7) return t('Last 7 days');
+  return new Date(ms).toLocaleDateString(locale(), { month: 'long', year: 'numeric' });
 }
-export const size = (n: number) => (n < 1024 ? `${n} B` : n < 1_048_576 ? `${Math.round(n / 1024)} KB` : `${(n / 1_048_576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`);
+export const size = (n: number) => isolate(n < 1024 ? `${n} B` : n < 1_048_576 ? `${Math.round(n / 1024)} KB` : `${(n / 1_048_576).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
 export const nameOf = (a: Address) => a.name || a.address;
 export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const isoLocal = (d: Date) => `${isoDay(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -66,7 +73,7 @@ export const validAddress = (a: string) => /^[^\s@<>,;]+@[^\s@<>,;]+$/.test(a);
 export const readBase64 = (f: Blob) => new Promise<string>((ok, fail) => {
   const r = new FileReader();
   r.onload = () => ok((r.result as string).split(',')[1] ?? '');
-  r.onerror = () => fail(new Error('Die Datei konnte nicht gelesen werden.'));
+  r.onerror = () => fail(new Error(t('The file could not be read.')));
   r.readAsDataURL(f);
 });
 
@@ -77,7 +84,7 @@ export function folderTree(folders: Folder[], accountId: number): { folder: Fold
   const rank = (f: Folder) => { const i = ROLE_ORDER.indexOf(f.role ?? ''); return i < 0 ? 99 : i; };
   const walk = (parent: number | null, depth: number): { folder: Folder; depth: number }[] => mine
     .filter((f) => (f.parentId && ids.has(f.parentId) ? f.parentId : null) === parent)
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'de')).flatMap((folder) => [{ folder, depth }, ...walk(folder.id, depth + 1)]);
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, locale())).flatMap((folder) => [{ folder, depth }, ...walk(folder.id, depth + 1)]);
   return walk(null, 0);
 }
 
@@ -91,10 +98,10 @@ export function answer(m: MessageFull, mode: ComposeMode, boot: Bootstrap, text 
   const own = account.email.toLowerCase(), not = (list: Address[], skip: Address[]) => list.filter((a) => a.address.toLowerCase() !== own && !skip.some((s) => s.address.toLowerCase() === a.address.toLowerCase()));
   const mine = m.from.address.toLowerCase() === own;
   const to = mode === 'forward' ? [] : mine ? m.to : m.replyTo.length ? m.replyTo : [m.from];
-  const prefix = mode === 'forward' ? 'WG' : 'AW';
+  const prefix = mode === 'forward' ? t('FW') : t('RE');
   return {
     ...emptyMail(account.id), mode, to: mode === 'replyAll' && !mine ? [...to, ...not(m.to, to)] : to, cc: mode === 'replyAll' ? not(m.cc, to) : [],
-    subject: new RegExp(`^(${mode === 'forward' ? 'WG|FW|FWD' : 'AW|RE'}):`, 'i').test(m.subject) ? m.subject : `${prefix}: ${m.subject}`,
+    subject: new RegExp(`^(${mode === 'forward' ? 'FW|FWD|WG|TR|RV|I|ENC|İLT|转发|轉寄' : 'RE|AW|R|RES|YNT|回复|答复|回覆'})[:：]`, 'i').test(m.subject) ? m.subject : `${prefix}: ${m.subject}`,
     html: `${text ? textToHtml(text) : '<p></p><p></p>'}${account.signature}`, relatedMessageId: m.id, includeQuote: true,
     forwardAttachmentIds: mode === 'forward' ? m.attachments.filter((a) => !a.inline).map((a) => a.id) : [],
   };

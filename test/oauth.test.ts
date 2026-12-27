@@ -55,10 +55,10 @@ test('the code is exchanged with a verifier that matches the PKCE challenge', as
   answer = (form) => {
     const challenge = createHash('sha256').update(form.get('code_verifier')!).digest('base64url');
     if (challenge !== params.get('code_challenge') || form.get('redirect_uri') !== params.get('redirect_uri')) return { status: 400, body: { error: 'invalid_grant' } };
-    return { status: 200, body: { access_token: 'A', refresh_token: 'R', expires_in: 3600, id_token: idToken({ preferred_username: 'upn@firma.de', email: 'jörg@firma.de', name: 'Jörg' }) } };
+    return { status: 200, body: { access_token: 'A', refresh_token: 'R', expires_in: 3600, id_token: idToken({ preferred_username: 'upn@company.example', email: 'jörg@company.example', name: 'Jörg' }) } };
   };
   const result = await finishAuth(c, redirect, 'code', auth.verifier);
-  assert.equal(result.email, 'jörg@firma.de');
+  assert.equal(result.email, 'jörg@company.example');
   assert.equal(result.name, 'Jörg');
   assert.equal(result.tokens.refreshToken, 'R');
   assert.ok(Math.abs(result.tokens.expiresAt - Date.now() - 3_600_000) < 5000);
@@ -67,8 +67,8 @@ test('the code is exchanged with a verifier that matches the PKCE challenge', as
 });
 
 test('Microsoft falls back to preferred_username; Google sends its secret and must grant Gmail', async () => {
-  answer = () => ({ status: 200, body: { access_token: 'A', refresh_token: 'R', id_token: idToken({ preferred_username: 'upn@firma.de' }) } });
-  assert.equal((await finishAuth(client(), redirect, 'c', 'v')).email, 'upn@firma.de');
+  answer = () => ({ status: 200, body: { access_token: 'A', refresh_token: 'R', id_token: idToken({ preferred_username: 'upn@company.example' }) } });
+  assert.equal((await finishAuth(client(), redirect, 'c', 'v')).email, 'upn@company.example');
   const google = client({ vendor: 'google', clientSecret: 'S' });
   answer = () => ({ status: 200, body: { access_token: 'A', refresh_token: 'R', scope: 'openid https://mail.google.com/', id_token: idToken({ email: 'x@gmail.com' }) } });
   assert.equal((await finishAuth(google, redirect, 'c', 'v')).email, 'x@gmail.com');
@@ -91,15 +91,15 @@ test('one refresh serves all callers, and the old refresh token survives if none
 });
 
 test('revoked access is an AuthError without details; outages are ordinary errors', async () => {
-  const get = createTokenSource(client(), { accessToken: 'old', refreshToken: 'geheim', expiresAt: 0 }, () => {});
-  answer = () => ({ status: 400, body: { error: 'invalid_grant', error_description: 'AADSTS700082: The refresh token of jörg@firma.de has expired' } });
-  await assert.rejects(get(), (e: Error) => e instanceof AuthError && /neu anmelden/.test(e.message) && /AADSTS700082/.test(e.message) && !/firma|geheim/.test(e.message));
+  const get = createTokenSource(client(), { accessToken: 'old', refreshToken: 's3cret', expiresAt: 0 }, () => {});
+  answer = () => ({ status: 400, body: { error: 'invalid_grant', error_description: 'AADSTS700082: The refresh token of jörg@company.example has expired' } });
+  await assert.rejects(get(), (e: Error) => e instanceof AuthError && /sign in again/.test(e.message) && /AADSTS700082/.test(e.message) && !/company|s3cret/.test(e.message));
   answer = () => ({ status: 400, body: { error: 'interaction_required' } });
   await assert.rejects(get(), AuthError);
   answer = () => ({ status: 503, body: {} });
   await assert.rejects(get(), (e: Error) => !(e instanceof AuthError) && /503/.test(e.message));
   answer = () => 'drop';
-  await assert.rejects(get(), (e: Error) => !(e instanceof AuthError) && /nicht erreichbar/.test(e.message));
+  await assert.rejects(get(), (e: Error) => !(e instanceof AuthError) && /cannot be reached/.test(e.message));
   // Still valid for a minute: the outage goes unnoticed.
   const soon = createTokenSource(client(), { accessToken: 'old', refreshToken: 'R', expiresAt: Date.now() + 60_000 }, () => {});
   assert.equal(await soon(), 'old');

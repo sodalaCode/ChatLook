@@ -51,9 +51,10 @@ export function htmlToText(html: string): string {
 export function stripQuoted(text: string): string {
   const lines = text.split(/\r?\n/);
   const cut = lines.findIndex((l, i) => i > 0 && (
-    /^\s*-{2,}\s*(Ursprüngliche Nachricht|Original Message|Weitergeleitete Nachricht)/i.test(l) ||
-    /^\s*(Am|On)\b.{5,200}\b(schrieb|wrote)\b.*:?\s*$/i.test(l) ||
-    (/^\s*(Von|From):\s/.test(l) && lines.slice(i + 1, i + 5).some((x) => /^\s*(Gesendet|Sent|Datum|Date|An|To):\s/.test(x)))
+    // "-----Original message-----" in whatever language
+    /^\s*-{4,}\s*[^-\s][^-]{2,60}-{4,}\s*$/.test(l) || /^\s*-{2,}\s*(Ursprüngliche Nachricht|Original Message|Weitergeleitete Nachricht|Forwarded message)/i.test(l) ||
+    /^\s*(Am|On|Le|El|Il|Em)\b.{5,200}(schrieb|wrote|a écrit|escribió|ha scritto|escreveu)\b.*:?\s*$/i.test(l) ||
+    (/^\s*(Von|From|De|Da|От|Kimden|Từ|Dari|จาก|发件人|寄件者|差出人|보낸 사람|من)\s?[:：]/.test(l) && lines.slice(i + 1, i + 5).filter((x) => /^\s*[^:：]{2,20}[:：]\s?\S/.test(x)).length > 1)
   ));
   return (cut > 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join('\n').trim();
 }

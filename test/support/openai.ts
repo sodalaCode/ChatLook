@@ -37,20 +37,20 @@ export async function fakeOpenAi(answer: (body: any, round: number) => Answer) {
       });
     }
     if (req.headers.authorization !== `Bearer ${valid}`) return json(401, { error: { code: 'invalid_token', message: 'x' } });
-    if (url.pathname === '/v1/models') return json(200, { models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list' }, { slug: 'intern', display_name: 'x', visibility: 'hide' }] });
+    if (url.pathname === '/v1/models') return json(200, { models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list' }, { slug: 'internal', display_name: 'x', visibility: 'hide' }] });
     if (url.pathname !== '/v1/responses') return json(404, {});
     const body = JSON.parse(await read(req)); requests.push(body);
     if (body.store !== false || body.stream !== true || !Array.isArray(body.input) || (body.tools ?? []).some((t: any) => t.type !== 'namespace')) return json(400, { error: { code: 'subscription_sharing_unsupported_capability', message: 'x', param: 'tools' } });
     const a = answer(body, requests.length);
-    if ('status' in a) return json(a.status, { error: { code: a.code, message: 'nein', param: a.param } });
+    if ('status' in a) return json(a.status, { error: { code: a.code, message: 'no', param: a.param } });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const ev = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-    if ('call' in a) ev('response.output_item.done', { item: { type: 'function_call', call_id: 'k1', namespace: 'wissen', name: a.call.name, arguments: JSON.stringify(a.call.args) } });
+    if ('call' in a) ev('response.output_item.done', { item: { type: 'function_call', call_id: 'k1', namespace: 'knowledge', name: a.call.name, arguments: JSON.stringify(a.call.args) } });
     else ev('response.output_text.delta', { delta: JSON.stringify(a.json) });
     ev('response.completed', { response: { usage: { input_tokens: 10, output_tokens: 5 } } });
     res.end();
   })());
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { base, requests, tokens, authorize, decline: (v: boolean) => { planScope = !v; }, refuse: (r: Record<string, string> | null) => { refusal = r; }, invalidate: () => { valid = 'widerrufen'; }, close: () => { server.closeAllConnections(); server.close(); } };
+  return { base, requests, tokens, authorize, decline: (v: boolean) => { planScope = !v; }, refuse: (r: Record<string, string> | null) => { refusal = r; }, invalidate: () => { valid = 'revoked'; }, close: () => { server.closeAllConnections(); server.close(); } };
 }

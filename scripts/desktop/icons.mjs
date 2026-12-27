@@ -1,5 +1,5 @@
-// Erzeugt alle Symbolformate aus build/icon.svg und build/tray/tray.svg.
-// Aufruf: node scripts/desktop/icons.mjs (braucht Playwright mit Chromium; die Ergebnisse sind eingecheckt).
+// Creates all icon formats from build/icon.svg and build/tray/tray.svg.
+// Usage: node scripts/desktop/icons.mjs (needs Playwright with Chromium; the results are checked in).
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,7 +14,7 @@ const { chromium } = require('playwright');
 const browser = await chromium.launch();
 const page = await browser.newPage();
 
-/** Rendert ein SVG quadratisch; inset = transparenter Rand als Anteil der Kantenlänge. */
+/** Renders an SVG as a square; inset = transparent margin as a fraction of the side length. */
 async function render(svg, size, inset = 0) {
   const pad = Math.round(size * inset);
   await page.setViewportSize({ width: size, height: size });
@@ -61,7 +61,7 @@ for (const size of sizes) writeFileSync(join(out, 'icons', `${size}x${size}.png`
 writeFileSync(join(out, 'icon.png'), await render(icon, 1024));
 writeFileSync(join(out, 'icon.ico'), ico([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: png[size] }))));
 
-// macOS-Symbole haben ringsum rund 10 % Luft.
+// macOS icons have about 10% of empty space on every side.
 const mac = {};
 for (const size of [32, 64, 128, 256, 512, 1024]) mac[size] = await render(icon, size, 0.098);
 writeFileSync(join(out, 'icon.icns'), icns([
@@ -69,11 +69,11 @@ writeFileSync(join(out, 'icon.icns'), icns([
   ['ic08', mac[256]], ['ic14', mac[512]], ['ic09', mac[512]], ['ic10', mac[1024]],
 ]));
 
-// Infobereich: farbig für Windows/Linux, einfarbige Schablone (nur Alphakanal zählt) für macOS.
+// Tray: coloured for Windows/Linux, single-colour template (only the alpha channel counts) for macOS.
 for (const [name, size] of [['tray.png', 16], ['tray@1.5x.png', 24], ['tray@2x.png', 32], ['tray@3x.png', 48]]) {
   writeFileSync(join(out, 'tray', name), png[size]);
 }
-// Weiße Linien werden zu Aussparungen.
+// White lines become cut-outs.
 const mask = tray.replace('viewBox="0 0 32 32">', 'viewBox="0 0 32 32"><mask id="m"><rect width="32" height="32" fill="#000"/><g>')
   .replaceAll('fill="#000"/>\n', 'fill="#fff"/>\n').replaceAll('stroke="#fff"', 'stroke="#000"')
   .replace('fill="#000" stroke="#000" stroke-width="2"', 'fill="#fff" stroke="#000" stroke-width="2"')
@@ -82,4 +82,4 @@ writeFileSync(join(out, 'tray', 'trayTemplate.png'), await render(mask, 18));
 writeFileSync(join(out, 'tray', 'trayTemplate@2x.png'), await render(mask, 36));
 
 await browser.close();
-console.log('Symbole erzeugt in build/');
+console.log('Icons created in build/');

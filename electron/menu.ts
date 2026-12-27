@@ -1,4 +1,5 @@
 import { app, clipboard, Menu, type BrowserWindow, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron';
+import { t } from '../shared/i18n.ts';
 
 export interface MenuActions {
   compose(): void;
@@ -14,7 +15,7 @@ export function buildAppMenu(actions: MenuActions): Menu {
   const mac = process.platform === 'darwin';
   const template: MenuItemConstructorOptions[] = [];
   const background: MenuItemConstructorOptions = {
-    label: mac ? 'Beim Schließen im Hintergrund weiterlaufen' : 'Beim Schließen im Infobereich weiterlaufen',
+    label: mac ? t('Keep running in the background when closed') : t('Keep running in the notification area when closed'),
     type: 'checkbox',
     checked: actions.closeToTray(),
     click: (item) => actions.setCloseToTray(item.checked),
@@ -23,76 +24,76 @@ export function buildAppMenu(actions: MenuActions): Menu {
     template.push({
       label: app.name,
       submenu: [
-        { label: 'Über ChatLook', click: actions.about },
-        { label: 'Nach Updates suchen …', click: actions.checkForUpdates },
+        { label: t('About ChatLook'), click: actions.about },
+        { label: t('Check for Updates…'), click: actions.checkForUpdates },
         { type: 'separator' },
         background,
         { type: 'separator' },
-        { role: 'services', label: 'Dienste' },
+        { role: 'services', label: t('Services') },
         { type: 'separator' },
-        { role: 'hide', label: 'ChatLook ausblenden' },
-        { role: 'hideOthers', label: 'Andere ausblenden' },
-        { role: 'unhide', label: 'Alle einblenden' },
+        { role: 'hide', label: t('Hide ChatLook') },
+        { role: 'hideOthers', label: t('Hide Others') },
+        { role: 'unhide', label: t('Show All') },
         { type: 'separator' },
-        { label: 'ChatLook beenden', accelerator: 'Cmd+Q', click: actions.quit },
+        { label: t('Quit ChatLook'), accelerator: 'Cmd+Q', click: actions.quit },
       ],
     });
   }
   template.push(
     {
-      label: '&Datei',
+      label: t('&File'),
       submenu: [
-        { label: 'Neue E-Mail', click: actions.compose },
+        { label: t('New email'), click: actions.compose },
         { type: 'separator' },
-        { label: 'Datenordner öffnen', click: actions.openDataDir },
+        { label: t('Open data folder'), click: actions.openDataDir },
         ...(mac ? [] : [background]),
         { type: 'separator' },
-        { role: 'close', label: 'Fenster schließen' },
-        ...(mac ? [] : [{ label: 'ChatLook beenden', accelerator: 'Ctrl+Q', click: actions.quit }]),
+        { role: 'close', label: t('Close Window') },
+        ...(mac ? [] : [{ label: t('Quit ChatLook'), accelerator: 'Ctrl+Q', click: actions.quit }]),
       ],
     },
     {
-      label: '&Bearbeiten',
+      label: t('&Edit'),
       submenu: [
-        { role: 'undo', label: 'Rückgängig' },
-        { role: 'redo', label: 'Wiederholen' },
+        { role: 'undo', label: t('Undo') },
+        { role: 'redo', label: t('Redo') },
         { type: 'separator' },
-        { role: 'cut', label: 'Ausschneiden' },
-        { role: 'copy', label: 'Kopieren' },
-        { role: 'paste', label: 'Einfügen' },
-        { role: 'pasteAndMatchStyle', label: 'Ohne Formatierung einfügen' },
-        { role: 'delete', label: 'Löschen' },
+        { role: 'cut', label: t('Cut') },
+        { role: 'copy', label: t('Copy') },
+        { role: 'paste', label: t('Paste') },
+        { role: 'pasteAndMatchStyle', label: t('Paste and Match Style') },
+        { role: 'delete', label: t('Delete') },
         { type: 'separator' },
-        { role: 'selectAll', label: 'Alles auswählen' },
+        { role: 'selectAll', label: t('Select All') },
       ],
     },
     {
-      label: '&Ansicht',
+      label: t('&View'),
       submenu: [
-        { role: 'reload', label: 'Neu laden' },
+        { role: 'reload', label: t('Reload') },
         { type: 'separator' },
-        { role: 'resetZoom', label: 'Originalgröße' },
-        { role: 'zoomIn', label: 'Vergrößern' },
-        { role: 'zoomOut', label: 'Verkleinern' },
+        { role: 'resetZoom', label: t('Actual Size') },
+        { role: 'zoomIn', label: t('Zoom In') },
+        { role: 'zoomOut', label: t('Zoom Out') },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: 'Vollbild' },
-        { role: 'toggleDevTools', label: 'Entwicklerwerkzeuge' },
+        { role: 'togglefullscreen', label: t('Toggle Full Screen') },
+        { role: 'toggleDevTools', label: t('Toggle Developer Tools') },
       ],
     },
     {
-      label: '&Fenster',
+      label: t('&Window'),
       role: 'window',
       submenu: [
-        { role: 'minimize', label: 'Minimieren' },
-        ...(mac ? [{ role: 'zoom', label: 'Zoomen' }, { type: 'separator' }, { role: 'front', label: 'Alle nach vorne bringen' }] as MenuItemConstructorOptions[] : []),
+        { role: 'minimize', label: t('Minimize') },
+        ...(mac ? [{ role: 'zoom', label: t('Zoom') }, { type: 'separator' }, { role: 'front', label: t('Bring All to Front') }] as MenuItemConstructorOptions[] : []),
       ],
     },
   );
-  if (!mac) template.push({ label: '&Hilfe', submenu: [{ label: 'Nach Updates suchen …', click: actions.checkForUpdates }, { label: 'Über ChatLook', click: actions.about }] });
+  if (!mac) template.push({ label: t('&Help'), submenu: [{ label: t('Check for Updates…'), click: actions.checkForUpdates }, { label: t('About ChatLook'), click: actions.about }] });
   return Menu.buildFromTemplate(template);
 }
 
-/** Rechtsklickmenü; die Oberfläche kann es mit preventDefault() durch ein eigenes ersetzen. */
+/** Right-click menu; the UI can replace it with its own through preventDefault(). */
 export function showContextMenu(window: BrowserWindow, contents: WebContents, params: ContextMenuParams, openLink: (url: string) => void): void {
   const items: MenuItemConstructorOptions[] = [];
   const group = (...entries: MenuItemConstructorOptions[]) => {
@@ -103,37 +104,37 @@ export function showContextMenu(window: BrowserWindow, contents: WebContents, pa
     group(
       ...(params.dictionarySuggestions.length
         ? params.dictionarySuggestions.map((word) => ({ label: word, click: () => contents.replaceMisspelling(word) }))
-        : [{ label: 'Keine Vorschläge', enabled: false }]),
-      { label: 'Zum Wörterbuch hinzufügen', click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord) },
+        : [{ label: t('No suggestions'), enabled: false }]),
+      { label: t('Add to dictionary'), click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord) },
     );
   }
   if (params.linkURL) {
     const address = params.linkURL.replace(/^mailto:/i, '');
     group(
-      { label: 'Link öffnen', click: () => openLink(params.linkURL) },
-      { label: address === params.linkURL ? 'Linkadresse kopieren' : 'E-Mail-Adresse kopieren', click: () => clipboard.writeText(address) },
+      { label: t('Open link'), click: () => openLink(params.linkURL) },
+      { label: address === params.linkURL ? t('Copy link address') : t('Copy email address'), click: () => clipboard.writeText(address) },
     );
   }
   if (params.mediaType === 'image') {
     group(
-      { label: 'Bild kopieren', click: () => contents.copyImageAt(params.x, params.y) },
-      { label: 'Bild speichern unter …', click: () => contents.downloadURL(params.srcURL) },
+      { label: t('Copy image'), click: () => contents.copyImageAt(params.x, params.y) },
+      { label: t('Save image as…'), click: () => contents.downloadURL(params.srcURL) },
     );
   }
   if (params.isEditable) {
     group(
-      { role: 'undo', label: 'Rückgängig', enabled: params.editFlags.canUndo },
-      { role: 'redo', label: 'Wiederholen', enabled: params.editFlags.canRedo },
+      { role: 'undo', label: t('Undo'), enabled: params.editFlags.canUndo },
+      { role: 'redo', label: t('Redo'), enabled: params.editFlags.canRedo },
     );
     group(
-      { role: 'cut', label: 'Ausschneiden', enabled: params.editFlags.canCut },
-      { role: 'copy', label: 'Kopieren', enabled: params.editFlags.canCopy },
-      { role: 'paste', label: 'Einfügen', enabled: params.editFlags.canPaste },
-      { role: 'pasteAndMatchStyle', label: 'Ohne Formatierung einfügen', enabled: params.editFlags.canPaste },
-      { role: 'selectAll', label: 'Alles auswählen' },
+      { role: 'cut', label: t('Cut'), enabled: params.editFlags.canCut },
+      { role: 'copy', label: t('Copy'), enabled: params.editFlags.canCopy },
+      { role: 'paste', label: t('Paste'), enabled: params.editFlags.canPaste },
+      { role: 'pasteAndMatchStyle', label: t('Paste and Match Style'), enabled: params.editFlags.canPaste },
+      { role: 'selectAll', label: t('Select All') },
     );
   } else if (params.selectionText.trim()) {
-    group({ role: 'copy', label: 'Kopieren' });
+    group({ role: 'copy', label: t('Copy') });
   }
   if (items.length) Menu.buildFromTemplate(items).popup({ window, frame: params.frame ?? undefined });
 }

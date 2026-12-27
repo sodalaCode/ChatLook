@@ -1,3 +1,4 @@
+import { t } from '../shared/i18n.ts';
 import type { Contact, ContactInput, Task, TaskInput } from '../shared/types.ts';
 import type { Db, Row } from './db.ts';
 import type { EventBus } from './events.ts';
@@ -7,7 +8,7 @@ import { parseVcards, toVcard } from './vcard.ts';
 const contact = (r: Row): Contact => ({ id: r.id, accountId: r.account_id, name: r.name, email: r.email, phone: r.phone, company: r.company, jobTitle: r.job_title, address: r.address, notes: r.notes });
 const task = (r: Row): Task => ({ id: r.id, accountId: r.account_id, title: r.title, notes: r.notes, due: r.due, priority: r.priority, done: !!r.done, messageId: r.message_id, createdAt: r.created_at });
 const contactValues = (c: Omit<ContactInput, 'accountId'>) => [c.name, c.email, c.phone, c.company, c.jobTitle, c.address, c.notes];
-const taskValues = (t: Omit<TaskInput, 'accountId' | 'messageId'>) => [t.title, t.notes, t.due, t.priority, Number(t.done)];
+const taskValues = (task: Omit<TaskInput, 'accountId' | 'messageId'>) => [task.title, task.notes, task.due, task.priority, Number(task.done)];
 
 /** Contacts and tasks: local ones, plus a mirror of what the mail server keeps. */
 export class Pim {
@@ -18,7 +19,7 @@ export class Pim {
   tasks(): Task[] { return this.#db.all('SELECT * FROM tasks ORDER BY done, due IS NULL, due, created_at DESC').map(task); }
 
   async saveContact(id: number | null, c: ContactInput) {
-    if (!c.name.trim() && !c.email.trim()) throw new Error('Bitte einen Namen oder eine E-Mail-Adresse angeben.');
+    if (!c.name.trim() && !c.email.trim()) throw new Error(t('Please enter a name or an email address.'));
     const old = id ? this.#db.get('SELECT * FROM contacts WHERE id = ?', id) : undefined;
     const accountId = old ? old.account_id as number | null : c.accountId;
     const remote = accountId ? this.#mail.provider(accountId).contacts : undefined;
@@ -50,17 +51,17 @@ export class Pim {
   }
   exportVcards(): string { return this.contacts().map(toVcard).join(''); }
 
-  async saveTask(id: number | null, t: TaskInput) {
-    if (!t.title.trim()) throw new Error('Bitte einen Titel angeben.');
+  async saveTask(id: number | null, task: TaskInput) {
+    if (!task.title.trim()) throw new Error(t('Please enter a title.'));
     const old = id ? this.#db.get('SELECT * FROM tasks WHERE id = ?', id) : undefined;
-    const accountId = old ? old.account_id as number | null : t.accountId;
+    const accountId = old ? old.account_id as number | null : task.accountId;
     const remote = accountId ? this.#mail.provider(accountId).tasks : undefined;
     if (old) {
-      if (old.remote_id) await remote?.update(old.remote_id, t);
-      this.#db.run('UPDATE tasks SET title=?, notes=?, due=?, priority=?, done=? WHERE id=?', ...taskValues(t), old.id);
+      if (old.remote_id) await remote?.update(old.remote_id, task);
+      this.#db.run('UPDATE tasks SET title=?, notes=?, due=?, priority=?, done=? WHERE id=?', ...taskValues(task), old.id);
     } else {
-      const remoteId = await remote?.create(t) ?? null;
-      this.#db.run('INSERT INTO tasks (title, notes, due, priority, done, message_id, account_id, remote_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)', ...taskValues(t), t.messageId, remote ? accountId : null, remoteId, Date.now());
+      const remoteId = await remote?.create(task) ?? null;
+      this.#db.run('INSERT INTO tasks (title, notes, due, priority, done, message_id, account_id, remote_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)', ...taskValues(task), task.messageId, remote ? accountId : null, remoteId, Date.now());
     }
     this.#bus.emit({ type: 'tasks' });
   }

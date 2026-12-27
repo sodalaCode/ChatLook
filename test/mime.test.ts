@@ -5,10 +5,10 @@ import type { OutgoingMail } from '../server/providers/types.ts';
 
 const mail: OutgoingMail = {
   from: { name: 'Müller, Jörg', address: 'joerg@example.com' }, to: [{ name: 'Ä', address: 'a@example.com' }], cc: [],
-  bcc: [{ name: '', address: 'geheim@example.com' }], subject: 'Grüße aus Köln', html: '<p>Hallo</p>', text: 'Hallo',
+  bcc: [{ name: '', address: 'secret@example.com' }], subject: 'Greetings from Köln', html: '<p>Hello</p>', text: 'Hello',
   messageId: '<1@example.com>', inReplyTo: '<0@example.com>', references: ['<x@example.com>', '<0@example.com>'],
   importance: 'high', requestReadReceipt: false,
-  attachments: [{ filename: 'Übersicht.txt', contentType: 'text/plain', content: Buffer.from('Inhalt') }],
+  attachments: [{ filename: 'Résumé Ü.txt', contentType: 'text/plain', content: Buffer.from('Content') }],
 };
 
 test('MIME round trip keeps umlauts, threading, importance and attachments', async () => {
@@ -19,13 +19,13 @@ test('MIME round trip keeps umlauts, threading, importance and attachments', asy
   assert.equal(p.inReplyTo, '<0@example.com>');
   assert.deepEqual(p.references, mail.references);
   assert.equal(p.importance, 'high');
-  assert.equal(p.attachments[0]!.filename, 'Übersicht.txt');
-  assert.equal((await attachmentFromMime(raw, 0)).toString(), 'Inhalt');
+  assert.equal(p.attachments[0]!.filename, 'Résumé Ü.txt');
+  assert.equal((await attachmentFromMime(raw, 0)).toString(), 'Content');
 });
 
 test('Bcc never leaks unless explicitly kept', async () => {
-  assert.doesNotMatch((await buildMime(mail)).toString(), /geheim@/);
-  assert.match((await buildMime(mail, { keepBcc: true })).toString(), /geheim@/);
+  assert.doesNotMatch((await buildMime(mail)).toString(), /secret@/);
+  assert.match((await buildMime(mail, { keepBcc: true })).toString(), /secret@/);
 });
 
 test('invitation text/calendar part is exposed', async () => {

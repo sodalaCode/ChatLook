@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n.ts';
 import { X } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
@@ -17,11 +18,11 @@ export const useUi = () => useContext(UiContext);
 export function UiProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(1);
-  const drop = (id: number) => setToasts((t) => t.filter((x) => x.id !== id));
+  const drop = (id: number) => setToasts((all) => all.filter((x) => x.id !== id));
   const [ui] = useState<UiState>(() => {
     const toast: UiState['toast'] = (text, { ms, ...more } = {}) => {
       const id = next.current++;
-      setToasts((t) => [...t.slice(-3), { id, text, ...more }]);
+      setToasts((all) => [...all.slice(-3), { id, text, ...more }]);
       setTimeout(() => drop(id), ms ?? (more.error ? 9000 : 4500));
     };
     return {
@@ -35,11 +36,11 @@ export function UiProvider({ children }: { children: ReactNode }) {
     <UiContext.Provider value={ui}>
       {children}
       <div className="toasts" role="status">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>
-            <span>{t.text}</span>
-            {t.action && <button type="button" onClick={() => { t.action!.run(); drop(t.id); }}>{t.action.label}</button>}
-            <button type="button" aria-label="Schließen" onClick={() => drop(t.id)}><X size={15} /></button>
+        {toasts.map((item) => (
+          <div key={item.id} className={`toast${item.error ? ' error' : ''}`}>
+            <span>{item.text}</span>
+            {item.action && <button type="button" onClick={() => { item.action!.run(); drop(item.id); }}>{item.action.label}</button>}
+            <button type="button" aria-label={t('Close')} onClick={() => drop(item.id)}><X size={15} /></button>
           </div>
         ))}
       </div>
@@ -53,7 +54,7 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
   return (
     <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => e.stopPropagation() /* shortcuts of the window behind stay out of it */}>
-      <header><h2>{title}</h2><IconButton label="Schließen" onClick={onClose}><X size={18} /></IconButton></header>
+      <header><h2>{title}</h2><IconButton label={t('Close')} onClick={onClose}><X size={18} /></IconButton></header>
       <div className="dialog-body">{children}</div>
       {footer && <footer>{footer}</footer>}
     </dialog>

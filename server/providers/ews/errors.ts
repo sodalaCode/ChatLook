@@ -1,6 +1,7 @@
-// Failures of the EWS transport and protocol, with the German texts shown to the user.
+// Failures of the EWS transport and protocol, with the texts shown to the user.
 // Server supplied texts are never passed on: they can quote addresses and subjects.
 
+import { msg, t } from '../../../shared/i18n.ts';
 /** Something went wrong below SOAP. `sent`: the complete request body may have reached the server. */
 export class TransportError extends Error {
   override name = 'TransportError';
@@ -19,9 +20,9 @@ export class EwsError extends Error {
   code: string;
   backOffMs: number;
   constructor(code: string, backOffMs = 0) {
-    super(MESSAGES[code] ?? (code.startsWith('HTTP_')
-      ? `Der Exchange-Server hat mit einem Fehler geantwortet (HTTP ${code.slice(5)}).`
-      : `Exchange meldet einen Fehler (${code || 'unbekannt'}).`));
+    super(MESSAGES[code] ? t(MESSAGES[code]) : (code.startsWith('HTTP_')
+      ? t('The Exchange server answered with an error (HTTP {status}).', { status: code.slice(5) })
+      : t('Exchange reports an error ({code}).', { code: code || '?' })));
     this.code = code;
     this.backOffMs = backOffMs;
   }
@@ -37,56 +38,56 @@ export const isTransient = (e: unknown): boolean =>
   e instanceof EwsError ? TRANSIENT.has(e.code) || e.code.startsWith('HTTP_') : e instanceof TransportError ? e.code !== 'TOO_LARGE' : true;
 
 const MESSAGES: Record<string, string> = {
-  ErrorAccessDenied: 'Zugriff verweigert: Für dieses Postfach oder Element fehlen die Rechte.',
-  ErrorAccountDisabled: 'Das Konto ist auf dem Exchange-Server deaktiviert.',
-  ErrorCalendarIsCancelledForAccept: 'Der Termin wurde bereits abgesagt.',
-  ErrorCalendarIsOrganizerForAccept: 'Du bist selbst Organisator dieses Termins.',
-  ErrorCalendarIsOrganizerForDecline: 'Du bist selbst Organisator dieses Termins.',
-  ErrorCalendarIsOrganizerForTentative: 'Du bist selbst Organisator dieses Termins.',
-  ErrorCalendarOccurrenceIsDeletedFromRecurrence: 'Dieser Termin der Serie wurde bereits gelöscht.',
-  ErrorCalendarViewRangeTooBig: 'Der angefragte Kalenderzeitraum ist zu groß.',
-  ErrorContentConversionFailed: 'Exchange konnte die Nachricht nicht verarbeiten.',
-  ErrorCorruptData: 'Das Element ist auf dem Server beschädigt.',
-  ErrorFolderExists: 'Ein Ordner mit diesem Namen existiert bereits.',
-  ErrorFolderNotFound: 'Der Ordner existiert auf dem Server nicht mehr.',
-  ErrorInternalServerError: 'Interner Fehler auf dem Exchange-Server.',
-  ErrorInternalServerTransientError: 'Vorübergehender Fehler auf dem Exchange-Server. Bitte später erneut versuchen.',
-  ErrorInvalidIdMalformed: 'Das Element ist dem Exchange-Server nicht bekannt.',
-  ErrorInvalidRecipients: 'Mindestens eine Empfängeradresse ist ungültig.',
-  ErrorItemNotFound: 'Das Element existiert auf dem Server nicht mehr.',
-  ErrorMailboxMoveInProgress: 'Das Postfach wird gerade verschoben. Bitte später erneut versuchen.',
-  ErrorMailboxStoreUnavailable: 'Die Postfachdatenbank ist gerade nicht erreichbar.',
-  ErrorMessageSizeExceeded: 'Die Nachricht ist größer, als der Exchange-Server erlaubt.',
-  ErrorMissingRecipients: 'Die Nachricht hat keinen Empfänger.',
-  ErrorNonExistentMailbox: 'Unter dieser Adresse gibt es auf dem Exchange-Server kein Postfach.',
-  ErrorPasswordExpired: 'Das Kennwort ist abgelaufen.',
-  ErrorQuotaExceeded: 'Das Postfach ist voll.',
-  ErrorSchemaValidation: 'Exchange hat die Anfrage als ungültig abgelehnt.',
-  ErrorSendAsDenied: 'Du darfst nicht unter dieser Absenderadresse senden.',
-  ErrorServerBusy: 'Der Exchange-Server ist ausgelastet. Bitte später erneut versuchen.',
-  ErrorSubmissionQuotaExceeded: 'Das Versandlimit des Postfachs ist erreicht.',
-  ErrorTimeoutExpired: 'Zeitüberschreitung auf dem Exchange-Server.',
-  ErrorTimeZone: 'Die Zeitzone wird vom Exchange-Server nicht unterstützt.',
-  ErrorInvalidServerVersion: 'Dieser Exchange-Server ist zu alt. Unterstützt wird Exchange 2013 SP1 oder neuer.',
-  HTTP_403: 'Der Zugriff über Exchange-Webdienste (EWS) ist für dieses Konto gesperrt.',
-  HTTP_404: 'Unter dieser Adresse gibt es keine Exchange-Webdienste. Bitte die EWS-Adresse prüfen.',
-  HTTP_413: 'Die Nachricht ist größer, als der Exchange-Server erlaubt.',
-  HTTP_503: 'Der Exchange-Server ist gerade nicht verfügbar.',
-  NTLM_UNSTABLE: 'Die NTLM-Anmeldung kommt nicht zustande, weil die Verbindung zwischendurch getrennt wird (Proxy?).',
-  REDIRECT: 'Der Server leitet auf eine andere Adresse um. Bitte die EWS-Adresse prüfen.',
-  INVALID_RESPONSE: 'Der Server hat keine gültige Exchange-Antwort geliefert. Bitte die EWS-Adresse prüfen.',
+  ErrorAccessDenied: msg('Access denied: you lack the permissions for this mailbox or item.'),
+  ErrorAccountDisabled: msg('The account is disabled on the Exchange server.'),
+  ErrorCalendarIsCancelledForAccept: msg('The event has already been cancelled.'),
+  ErrorCalendarIsOrganizerForAccept: msg('You are the organizer of this event yourself.'),
+  ErrorCalendarIsOrganizerForDecline: msg('You are the organizer of this event yourself.'),
+  ErrorCalendarIsOrganizerForTentative: msg('You are the organizer of this event yourself.'),
+  ErrorCalendarOccurrenceIsDeletedFromRecurrence: msg('This event of the series has already been deleted.'),
+  ErrorCalendarViewRangeTooBig: msg('The requested calendar period is too long.'),
+  ErrorContentConversionFailed: msg('Exchange could not process the message.'),
+  ErrorCorruptData: msg('The item is damaged on the server.'),
+  ErrorFolderExists: msg('A folder with this name already exists.'),
+  ErrorFolderNotFound: msg('The folder no longer exists on the server.'),
+  ErrorInternalServerError: msg('Internal error on the Exchange server.'),
+  ErrorInternalServerTransientError: msg('Temporary error on the Exchange server. Please try again later.'),
+  ErrorInvalidIdMalformed: msg('The Exchange server does not know this item.'),
+  ErrorInvalidRecipients: msg('At least one recipient address is invalid.'),
+  ErrorItemNotFound: msg('The item no longer exists on the server.'),
+  ErrorMailboxMoveInProgress: msg('The mailbox is being moved right now. Please try again later.'),
+  ErrorMailboxStoreUnavailable: msg('The mailbox database cannot be reached right now.'),
+  ErrorMessageSizeExceeded: msg('The message is larger than the Exchange server allows.'),
+  ErrorMissingRecipients: msg('The message has no recipient.'),
+  ErrorNonExistentMailbox: msg('There is no mailbox with this address on the Exchange server.'),
+  ErrorPasswordExpired: msg('The password has expired.'),
+  ErrorQuotaExceeded: msg('The mailbox is full.'),
+  ErrorSchemaValidation: msg('Exchange rejected the request as invalid.'),
+  ErrorSendAsDenied: msg('You are not allowed to send from this address.'),
+  ErrorServerBusy: msg('The Exchange server is busy. Please try again later.'),
+  ErrorSubmissionQuotaExceeded: msg('The sending limit of the mailbox has been reached.'),
+  ErrorTimeoutExpired: msg('The Exchange server timed out.'),
+  ErrorTimeZone: msg('The Exchange server does not support the time zone.'),
+  ErrorInvalidServerVersion: msg('This Exchange server is too old. Exchange 2013 SP1 or newer is supported.'),
+  HTTP_403: msg('Access through Exchange Web Services (EWS) is blocked for this account.'),
+  HTTP_404: msg('There are no Exchange Web Services at this address. Please check the EWS address.'),
+  HTTP_413: msg('The message is larger than the Exchange server allows.'),
+  HTTP_503: msg('The Exchange server is not available right now.'),
+  NTLM_UNSTABLE: msg('NTLM sign-in fails because the connection is cut in between (proxy?).'),
+  REDIRECT: msg('The server redirects to another address. Please check the EWS address.'),
+  INVALID_RESPONSE: msg('The server did not return a valid Exchange answer. Please check the EWS address.'),
 };
 
 function transportMessage(code: string): string {
   if (/CERT|SELF_SIGNED|UNABLE_TO|ALTNAME/.test(code)) {
-    return `Das Zertifikat des Exchange-Servers ist nicht vertrauenswürdig (${code}).`;
+    return t('The certificate of the Exchange server is not trusted ({code}).', { code });
   }
   switch (code) {
-    case 'ENOTFOUND': case 'EAI_AGAIN': return 'Der Exchange-Server wurde nicht gefunden. Bitte Adresse und Internetverbindung prüfen.';
-    case 'ECONNREFUSED': return 'Der Exchange-Server nimmt keine Verbindung an.';
-    case 'TIMEOUT': case 'ETIMEDOUT': return 'Der Exchange-Server antwortet nicht (Zeitüberschreitung).';
-    case 'TOO_LARGE': return 'Die Antwort des Exchange-Servers ist zu groß.';
-    case 'CLOSED': return 'Die Verbindung zum Exchange-Konto wurde beendet.';
-    default: return `Die Verbindung zum Exchange-Server ist fehlgeschlagen (${code}).`;
+    case 'ENOTFOUND': case 'EAI_AGAIN': return t('The Exchange server was not found. Please check the address and the internet connection.');
+    case 'ECONNREFUSED': return t('The Exchange server refuses the connection.');
+    case 'TIMEOUT': case 'ETIMEDOUT': return t('The Exchange server does not respond (timeout).');
+    case 'TOO_LARGE': return t('The answer of the Exchange server is too large.');
+    case 'CLOSED': return t('The connection to the Exchange account was closed.');
+    default: return t('The connection to the Exchange server failed ({code}).', { code });
   }
 }

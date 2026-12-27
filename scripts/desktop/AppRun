@@ -1,10 +1,10 @@
 #!/bin/sh
-# Startskript im AppImage (ersetzt das von electron-builder).
+# Start script inside the AppImage (replaces the one from electron-builder).
 #
-# Chromium braucht für seine Sandbox unprivilegierte User-Namespaces; einen setuid-Helfer kann ein AppImage
-# nicht mitbringen. Ubuntu ab 24.04 sperrt sie per AppArmor. Ob die Sandbox geht, entscheidet hier Chromium
-# selbst: Zuerst wird immer MIT Sandbox gestartet. Nur wenn Chromium genau daran scheitert, folgt ein zweiter
-# Start mit --no-sandbox. (Ein Test mit "unshare" wäre unzuverlässig: Dafür gibt es eigene AppArmor-Profile.)
+# Chromium needs unprivileged user namespaces for its sandbox; an AppImage cannot bring a setuid helper along.
+# Ubuntu 24.04 and later blocks them through AppArmor. Chromium itself decides here whether the sandbox works:
+# the first start is always WITH the sandbox. Only if Chromium fails for exactly that reason does a second start
+# with --no-sandbox follow. (A test with "unshare" would be unreliable: it has AppArmor profiles of its own.)
 HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 BIN="$HERE/chatlook"
 
@@ -12,7 +12,7 @@ for arg in "$@"; do
   [ "$arg" = "--no-sandbox" ] && exec "$BIN" "$@"
 done
 if [ "$(id -u)" = 0 ]; then
-  echo "ChatLook: Start als root; Chromium unterstützt dabei keine Sandbox." >&2
+  echo "ChatLook: started as root; Chromium does not support a sandbox in that case." >&2
   exec "$BIN" --no-sandbox "$@"
 fi
 
@@ -20,12 +20,12 @@ TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/chatlook-start.XXXXXX" 2>/dev/null ||
 trap 'rm -rf "$TMP"' EXIT
 mkfifo "$TMP/stderr" || exec "$BIN" "$@"
 
-# Fehlerausgabe durchreichen und nur den Anfang für die Auswertung aufheben.
+# Pass the error output through and keep only its beginning for the check below.
 { head -c 16384 | tee "$TMP/log" >&2; cat >&2; } <"$TMP/stderr" &
 COPY=$!
 "$BIN" "$@" 2>"$TMP/stderr" &
 PID=$!
-# Signale weiterreichen, damit ChatLook sauber beendet wird; "wait" kehrt danach vorzeitig zurück.
+# Pass signals on so that ChatLook quits cleanly; "wait" returns early afterwards.
 trap 'kill -TERM "$PID" 2>/dev/null' TERM INT HUP
 wait "$PID"; CODE=$?
 while kill -0 "$PID" 2>/dev/null; do wait "$PID"; CODE=$?; done
@@ -36,7 +36,7 @@ wait "$COPY"
 if grep -qE 'No usable sandbox|SUID sandbox helper|sandbox/linux/' "$TMP/log"; then
   rm -rf "$TMP"
   trap - EXIT
-  echo "ChatLook: User-Namespaces sind auf diesem System gesperrt; Start ohne Chromium-Sandbox (siehe docs/desktop.md)." >&2
+  echo "ChatLook: user namespaces are blocked on this system; starting without the Chromium sandbox (see docs/desktop.md)." >&2
   exec "$BIN" --no-sandbox "$@"
 fi
 exit "$CODE"

@@ -2,6 +2,7 @@ import {
   AlertTriangle, Archive, Clock, Flag, FolderInput, FolderPlus, Inbox, Mail as MailIcon, MailOpen, Menu as MenuIcon, MoreHorizontal, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
+import { t } from '../../shared/i18n.ts';
 import type { Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
@@ -17,7 +18,7 @@ const LEAVES: Action['type'][] = ['archive', 'junk', 'delete', 'move', 'snooze']
 export function snoozeTimes(): [string, number][] {
   const at = (days: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const toMonday = ((8 - new Date().getDay()) % 7) || 7;
-  return [...(new Date().getHours() < 16 ? [['Heute Abend, 18 Uhr', at(0, 18)] as [string, number]] : []), ['Morgen, 8 Uhr', at(1, 8)], ['Montag, 8 Uhr', at(toMonday, 8)], ['In einer Woche', at(7, 8)]];
+  return [...(new Date().getHours() < 16 ? [[t('This evening, 6 pm'), at(0, 18)] as [string, number]] : []), [t('Tomorrow, 8 am'), at(1, 8)], [t('Monday, 8 am'), at(toMonday, 8)], [t('In one week'), at(7, 8)]];
 }
 
 export function MailPage() {
@@ -33,7 +34,7 @@ export function MailPage() {
   const [drawer, setDrawer] = useState(false);
   const listRef = useRef<HTMLDivElement>(null), searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { const t = setTimeout(() => setSearch(query.trim()), 220); return () => clearTimeout(t); }, [query]);
+  useEffect(() => { const timer = setTimeout(() => setSearch(query.trim()), 220); return () => clearTimeout(timer); }, [query]);
   const isLocal = 'local' in place;
   const path = useMemo(() => {
     if ('local' in place) return null;
@@ -51,7 +52,7 @@ export function MailPage() {
   const act = async (targets: MessageSummary[], action: Action, done?: string) => {
     if (!targets.length) return;
     if (LEAVES.includes(action.type)) {
-      const gone = new Set(targets.map((t) => t.id)), at = rows.findIndex((r) => r.id === open);
+      const gone = new Set(targets.map((x) => x.id)), at = rows.findIndex((r) => r.id === open);
       if (open && gone.has(open)) setOpen(rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
       setMarked(new Set());
     }
@@ -77,8 +78,7 @@ export function MailPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
       const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
       const run = (fn: () => unknown) => { e.preventDefault(); void fn(); };
       if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
@@ -87,8 +87,8 @@ export function MailPage() {
       if (mod || e.altKey) return;
       if (e.key === 'ArrowDown') return run(() => step(1));
       if (e.key === 'ArrowUp') return run(() => step(-1));
-      if (e.key === 'Delete') return run(() => act(selection, { type: 'delete' }, 'Gelöscht'));
-      if (key === 'e') return run(() => act(selection, { type: 'archive' }, 'Archiviert'));
+      if (e.key === 'Delete') return run(() => act(selection, { type: 'delete' }, t('Deleted')));
+      if (key === 'e') return run(() => act(selection, { type: 'archive' }, t('Archived')));
       if (key === 'u') return run(() => act(selection, { type: 'unread' }));
       if (key === 'm') return run(() => act(selection, { type: current?.flagged ? 'unflag' : 'flag' }));
       if (key === '/') return run(() => searchRef.current?.focus());
@@ -98,37 +98,37 @@ export function MailPage() {
     return () => removeEventListener('keydown', onKey);
   });
 
-  const title = 'view' in place ? { inbox: 'Posteingang', ai: 'Entwürfe bereit', flagged: 'Markiert', snoozed: 'Wiedervorlage' }[place.view]
-    : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : place.local === 'drafts' ? 'Begonnene Mails' : 'Postausgang';
+  const title = 'view' in place ? { inbox: t('Inbox'), ai: t('Drafts ready'), flagged: t('Flagged'), snoozed: t('Snoozed') }[place.view]
+    : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : place.local === 'drafts' ? t('Drafts') : t('Outbox');
   let group = '';
   return (
     <main className={`mail${open ? ' reading' : ''}`}>
-      <FolderPane place={place} onChoose={choose} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, `Nach „${folder.name}“ verschoben`)} />
-      <section className="list-pane" aria-label="Nachrichten">
+      <FolderPane place={place} onChoose={choose} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
+      <section className="list-pane" aria-label={t('Messages')}>
         <div className="search">
-          <span className="only-small"><IconButton label="Ordner" onClick={() => setDrawer(true)}><MenuIcon size={19} /></IconButton></span>
-          <label><Search size={16} /><input ref={searchRef} type="search" placeholder="Suchen, z. B. von:meier hat:anlage" aria-label="Suchen" value={query}
-            title={'von: an: betreff: text: hat:anlage ist:ungelesen ist:markiert\nvor:2026-01-31 nach:2026-01-01 "genauer Text"'} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} /></label>
+          <span className="only-small"><IconButton label={t('Folders')} onClick={() => setDrawer(true)}><MenuIcon size={19} /></IconButton></span>
+          <label><Search size={16} /><input ref={searchRef} type="search" placeholder={t('Search, e.g. from:smith has:attachment')} aria-label={t('Search')} value={query}
+            title={t('from: to: subject: text: has:attachment is:unread is:flagged\nbefore:2026-01-31 after:2026-01-01 "exact phrase"')} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} /></label>
         </div>
         {marked.size > 1 ? (
           <div className="list-head marked">
-            <strong>{marked.size} ausgewählt</strong>
+            <strong>{t('{n} selected', { n: marked.size })}</strong>
             <RowActions rows={selection} act={act} />
-            <IconButton label="Auswahl aufheben" onClick={() => setMarked(new Set())}><X size={17} /></IconButton>
+            <IconButton label={t('Clear selection')} onClick={() => setMarked(new Set())}><X size={17} /></IconButton>
           </div>
         ) : (
           <div className="list-head">
-            <h1>{search ? 'Suchergebnisse' : title}</h1>
+            <h1>{search ? t('Search results') : title}</h1>
             {!isLocal && (
-              <select aria-label="Filter" value={filter} onChange={(e) => { setFilter(e.target.value as Filter); setLimit(PAGE); }}>
-                <option value="">Alle</option><option value="unread">Ungelesen</option><option value="flagged">Markiert</option><option value="attachments">Mit Anlage</option><option value="ai">Entwurf bereit</option>
+              <select aria-label={t('Filter')} value={filter} onChange={(e) => { setFilter(e.target.value as Filter); setLimit(PAGE); }}>
+                <option value="">{t('All')}</option><option value="unread">{t('Unread')}</option><option value="flagged">{t('Flagged')}</option><option value="attachments">{t('With attachment')}</option><option value="ai">{t('Draft ready')}</option>
               </select>
             )}
           </div>
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
-          {isLocal ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title="Laden fehlgeschlagen"><p>{error.message}</p></Empty>
-            : !rows.length ? !isPending && <Empty icon={<Inbox size={28} strokeWidth={1.5} />} title={search ? 'Nichts gefunden' : filter ? 'Kein Treffer in diesem Filter' : 'Hier ist nichts zu tun'} />
+          {isLocal ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
+            : !rows.length ? !isPending && <Empty icon={<Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')} />
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
                 group = g;
@@ -144,14 +144,14 @@ export function MailPage() {
                   </div>
                 );
               })}
-          {rows.length >= limit && limit < 200 && <button type="button" className="more" onClick={() => setLimit(Math.min(limit + PAGE, 200))}>Weitere laden</button>}
-          {rows.length >= 200 && <p className="more-hint">Ältere Nachrichten findest du über die Suche, z. B. mit „vor:2026-01-31“.</p>}
+          {rows.length >= limit && limit < 200 && <button type="button" className="more" onClick={() => setLimit(Math.min(limit + PAGE, 200))}>{t('Load more')}</button>}
+          {rows.length >= 200 && <p className="more-hint">{t('Use the search to find older messages, e.g. “before:2026-01-31”.')}</p>}
         </div>
       </section>
-      <section className="read-pane" aria-label="Lesebereich">
+      <section className="read-pane" aria-label={t('Reading pane')}>
         {open ? <Reader id={open} key={open} act={act} summary={current} onBack={() => setOpen(null)} actions={(m) => <RowActions rows={[current ?? { ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} />
-          : <Empty icon={<MailOpen size={34} strokeWidth={1.3} />} title={boot.counts.aiReady ? `${boot.counts.aiReady === 1 ? 'Ein Antwortentwurf liegt' : `${boot.counts.aiReady} Antwortentwürfe liegen`} bereit` : 'Keine Nachricht ausgewählt'}>
-            {boot.counts.aiReady > 0 && <Button onClick={() => choose({ view: 'ai' })}>Entwürfe ansehen</Button>}
+          : <Empty icon={<MailOpen size={34} strokeWidth={1.3} />} title={boot.counts.aiReady ? boot.counts.aiReady === 1 ? t('One reply draft is ready') : t('{n} reply drafts are ready', { n: boot.counts.aiReady }) : t('No message selected')}>
+            {boot.counts.aiReady > 0 && <Button onClick={() => choose({ view: 'ai' })}>{t('View drafts')}</Button>}
           </Empty>}
       </section>
     </main>
@@ -172,7 +172,7 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Pla
       onDrop: (e: DragEvent) => { e.preventDefault(); setOver(false); onDropMail(folder, JSON.parse(e.dataTransfer.getData('application/x-chatlook')) as number[]); },
     };
     return (
-      <button type="button" className={`folder${over ? ' over' : ''}`} style={{ paddingLeft: 12 + depth * 14 }} aria-current={JSON.stringify(to) === key || undefined} onClick={() => onChoose(to)} {...drop}
+      <button type="button" className={`folder${over ? ' over' : ''}`} style={{ paddingInlineStart: 12 + depth * 14 }} aria-current={JSON.stringify(to) === key || undefined} onClick={() => onChoose(to)} {...drop}
         onContextMenu={folder && !folder.role ? (e) => { e.preventDefault(); setEdit({ accountId: folder.accountId, folder, name: folder.name }); } : undefined}>
         {icon}<span>{label}</span>{!!count && <b className={mark ? 'mark' : ''}>{count}</b>}
       </button>
@@ -184,44 +184,44 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Pla
   return (
     <>
       {open && <div className="scrim" onClick={onClose} />}
-      <aside className={`folders${open ? ' open' : ''}`} aria-label="Ordner">
+      <aside className={`folders${open ? ' open' : ''}`} aria-label={t('Folders')}>
         <div className="folders-top">
-          <Button kind="main" icon={<PenLine size={16} />} onClick={() => { const a = boot.accounts[0]!; compose(emptyMail(a.id, a.signature)); onClose(); }}>Neue E-Mail</Button>
-          <IconButton label="Senden und empfangen" onClick={() => void sync()} disabled={syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} /></IconButton>
+          <Button kind="main" icon={<PenLine size={16} />} onClick={() => { const a = boot.accounts[0]!; compose(emptyMail(a.id, a.signature)); onClose(); }}>{t('New message')}</Button>
+          <IconButton label={t('Send and receive')} onClick={() => void sync()} disabled={syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} /></IconButton>
         </div>
         <div className="folders-scroll">
-          <Item to={{ view: 'inbox' }} icon={<Inbox {...s} />} label={boot.accounts.length > 1 ? 'Alle Posteingänge' : 'Posteingang'} count={boot.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0)} />
-          <Item to={{ view: 'ai' }} icon={<PenLine {...s} />} label="Entwürfe bereit" count={counts.aiReady} mark />
-          <Item to={{ view: 'flagged' }} icon={<Flag {...s} />} label="Markiert" count={counts.flagged} />
-          <Item to={{ view: 'snoozed' }} icon={<Clock {...s} />} label="Wiedervorlage" count={counts.snoozed} />
-          {counts.drafts > 0 && <Item to={{ local: 'drafts' }} icon={<MailIcon {...s} />} label="Begonnene Mails" count={counts.drafts} />}
-          {counts.outbox > 0 && <Item to={{ local: 'outbox' }} icon={<Send {...s} />} label="Postausgang" count={counts.outbox} />}
+          <Item to={{ view: 'inbox' }} icon={<Inbox {...s} />} label={boot.accounts.length > 1 ? t('All inboxes') : t('Inbox')} count={boot.folders.filter((f) => f.role === 'inbox').reduce((n, f) => n + f.unread, 0)} />
+          <Item to={{ view: 'ai' }} icon={<PenLine {...s} />} label={t('Drafts ready')} count={counts.aiReady} mark />
+          <Item to={{ view: 'flagged' }} icon={<Flag {...s} />} label={t('Flagged')} count={counts.flagged} />
+          <Item to={{ view: 'snoozed' }} icon={<Clock {...s} />} label={t('Snoozed')} count={counts.snoozed} />
+          {counts.drafts > 0 && <Item to={{ local: 'drafts' }} icon={<MailIcon {...s} />} label={t('Drafts')} count={counts.drafts} />}
+          {counts.outbox > 0 && <Item to={{ local: 'outbox' }} icon={<Send {...s} />} label={t('Outbox')} count={counts.outbox} />}
           {boot.accounts.map((a) => (
             <div key={a.id} className="account">
               <h2 title={a.error ?? a.email}>
-                <span className={`dot ${a.state}`} role="img" aria-label={{ online: 'Verbunden', connecting: 'Verbindet', offline: 'Offline', 'auth-error': 'Anmeldung nötig' }[a.state]} />
-                <span>{a.email}</span>
-                <IconButton label="Neuer Ordner" onClick={() => setEdit({ accountId: a.id, folder: null, name: '' })}><FolderPlus size={14} /></IconButton>
+                <span className={`dot ${a.state}`} role="img" aria-label={{ online: t('Connected'), connecting: t('Connecting'), offline: t('Offline'), 'auth-error': t('Sign-in required') }[a.state]} />
+                <span dir="ltr">{a.email}</span>
+                <IconButton label={t('New folder')} onClick={() => setEdit({ accountId: a.id, folder: null, name: '' })}><FolderPlus size={14} /></IconButton>
               </h2>
               {a.error && <p className="account-error">{a.error}</p>}
               {folderTree(boot.folders, a.id).map(({ folder: f, depth }) => <Item key={f.id} to={{ folderId: f.id }} label={f.name} count={f.role === 'drafts' ? f.total : f.unread} depth={depth} folder={f} />)}
             </div>
           ))}
           {boot.categories.length > 0 && (
-            <div className="account"><h2><span>Kategorien</span></h2>
+            <div className="account"><h2><span>{t('Categories')}</span></h2>
               {boot.categories.map((c) => <Item key={c.id} to={{ categoryId: c.id }} icon={<i className="swatch" style={{ background: c.color }} />} label={c.name} />)}
             </div>
           )}
         </div>
       </aside>
       {edit && (
-        <Dialog title={edit.folder ? 'Ordner bearbeiten' : 'Neuer Ordner'} onClose={() => setEdit(null)} footer={<>
-          {edit.folder && <Button kind="danger" onClick={async () => { if (confirm(`„${edit.folder!.name}“ mit allen Nachrichten löschen?`)) { await ui.attempt(api('POST', '/folders', { type: 'delete', id: edit.folder!.id }), 'Ordner gelöscht'); setEdit(null); } }}>Ordner löschen</Button>}
+        <Dialog title={edit.folder ? t('Edit folder') : t('New folder')} onClose={() => setEdit(null)} footer={<>
+          {edit.folder && <Button kind="danger" onClick={async () => { if (confirm(t('Delete “{folder}” and all messages in it?', { folder: edit.folder!.name }))) { await ui.attempt(api('POST', '/folders', { type: 'delete', id: edit.folder!.id }), t('Folder deleted')); setEdit(null); } }}>{t('Delete folder')}</Button>}
           <Button kind="main" disabled={!edit.name.trim()} onClick={async () => {
             const ok = await ui.attempt(api('POST', '/folders', edit.folder ? { type: 'rename', id: edit.folder.id, name: edit.name.trim() } : { type: 'create', accountId: edit.accountId, parentId: null, name: edit.name.trim() }));
             if (ok) setEdit(null);
-          }}>{edit.folder ? 'Umbenennen' : 'Anlegen'}</Button></>}>
-          <label className="field"><span>Name</span><input autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+          }}>{edit.folder ? t('Rename') : t('Create')}</Button></>}>
+          <label className="field"><span>{t('Name')}</span><input autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
         </Dialog>
       )}
     </>
@@ -236,20 +236,20 @@ function RowActions({ rows, act }: { rows: MessageSummary[]; act: (rows: Message
   const flagged = rows.every((x) => x.flagged), unread = rows.some((x) => !x.seen);
   return (
     <div className="actions">
-      <IconButton label="Archivieren (E)" onClick={() => void act(rows, { type: 'archive' }, 'Archiviert')}><Archive size={17} /></IconButton>
-      <IconButton label="Löschen (Entf)" onClick={() => void act(rows, { type: 'delete' }, 'Gelöscht')}><Trash2 size={17} /></IconButton>
-      <IconButton label={flagged ? 'Markierung entfernen (M)' : 'Markieren (M)'} on={flagged} onClick={() => void act(rows, { type: flagged ? 'unflag' : 'flag' })}><Flag size={17} /></IconButton>
-      <Menu label="Wiedervorlage" icon={<Clock size={17} />}>{(close) => <>
-        {snoozeTimes().map(([label, until]) => <button key={label} type="button" onClick={() => { close(); void act(rows, { type: 'snooze', until }, `Kommt wieder: ${label}`); }}>{label}</button>)}
-        {rows.some((x) => x.snoozedUntil) && <button type="button" onClick={() => { close(); void act(rows, { type: 'unsnooze' }); }}>Zurück in den Posteingang</button>}
+      <IconButton label={t('Archive (E)')} onClick={() => void act(rows, { type: 'archive' }, t('Archived'))}><Archive size={17} /></IconButton>
+      <IconButton label={t('Delete (Del)')} onClick={() => void act(rows, { type: 'delete' }, t('Deleted'))}><Trash2 size={17} /></IconButton>
+      <IconButton label={flagged ? t('Remove flag (M)') : t('Flag (M)')} on={flagged} onClick={() => void act(rows, { type: flagged ? 'unflag' : 'flag' })}><Flag size={17} /></IconButton>
+      <Menu label={t('Snoozed')} icon={<Clock size={17} />}>{(close) => <>
+        {snoozeTimes().map(([label, until]) => <button key={label} type="button" onClick={() => { close(); void act(rows, { type: 'snooze', until }, t('Coming back: {when}', { when: label })); }}>{label}</button>)}
+        {rows.some((x) => x.snoozedUntil) && <button type="button" onClick={() => { close(); void act(rows, { type: 'unsnooze' }); }}>{t('Back to the inbox')}</button>}
       </>}</Menu>
-      {one && <Menu label="Verschieben" icon={<FolderInput size={17} />}>{(close) => folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
-        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingLeft: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, `Nach „${folder.name}“ verschoben`); }}>{folder.name}</button>)}</Menu>}
-      <Menu label="Weitere Aktionen" icon={<MoreHorizontal size={17} />}>{(close) => <>
-        <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />Als {unread ? 'gelesen' : 'ungelesen'} kennzeichnen</button>
-        <button type="button" onClick={() => { close(); void act(rows, { type: 'junk' }, 'Als Junk verschoben'); }}><ShieldAlert size={15} />Als Junk verschieben</button>
+      {one && <Menu label={t('Move')} icon={<FolderInput size={17} />}>{(close) => folderTree(boot.folders, r.accountId).filter(({ folder }) => folder.id !== r.folderId)
+        .map(({ folder, depth }) => <button key={folder.id} type="button" style={{ paddingInlineStart: 12 + depth * 12 }} onClick={() => { close(); void act(rows, { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name })); }}>{folder.name}</button>)}</Menu>}
+      <Menu label={t('More actions')} icon={<MoreHorizontal size={17} />}>{(close) => <>
+        <button type="button" onClick={() => { close(); void act(rows, { type: unread ? 'read' : 'unread' }); }}><MailOpen size={15} />{unread ? t('Mark as read') : t('Mark as unread')}</button>
+        <button type="button" onClick={() => { close(); void act(rows, { type: 'junk' }, t('Moved to junk')); }}><ShieldAlert size={15} />{t('Move to junk')}</button>
         {boot.categories.length > 0 && <hr />}
-        {boot.categories.map((c) => { const has = rows.every((x) => x.categoryIds.includes(c.id)); return <button key={c.id} type="button" onClick={() => { close(); void act(rows, { type: has ? 'uncategory' : 'category', categoryId: c.id }); }}><Tag size={15} style={{ color: c.color }} />{c.name}{has && ' entfernen'}</button>; })}
+        {boot.categories.map((c) => { const has = rows.every((x) => x.categoryIds.includes(c.id)); return <button key={c.id} type="button" onClick={() => { close(); void act(rows, { type: has ? 'uncategory' : 'category', categoryId: c.id }); }}><Tag size={15} style={{ color: c.color }} />{has ? t('Remove {name}', { name: c.name }) : c.name}</button>; })}
       </>}</Menu>
     </div>
   );
@@ -258,27 +258,27 @@ function RowActions({ rows, act }: { rows: MessageSummary[]; act: (rows: Message
 function Row({ r, on, marked, onOpen, onDrag, act }: { r: MessageSummary; on: boolean; marked: boolean; onOpen: (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void; onDrag: (e: DragEvent) => void; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void> }) {
   const { boot } = useApp();
   const sent = boot.folders.find((f) => f.id === r.folderId)?.role === 'sent';
-  const who = sent ? `An ${r.to.map(nameOf).join(', ')}` : nameOf(r.from);
+  const who = sent ? t('To {names}', { names: r.to.map(nameOf).join(', ') }) : nameOf(r.from);
   const categories = boot.categories.filter((c) => r.categoryIds.includes(c.id));
   const status = r.ai?.status;
   return (
     <div id={`m${r.id}`} role="option" aria-selected={on || marked} tabIndex={0} draggable onDragStart={onDrag} className={`row${on ? ' on' : ''}${marked ? ' marked' : ''}${r.threadUnread ? ' unread' : ''}`}
       onClick={onOpen} onKeyDown={(e: KeyEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(e); } }}>
       <div className="row-1"><span className="who">{who}{r.threadCount > 1 && <i>{r.threadCount}</i>}</span>
-        {r.importance === 'high' && <AlertTriangle size={13} className="high" aria-label="Wichtig" />}{r.hasAttachments && <Paperclip size={13} aria-label="Mit Anlage" />}{r.flagged && <Flag size={13} className="flagged" aria-label="Markiert" />}
-        <time>{r.snoozedUntil ? `bis ${when(r.snoozedUntil)}` : when(r.date)}</time></div>
-      <div className="row-2">{r.subject || '(Kein Betreff)'}</div>
-      <div className="row-3">{r.ai?.summary || r.snippet}</div>
+        {r.importance === 'high' && <AlertTriangle size={13} className="high" aria-label={t('Important')} />}{r.hasAttachments && <Paperclip size={13} aria-label={t('With attachment')} />}{r.flagged && <Flag size={13} className="flagged" aria-label={t('Flagged')} />}
+        <time>{r.snoozedUntil ? t('until {when}', { when: when(r.snoozedUntil) }) : when(r.date)}</time></div>
+      <div className="row-2" dir="auto">{r.subject || t('(No subject)')}</div>
+      <div className="row-3" dir="auto">{r.ai?.summary || r.snippet}</div>
       {(status === 'ready' || status === 'queued' || status === 'triaging' || status === 'drafting' || categories.length > 0) && (
         <div className="row-4">
-          {status === 'ready' && <span className="chip mark">Entwurf bereit</span>}
-          {(status === 'queued' || status === 'triaging' || status === 'drafting') && <span className="chip busy">{status === 'drafting' ? 'Entwurf entsteht' : status === 'triaging' ? 'Wird gelesen' : 'Wartet auf KI'}</span>}
+          {status === 'ready' && <span className="chip mark">{t('Draft ready')}</span>}
+          {(status === 'queued' || status === 'triaging' || status === 'drafting') && <span className="chip busy">{status === 'drafting' ? t('Draft in progress') : status === 'triaging' ? t('Being read') : t('Waiting for AI')}</span>}
           {categories.map((c) => <span key={c.id} className="chip"><i className="swatch" style={{ background: c.color }} />{c.name}</span>)}
         </div>
       )}
       <div className="row-hover" onClick={(e) => e.stopPropagation()}>
-        <IconButton label="Archivieren" tabIndex={-1} onClick={() => void act([r], { type: 'archive' }, 'Archiviert')}><Archive size={15} /></IconButton>
-        <IconButton label="Löschen" tabIndex={-1} onClick={() => void act([r], { type: 'delete' }, 'Gelöscht')}><Trash2 size={15} /></IconButton>
+        <IconButton label={t('Archive')} tabIndex={-1} onClick={() => void act([r], { type: 'archive' }, t('Archived'))}><Archive size={15} /></IconButton>
+        <IconButton label={t('Delete')} tabIndex={-1} onClick={() => void act([r], { type: 'delete' }, t('Deleted'))}><Trash2 size={15} /></IconButton>
       </div>
     </div>
   );
@@ -291,20 +291,20 @@ function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
   const items = useGet<OutboxItem[]>('outbox', kind === 'outbox' ? '/outbox' : null).data ?? [];
   if (kind === 'drafts') return drafts.length ? drafts.map((d) => (
     <div key={d.id} className="row" role="option" aria-selected={false} tabIndex={0} onClick={() => compose(d.payload, d.id)} onKeyDown={(e) => { if (e.key === 'Enter') compose(d.payload, d.id); }}>
-      <div className="row-1"><span className="who">{d.payload.to.map(nameOf).join(', ') || 'Noch kein Empfänger'}</span><time>{when(d.updatedAt)}</time></div>
-      <div className="row-2">{d.payload.subject || '(Kein Betreff)'}</div>
+      <div className="row-1"><span className="who">{d.payload.to.map(nameOf).join(', ') || t('No recipient yet')}</span><time>{when(d.updatedAt)}</time></div>
+      <div className="row-2" dir="auto">{d.payload.subject || t('(No subject)')}</div>
     </div>
-  )) : <Empty title="Keine begonnenen Mails" />;
-  const status = (i: OutboxItem) => (i.status === 'failed' ? 'Nicht gesendet' : i.status === 'uncertain' ? 'Unklar, ob gesendet' : i.status === 'sending' ? 'Wird gesendet' : i.sendAt > Date.now() + 120_000 ? `Geplant: ${when(i.sendAt)}` : 'Wartet auf Versand');
+  )) : <Empty title={t('No unfinished messages')} />;
+  const status = (i: OutboxItem) => (i.status === 'failed' ? t('Not sent') : i.status === 'uncertain' ? t('Unclear whether sent') : i.status === 'sending' ? t('Sending') : i.sendAt > Date.now() + 120_000 ? t('Scheduled: {when}', { when: when(i.sendAt) }) : t('Waiting to be sent'));
   return items.length ? items.map((i) => (
     <div key={i.id} className="row static">
       <div className="row-1"><span className="who">{i.to.map(nameOf).join(', ')}</span></div>
-      <div className="row-2">{i.subject || '(Kein Betreff)'}</div>
+      <div className="row-2" dir="auto">{i.subject || t('(No subject)')}</div>
       <div className={`row-3${i.status === 'failed' || i.status === 'uncertain' ? ' error' : ''}`}>{status(i)}{i.error ? `: ${i.error}` : ''}</div>
       <div className="row-buttons">
-        <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload); }}>Bearbeiten</Button>
-        {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm('Die Nachricht wurde vielleicht schon gesendet. Trotzdem noch einmal senden?')) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>Jetzt senden</Button>}
+        <Button onClick={async () => { const r = await ui.attempt(api<{ payload: LocalDraft['payload'] | null }>('POST', `/outbox/${i.id}/cancel`)); if (r?.payload) compose(r.payload); }}>{t('Edit')}</Button>
+        {i.status !== 'sending' && <Button onClick={() => { if (i.status !== 'uncertain' || confirm(t('The message may already have been sent. Send it once more anyway?'))) void ui.attempt(api('POST', `/outbox/${i.id}/retry`)); }}>{t('Send now')}</Button>}
       </div>
     </div>
-  )) : <Empty title="Der Postausgang ist leer" />;
+  )) : <Empty title={t('The outbox is empty')} />;
 }

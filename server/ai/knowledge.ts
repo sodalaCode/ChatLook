@@ -1,5 +1,6 @@
 import { extname } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
+import { t } from '../../shared/i18n.ts';
 import type { AiSource, KnowledgeDoc } from '../../shared/types.ts';
 import type { Db } from '../db.ts';
 import { htmlToText } from '../mail/html.ts';
@@ -38,7 +39,7 @@ export async function extractText(name: string, data: Buffer): Promise<string> {
   if (ext === '.eml') { const m = await parseMime(data); return `${m.subject}\n${m.from.name} ${m.from.address}\n\n${m.text}`; }
   if (['.html', '.htm'].includes(ext)) return htmlToText(decode(data));
   if (TEXT_TYPES.includes(ext)) return decode(data);
-  throw new Error(`Dateityp ${ext || 'unbekannt'} wird nicht unterstützt. Möglich sind: ${SUPPORTED.join(', ')}`);
+  throw new Error(t('Files of the type {type} are not supported. Possible are: {list}', { type: ext || '?', list: SUPPORTED.join(', ') }));
 }
 
 /** Splits at paragraph or sentence borders, with a little overlap so that no statement is cut in half. */
@@ -69,9 +70,9 @@ export class Knowledge {
       .map((r) => ({ id: r.id, name: r.name, bytes: r.bytes, chunks: r.chunks, addedAt: r.added_at }));
   }
   async add(name: string, data: Buffer): Promise<void> {
-    if (data.length > MAX_BYTES) throw new Error('Die Datei ist größer als 50 MB.');
+    if (data.length > MAX_BYTES) throw new Error(t('The file is larger than 50 MB.'));
     const parts = chunk(await extractText(name, data));
-    if (!parts.length) throw new Error('In der Datei wurde kein Text gefunden. Eingescannte PDFs brauchen vorher eine Texterkennung.');
+    if (!parts.length) throw new Error(t('No text was found in the file. Scanned PDFs need text recognition first.'));
     this.#db.tx(() => {
       this.#db.run('DELETE FROM docs WHERE name = ?', name); // a new version replaces the old one
       const { id } = this.#db.run('INSERT INTO docs (name, bytes, added_at) VALUES (?, ?, ?)', name, data.length, Date.now());

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import ICAL from 'ical.js';
+import { locale, msg, t } from '../../shared/i18n.ts';
 import type { Attendee, CalendarOccurrence, ComposePayload, EventInput, EventScope, InviteInfo } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
@@ -15,7 +16,7 @@ const REMOTE_PAST = 60 * DAY, REMOTE_FUTURE = 400 * DAY;
 /** Changed dates of a series are stored as events of their own; the date itself is excluded from the series. */
 const storedUid = (e: IcsEvent) => (e.recurrence ? `${e.uid}#${e.recurrence.utc}` : e.uid);
 type Response = 'accepted' | 'tentative' | 'declined';
-const ANSWER: Record<Response, string> = { accepted: 'Zugesagt', tentative: 'Mit Vorbehalt', declined: 'Abgesagt' };
+const ANSWER: Record<Response, string> = { accepted: msg('Accepted'), tentative: msg('Tentative'), declined: msg('Declined') };
 
 export class CalendarService {
   #db: Db; #mail: MailService; #outbox: Outbox; #bus: EventBus;
@@ -63,9 +64,9 @@ export class CalendarService {
 
   // ---- changing ----
   #check(e: EventInput) {
-    if (!validTz(e.tz)) throw new Error('Unbekannte Zeitzone.');
-    if (localDiff(e.start, e.end) <= 0) throw new Error('Das Ende muss nach dem Beginn liegen.');
-    if (e.rrule) { try { ICAL.Recur.fromString(e.rrule); } catch { throw new Error('Die Wiederholung ist ungültig.'); } }
+    if (!validTz(e.tz)) throw new Error(t('Unknown time zone.'));
+    if (localDiff(e.start, e.end) <= 0) throw new Error(t('The end has to be after the start.'));
+    if (e.rrule) { try { ICAL.Recur.fromString(e.rrule); } catch { throw new Error(t('The recurrence is invalid.')); } }
   }
   #columns(e: EventInput) {
     const r = { all_day: Number(e.allDay), tz: e.tz } as Row;
@@ -81,7 +82,7 @@ export class CalendarService {
       return this.syncRemote(e.accountId, true);
     }
     const organizer = sendFrom ? this.#mail.account(sendFrom) : null;
-    if (e.attendees.length && !organizer) throw new Error('Für Einladungen wird ein E-Mail-Konto als Absender benötigt.');
+    if (e.attendees.length && !organizer) throw new Error(t('Invitations need an email account as the sender.'));
     const { id } = this.#db.run(`INSERT INTO events (title, location, description, start_local, end_local, tz, all_day, start_utc, end_utc, rrule, reminder_minutes, show_as,
       uid, organizer, attendees, is_organizer, invite_account_id) VALUES (${Array(17).fill('?').join(',')})`, ...this.#columns(e),
       `${randomUUID()}@chatlook`, organizer && e.attendees.length ? JSON.stringify({ name: organizer.name, address: organizer.email }) : null,
@@ -135,8 +136,8 @@ export class CalendarService {
     this.#bus.emit({ type: 'calendar' });
   }
 
-  #event(id: number): Row { const r = this.#db.get('SELECT * FROM events WHERE id = ?', id); if (!r) throw new Error('Den Termin gibt es nicht mehr.'); return r; }
-  #remoteCalendar(accountId: number) { const c = this.#mail.provider(accountId).calendar; if (!c) throw new Error('Dieses Konto hat keinen Serverkalender.'); return c; }
+  #event(id: number): Row { const r = this.#db.get('SELECT * FROM events WHERE id = ?', id); if (!r) throw new Error(t('The event no longer exists.')); return r; }
+  #remoteCalendar(accountId: number) { const c = this.#mail.provider(accountId).calendar; if (!c) throw new Error('This account has no server calendar.'); return c; }
   #exclude(r: Row, start: number) {
     this.#db.run('UPDATE events SET exdates = ?, sequence = sequence + 1 WHERE id = ?', JSON.stringify([...JSON.parse(r.exdates), this.#local(start, r)]), r.id);
   }
@@ -150,8 +151,8 @@ export class CalendarService {
     };
   }
   #when(start: number, end: number, allDay: boolean, tz: string) {
-    if (allDay) return new Date(start).toLocaleDateString('de-DE', { dateStyle: 'full', timeZone: 'UTC' });
-    return `${new Date(start).toLocaleString('de-DE', { dateStyle: 'full', timeStyle: 'short', timeZone: tz })} – ${new Date(end).toLocaleTimeString('de-DE', { timeStyle: 'short', timeZone: tz })}`;
+    if (allDay) return new Date(start).toLocaleDateString(locale(), { dateStyle: 'full', timeZone: 'UTC' });
+    return `${new Date(start).toLocaleString(locale(), { dateStyle: 'full', timeStyle: 'short', timeZone: tz })} – ${new Date(end).toLocaleTimeString(locale(), { timeStyle: 'short', timeZone: tz })}`;
   }
   #mailBase(accountId: number, subject: string, html: string): ComposePayload {
     return { accountId, mode: 'new', to: [], cc: [], bcc: [], subject, html, relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false };
@@ -159,8 +160,8 @@ export class CalendarService {
   #notifyAttendees(id: number, method: 'REQUEST' | 'CANCEL', to: { name: string; address: string }[]) {
     const r = this.#event(id);
     if (!to.length || !r.invite_account_id) return;
-    const html = `<p>${method === 'CANCEL' ? 'Der folgende Termin wurde abgesagt:' : 'Du bist zu diesem Termin eingeladen:'}</p><p><b>${escapeHtml(r.title)}</b><br>${escapeHtml(this.#when(r.start_utc, r.end_utc, !!r.all_day, r.tz))}${r.location ? `<br>${escapeHtml(r.location)}` : ''}</p>${textToHtml(r.description)}`;
-    const payload = this.#mailBase(r.invite_account_id, `${method === 'CANCEL' ? 'Abgesagt: ' : ''}${r.title}`, html);
+    const html = `<p>${method === 'CANCEL' ? t('This event has been cancelled:') : t('You are invited to this event:')}</p><p><b>${escapeHtml(r.title)}</b><br>${escapeHtml(this.#when(r.start_utc, r.end_utc, !!r.all_day, r.tz))}${r.location ? `<br>${escapeHtml(r.location)}` : ''}</p>${textToHtml(r.description)}`;
+    const payload = this.#mailBase(r.invite_account_id, `${method === 'CANCEL' ? `${t('Cancelled')}: ` : ''}${r.title}`, html);
     this.#outbox.enqueue({ ...payload, to: to.map(({ name, address }) => ({ name, address })) }, Date.now(), { ics: { method, content: buildIcs(method, [this.#ics(r)]) } });
   }
 
@@ -175,7 +176,7 @@ export class CalendarService {
 
   async respond(messageId: number, status: Response, comment: string) {
     const m = this.#mail.store.row(messageId);
-    if (!m?.ics) throw new Error('Diese Nachricht enthält keine Einladung.');
+    if (!m?.ics) throw new Error(t('This message contains no invitation.'));
     const account = this.#mail.account(m.account_id);
     const remote = this.#mail.provider(m.account_id).calendar;
     if (remote) {
@@ -185,11 +186,11 @@ export class CalendarService {
     }
     const { events } = parseIcs(m.ics);
     const e = events[0];
-    if (!e?.organizer) throw new Error('Die Einladung nennt keinen Organisator.');
+    if (!e?.organizer) throw new Error(t('The invitation names no organizer.'));
     const me = { name: account.name, address: account.email, status };
     const reply = buildIcs('REPLY', [{ ...e, attendees: [me], reminderMinutes: null }]);
-    const text = `${ANSWER[status]}: ${e.title}${comment ? `\n\n${comment}` : ''}`;
-    this.#outbox.enqueue({ ...this.#mailBase(m.account_id, `${ANSWER[status]}: ${e.title}`, textToHtml(text)), to: [e.organizer] }, Date.now(), { ics: { method: 'REPLY', content: reply } });
+    const text = `${t(ANSWER[status])}: ${e.title}${comment ? `\n\n${comment}` : ''}`;
+    this.#outbox.enqueue({ ...this.#mailBase(m.account_id, `${t(ANSWER[status])}: ${e.title}`, textToHtml(text)), to: [e.organizer] }, Date.now(), { ics: { method: 'REPLY', content: reply } });
     this.#db.tx(() => {
       this.#db.run('UPDATE messages SET invite_status = ? WHERE id = ?', status, messageId);
       if (this.#db.get('SELECT 1 FROM events WHERE account_id IS NULL AND uid = ? AND is_organizer = 1', e.uid)) return;
@@ -243,7 +244,7 @@ export class CalendarService {
           });
         } else continue;
         this.#bus.emit({ type: 'calendar' });
-      } catch (err) { console.error('Kalendernachricht:', (err as Error).message); }
+      } catch (err) { console.error('Calendar message:', (err as Error).message); }
     }
   }
 
@@ -295,7 +296,7 @@ export class CalendarService {
       const due = start - e.reminderMinutes * 60_000;
       if (due > now || start < now - 10 * 60_000) continue;
       if (!this.#db.run('INSERT OR IGNORE INTO reminders_shown VALUES (?, ?)', `${e.eventId}:${e.start}`, now).changes) continue;
-      this.#bus.emit({ type: 'notify', kind: 'reminder', title: e.title || '(Ohne Titel)', body: `${this.#when(e.start, e.end, e.allDay, Intl.DateTimeFormat().resolvedOptions().timeZone)}${e.location ? ` · ${e.location}` : ''}` });
+      this.#bus.emit({ type: 'notify', kind: 'reminder', title: e.title || t('(No title)'), body: `${this.#when(e.start, e.end, e.allDay, Intl.DateTimeFormat().resolvedOptions().timeZone)}${e.location ? ` · ${e.location}` : ''}` });
     }
     this.#db.run('DELETE FROM reminders_shown WHERE at < ?', now - 60 * DAY);
   }

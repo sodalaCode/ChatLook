@@ -1,93 +1,113 @@
 # ChatLook
 
-E-Mail, Kalender, Kontakte und Aufgaben in einem Programm. Die KI liest neue Mails und legt Antwortentwürfe bereit, bevor du die Mail öffnest. Gesendet wird nie etwas ohne dich.
+Email, calendar, contacts and tasks in one program. The AI reads new mail and has reply drafts ready before you open the message. Nothing is ever sent without you.
 
-- **Postfächer:** IMAP/SMTP, Exchange-Server (EWS), Microsoft 365 und Outlook.com (Graph), Gmail
-- **KI:** ChatGPT oder Claude, jeweils über die Anmeldung mit dem eigenen Konto, ohne API-Schlüssel
-- **Wissen:** eigene Dokumente auf dem Computer, MCP-Server, bei Claude auch die Connectors des Kontos
-- **Ohne Installation:** eine Datei je System, keine Administrator- oder root-Rechte. Startanleitung: [docs/desktop.md](docs/desktop.md)
+- **Mailboxes:** IMAP/SMTP, Exchange Server (EWS), Microsoft 365 and Outlook.com (Graph), Gmail
+- **AI:** ChatGPT or Claude, each by signing in with your own account, without an API key
+- **Knowledge:** your own documents on the computer, MCP servers, and with Claude also the connectors of your account
+- **Languages:** 30 of the most spoken languages in the world, see [Languages](#languages)
+- **No installation:** one file per system, no administrator or root rights. How to start it: [docs/desktop.md](docs/desktop.md)
 
-## Ausprobieren
+## Try it
 
 ```sh
 npm ci
 npm run demo
 ```
 
-Danach die im Terminal angezeigte Adresse öffnen. Die Demo enthält erfundene Mails und Beispielentwürfe und sendet nichts. Nötig ist Node.js ab 22.18.
+Then open the address shown in the terminal. The demo contains made-up mail and sample drafts and sends nothing. It needs Node.js 22.18 or later.
 
-## Was ChatLook kann
+## What ChatLook can do
 
-| Bereich | Funktionen |
+| Area | Features |
 | --- | --- |
-| Mail | mehrere Konten, gemeinsamer Posteingang, Unterhaltungen, Ordner, Suche (`von:`, `an:`, `betreff:`, `hat:anlage`), Kategorien, Markierungen, Wiedervorlage, Regeln, Signaturen, Anlagen, geplantes Senden, Senden rückgängig machen, Lesebestätigung, Abwesenheitsantwort |
-| Kalender | Tag, Arbeitswoche, Woche, Monat, Serien und Ausnahmen, Einladungen senden und beantworten, Erinnerungen, Import und Export (iCalendar) |
-| Kontakte, Aufgaben | anlegen, bearbeiten, vCard-Import und -Export, Aufgabe aus einer Mail |
-| KI | Vorsortieren mit Kurzfassung und Dringlichkeit, Entwurf mit Quellenangabe, offene Punkte, Nachbessern auf Zuruf, Schreibhilfe im Editor |
+| Mail | several accounts, shared inbox, conversations, folders, search, categories, flags, snooze, rules, signatures, attachments, scheduled sending, undo send, read receipts, automatic replies |
+| Calendar | day, work week, week, month, series and exceptions, send and answer invitations, reminders, import and export (iCalendar) |
+| Contacts, tasks | create, edit, vCard import and export, create a task from a message |
+| AI | triage with short summary and urgency, draft with sources, open points, refine on request, writing help in the editor |
 
-Bei Exchange und Microsoft 365 liegen Kalender, Kontakte, Aufgaben, Kategorien und Abwesenheit auf dem Server. IMAP kennt das alles nicht. Dort speichert ChatLook sie auf dem Computer, und die Abwesenheitsantwort funktioniert nur, solange ChatLook läuft.
+The search understands `from:` `to:` `subject:` `text:` `has:attachment` `is:unread` `is:read` `is:flagged` `before:2026-01-31` `after:2026-01-01`. The German names of these operators work too.
 
-## KI anmelden
+With Exchange and Microsoft 365, calendar, contacts, tasks, categories and automatic replies are stored on the server. IMAP has none of these. ChatLook then stores them on the computer, and the automatic reply only works while ChatLook is running.
 
-Unter **Einstellungen › KI**. Bevor du sie einschaltest: Neue Mails, der bisherige Verlauf und passende Auszüge aus deinem Wissen gehen dann an OpenAI beziehungsweise Anthropic. Kläre bei Firmenpostfächern vorher, ob das erlaubt ist. Einzelne Absender und Domains lassen sich ausschließen. Newsletter und automatische Mails werden gar nicht erst übertragen.
+## Languages
 
-**ChatGPT:** „Weiter mit ChatGPT“ öffnet den Browser. Nötig ist ein Plan, der die Nutzung in anderen Apps erlaubt (Go, Plus, Pro oder Business). OpenAI bietet diesen Weg ohne Antrag für quelloffene Apps an, die auf dem eigenen Computer laufen. Wer ChatLook kommerziell anbieten will, braucht eine Freigabe von OpenAI. ([Bedingungen](https://developers.openai.com/siwc/token-sharing-open-source), [Hilfe](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites))
+English, Chinese (Simplified and Traditional), Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian, Urdu, German, Japanese, Nigerian Pidgin, Marathi, Vietnamese, Telugu, Hausa, Turkish, Western Punjabi, Swahili, Filipino, Tamil, Persian, Korean, Thai, Javanese, Italian and Gujarati.
 
-**Claude:** Anthropic erlaubt fremden Apps keine eigene Anmeldung mit einem Claude-Konto. ChatLook benutzt deshalb das unveränderte Programm [Claude Code](https://code.claude.com/docs/en/setup), in dem du dich selbst anmeldest. Fehlt es, zeigt ChatLook unter **Einstellungen → KI** den Installationsbefehl; Administratorrechte sind nicht nötig. ChatLook sieht keine Zugangsdaten. ([Bedingungen](https://code.claude.com/docs/en/legal-and-compliance))
+ChatLook starts in the language of the system. If it does not have that language, it starts in English. You can choose another one under **Settings › General**. Drafts are written in the language of the mail, whatever you choose there.
 
-**Wissen:** Eigene GPTs, ChatGPT-Projekte und Claude-Projekte sind für andere Programme nicht erreichbar. Lade die Dokumente stattdessen unter **Wissen** hoch oder verbinde die Quelle als MCP-Server. Gib nur Werkzeuge frei, die lesen: Eine fremde Mail könnte sonst versuchen, über die KI etwas auszulösen.
+The selection follows the ranking by total number of speakers. Spoken languages without a written standard of their own share an entry: Egyptian Arabic uses Arabic, Wu uses Simplified Chinese, Cantonese uses Traditional Chinese. Except for German and English, the translations have not been checked by native speakers. Corrections are welcome.
 
-## Microsoft und Google einrichten
+## Sign in to the AI
 
-Beide verlangen, dass die App einmalig registriert ist. IMAP-Konten mit Passwort und eigene Exchange-Server brauchen das nicht.
+Under **Settings › AI**. Before you turn it on: new mail, the conversation so far and matching passages from your knowledge then go to OpenAI or Anthropic. For company mailboxes, find out first whether that is allowed. You can exclude individual senders and domains. Newsletters and automatic mail are not transmitted at all.
 
-### Microsoft 365 und Outlook.com
+**ChatGPT:** “Continue with ChatGPT” opens the browser. You need a plan that allows use in other apps (Go, Plus, Pro or Business). OpenAI offers this way without an application for open-source apps that run on your own computer. Anyone who wants to offer ChatLook commercially needs approval from OpenAI. ([Terms](https://developers.openai.com/siwc/token-sharing-open-source), [help](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites))
 
-1. [entra.microsoft.com](https://entra.microsoft.com) › App-Registrierungen › Neue Registrierung
-2. Kontotypen: beliebiges Organisationsverzeichnis und persönliche Microsoft-Konten
-3. Plattform „Mobilgerät- und Desktopanwendungen“, Umleitungs-URI `http://localhost/api/oauth/callback`
-4. Delegierte Graph-Berechtigungen: `openid profile email offline_access User.Read Mail.ReadWrite Mail.Send MailboxSettings.ReadWrite Calendars.ReadWrite Contacts.ReadWrite Tasks.ReadWrite`
-5. Die Anwendungs-ID in ChatLook unter **Einstellungen › Konten** eintragen. Ein Clientschlüssel ist nicht nötig.
+**Claude:** Anthropic does not allow third-party apps to have their own sign-in with a Claude account. ChatLook therefore uses the unmodified program [Claude Code](https://code.claude.com/docs/en/setup), in which you sign in yourself. If it is missing, ChatLook shows the installation command under **Settings › AI**; administrator rights are not needed. ChatLook does not see any credentials. ([Terms](https://code.claude.com/docs/en/legal-and-compliance))
 
-In Firmen muss oft die IT zustimmen. ChatLook nutzt für Microsoft 365 bewusst Graph, weil Microsoft [EWS in Exchange Online abschaltet](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-ews-exchange-online). Für eigene Exchange-Server bleibt EWS.
+**Knowledge:** Custom GPTs, ChatGPT projects and Claude projects cannot be reached by other programs. Upload the documents under **Knowledge** instead, or connect the source as an MCP server. Only allow tools that read: otherwise a message from a stranger could try to trigger something through the AI.
+
+## Set up Microsoft and Google
+
+Both require the app to be registered once. IMAP accounts with a password and your own Exchange servers do not need this.
+
+### Microsoft 365 and Outlook.com
+
+1. [entra.microsoft.com](https://entra.microsoft.com) › App registrations › New registration
+2. Account types: any organizational directory and personal Microsoft accounts
+3. Platform “Mobile and desktop applications”, redirect URI `http://localhost/api/oauth/callback`
+4. Delegated Graph permissions: `openid profile email offline_access User.Read Mail.ReadWrite Mail.Send MailboxSettings.ReadWrite Calendars.ReadWrite Contacts.ReadWrite Tasks.ReadWrite`
+5. Enter the application ID in ChatLook under **Settings › Accounts**. A client secret is not needed.
+
+In companies, the IT department often has to agree. ChatLook deliberately uses Graph for Microsoft 365 because Microsoft is [shutting down EWS in Exchange Online](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-ews-exchange-online). EWS remains for your own Exchange servers.
 
 ### Gmail
 
-Am einfachsten mit einem App-Passwort. Für die Google-Anmeldung in der Google Cloud Console einen OAuth-Client vom Typ „Desktop-App“ anlegen und Client-ID und Clientschlüssel eintragen. Solange die App bei Google nicht geprüft ist, gilt das nur für eingetragene Testnutzer, und die Anmeldung läuft nach etwa sieben Tagen ab.
+The easiest way is an app password. For signing in with Google, create an OAuth client of the type “Desktop app” in the Google Cloud Console and enter the client ID and client secret. As long as Google has not verified the app, this only works for registered test users, and the sign-in expires after about seven days.
 
-## Grenzen
+## Limits
 
-- Keine freigegebenen Postfächer, keine öffentlichen Ordner, kein CalDAV oder CardDAV. Bei Exchange und Microsoft 365 nur Standardkalender, -kontakte und -aufgaben.
-- Exchange und Microsoft 365 sind gegen nachgebaute Server getestet, noch nicht gegen echte. IMAP und SMTP laufen im Test gegen GreenMail.
-- Die ChatGPT-Anmeldung ist nach der veröffentlichten Beschreibung umgesetzt und gegen einen nachgebauten Dienst getestet. OpenAI bezeichnet diesen Zugang als Vorschau.
-- Die Programme sind nicht signiert. Windows und macOS warnen deshalb beim ersten Start, siehe [docs/desktop.md](docs/desktop.md).
+- No shared mailboxes, no public folders, no CalDAV or CardDAV. With Exchange and Microsoft 365 only the default calendar, contacts and tasks.
+- Exchange and Microsoft 365 are tested against mock servers, not yet against real ones. IMAP and SMTP are tested against GreenMail.
+- The ChatGPT sign-in follows the published description and is tested against a mock service. OpenAI calls this access a preview.
+- Except for German and English, the translations have not been checked by native speakers. Corrections are welcome.
+- The programs are not signed. Windows and macOS therefore show a warning at the first start, see [docs/desktop.md](docs/desktop.md).
 
-## Sicherheit
+## Security
 
-ChatLook besteht aus einem Server, der nur auf `127.0.0.1` lauscht, und einer Oberfläche mit zufälligem Zugangsschlüssel. Passwörter und Anmeldungen liegen verschlüsselt in der Datenbank. Die Mails selbst liegen dort unverschlüsselt, wie bei Outlook; schütze den Computer mit Festplattenverschlüsselung. HTML-Mails werden bereinigt und ohne Skripte in einem abgeschotteten Rahmen angezeigt, externe Bilder erst auf Wunsch geladen.
+ChatLook consists of a server that listens only on `127.0.0.1` and a user interface with a random access key. Passwords and sign-ins are stored encrypted in the database. The mail itself is stored there unencrypted, as in Outlook; protect the computer with disk encryption. HTML mail is cleaned and shown without scripts in an isolated frame, external images are loaded only on request.
 
-Einmal am Tag fragt ChatLook bei GitHub nach einer neuen Version (abschaltbar unter **Einstellungen › Allgemein**). Geladen und eingesetzt wird sie erst auf Klick, siehe [docs/desktop.md](docs/desktop.md#updates).
+Once a day ChatLook asks GitHub for a new version (can be turned off under **Settings › General**). It is downloaded and installed only when you click, see [docs/desktop.md](docs/desktop.md#updates).
 
-## Entwicklung
+## Development
 
 ```sh
-npm run dev         # Server und Oberfläche mit automatischem Neuladen
+npm run dev         # server and user interface with automatic reload
 npm run typecheck
 npm test
 ```
 
-Für die IMAP-Tests [GreenMail](https://repo1.maven.org/maven2/com/icegreen/greenmail-standalone/) laden und `GREENMAIL_JAR=/pfad/greenmail-standalone.jar` setzen (braucht Java). Ohne die Variable werden sie übersprungen.
+For the IMAP tests, download [GreenMail](https://repo1.maven.org/maven2/com/icegreen/greenmail-standalone/) and set `GREENMAIL_JAR=/path/greenmail-standalone.jar` (needs Java). Without the variable they are skipped.
 
-| Ordner | Inhalt |
+| Folder | Content |
 | --- | --- |
-| `server/providers` | IMAP, EWS, Graph hinter einer gemeinsamen Schnittstelle |
-| `server/mail`, `server/calendar` | Abgleich, Regeln, Postausgang, Termine |
-| `server/ai` | Vorsortieren und Entwürfe, ChatGPT, Claude, Wissen, MCP |
-| `web/src` | Oberfläche (React) |
-| `electron`, `scripts/desktop` | Desktop-Verpackung |
+| `server/providers` | IMAP, EWS, Graph behind a common interface |
+| `server/mail`, `server/calendar` | synchronization, rules, outbox, events |
+| `server/ai` | triage and drafts, ChatGPT, Claude, knowledge, MCP |
+| `web/src` | user interface (React) |
+| `shared` | types and translations |
+| `electron`, `scripts/desktop` | desktop packaging |
 
-## Lizenz
+### Add a language
 
-Copyright © 2026 sodalaCode. ChatLook ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE) (`AGPL-3.0-only`): Du darfst es benutzen, ändern und weitergeben. Wer es weitergibt oder geändert als Dienst im Netz anbietet, muss den Quellcode unter derselben Lizenz offenlegen. Es gibt keine Gewährleistung. Für eine Nutzung zu anderen Bedingungen den Rechteinhaber fragen.
+1. Create `shared/locales/xx.ts` (`xx` is the language code) in the same form as `de.ts`. The English text is the key, placeholders such as `{name}` stay as they are.
+2. Register it in `shared/i18n.ts`: `LANGUAGES`, `LOADERS` and `DEFAULT_REGION`, and `isRtl` if it is written from right to left.
+3. Add the code to `electronLanguages` in `electron-builder.yml` if Chromium has the language, otherwise a related one to `CHROMIUM` in `electron/language.ts`.
+4. `npm test` reports missing entries. Until they are there, ChatLook shows the English text.
 
-Die Lizenztexte der verwendeten Software sammelt `scripts/licenses.ts` bei jedem Bau; im Programm stehen sie unter **Einstellungen › Verwendete Software**.
+## License
+
+Copyright © 2026 sodalaCode. ChatLook is free software under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`): you may use, change and share it. Anyone who shares it, or offers a changed version as a service on a network, must disclose the source code under the same license. There is no warranty. For use under other terms, ask the copyright holder.
+
+`scripts/licenses.ts` collects the license texts of the software used at every build; in the program they are under **Settings › Third-party software**.

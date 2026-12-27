@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { locale, t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, OutboxItem } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
@@ -20,7 +21,7 @@ export class Outbox {
 
   start() {
     // The app died while handing over a mail: whether it left is unknown, so never send it again by itself.
-    this.#db.run(`UPDATE outbox SET status = 'uncertain', error = 'ChatLook wurde beim Senden beendet. Bitte im Ordner „Gesendet“ prüfen, ob die Nachricht angekommen ist.' WHERE status = 'sending'`);
+    this.#db.run(`UPDATE outbox SET status = 'uncertain', error = ? WHERE status = 'sending'`, t('ChatLook was closed while sending. Please check in the “Sent” folder whether the message went out.'));
     this.#schedule();
   }
   async stop() { this.#stopped = true; clearTimeout(this.#timer); await this.#busy; }
@@ -33,7 +34,7 @@ export class Outbox {
   }
 
   enqueue(payload: ComposePayload, sendAt: number, extra: SendExtra = {}): number {
-    if (!payload.to.length && !payload.cc.length && !payload.bcc.length) throw new Error('Bitte mindestens einen Empfänger angeben.');
+    if (!payload.to.length && !payload.cc.length && !payload.bcc.length) throw new Error(t('Please enter at least one recipient.'));
     const domain = this.#mail.account(payload.accountId).email.split('@')[1] || 'localhost';
     const full: SendExtra = { messageId: `<${randomUUID()}@${domain}>`, ...extra };
     const { id } = this.#db.run(`INSERT INTO outbox (account_id, payload, extra, send_at, status) VALUES (?, ?, ?, ?, 'queued')`,
@@ -80,7 +81,7 @@ export class Outbox {
     const extra = JSON.parse(r.extra) as SendExtra;
     const fail = (status: string, error: string, sendAt = r.send_at as number) => {
       this.#db.run('UPDATE outbox SET status = ?, error = ?, attempts = attempts + 1, send_at = ? WHERE id = ?', status, error, sendAt, r.id);
-      if (status !== 'queued') this.#bus.emit({ type: 'notify', kind: 'error', title: status === 'failed' ? 'Nachricht nicht gesendet' : 'Versand unklar', body: `${payload.subject || '(Kein Betreff)'}: ${error}` });
+      if (status !== 'queued') this.#bus.emit({ type: 'notify', kind: 'error', title: status === 'failed' ? t('Message not sent') : t('Unclear whether sent'), body: `${payload.subject || t('(No subject)')}: ${error}` });
     };
     let mail: OutgoingMail;
     try { mail = await this.compose(payload, extra); }
@@ -96,7 +97,7 @@ export class Outbox {
     }
     this.#db.run('DELETE FROM outbox WHERE id = ?', r.id);
     this.#db.run('DELETE FROM auto_replied WHERE at < ?', Date.now() - 90 * 86_400_000);
-    await this.#afterSend(payload, mail).catch((e: unknown) => console.error('Nach dem Senden:', (e as Error).message));
+    await this.#afterSend(payload, mail).catch((e: unknown) => console.error('After sending:', (e as Error).message));
   }
 
   async #afterSend(p: ComposePayload, mail: OutgoingMail) {
@@ -131,11 +132,11 @@ export class Outbox {
     if (source && p.includeQuote) {
       const from = people([{ name: source.from_name, address: source.from_addr }]);
       const to = people(JSON.parse(source.to_json)), cc = people(JSON.parse(source.cc_json));
-      const date = new Date(source.date).toLocaleString('de-DE', { dateStyle: 'full', timeStyle: 'short' });
-      const head = [['Von', from], ['Gesendet', date], ['An', to], ...(cc ? [['Cc', cc]] : []), ['Betreff', source.subject]] as [string, string][];
+      const date = new Date(source.date).toLocaleString(locale(), { dateStyle: 'full', timeStyle: 'short' });
+      const head = [[t('From'), from], [t('Sent'), date], [t('To'), to], ...(cc ? [['Cc', cc]] : []), [t('Subject'), source.subject]] as [string, string][];
       html += `<br><hr style="border:0;border-top:1px solid #c8c8c8"><div style="font-size:13px">${head.map(([k, v]) => `<b>${k}:</b> ${escapeHtml(v)}`).join('<br>')}</div><br>`
         + `<blockquote style="margin:0">${source.html ? cleanHtml(source.html) : textToHtml(source.text)}</blockquote>`;
-      text += `\n\n-----Ursprüngliche Nachricht-----\n${head.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${source.text}`;
+      text += `\n\n-----${t('Original message')}-----\n${head.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${source.text}`;
     }
     const isReply = source && (p.mode === 'reply' || p.mode === 'replyAll');
     return {

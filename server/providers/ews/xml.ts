@@ -1,5 +1,6 @@
 // Minimal XML writing and reading for SOAP. No DTDs, no external entities, no namespaces beyond prefixes.
 
+import { t } from '../../../shared/i18n.ts';
 /** Finished markup. Plain strings passed to `el` are always escaped, so the two cannot be mixed up. */
 export interface Xml { readonly xml: string }
 /** No booleans: `condition && el(…)` would silently write "false" into the document. */
@@ -61,7 +62,7 @@ export function parseXml(source: string): XmlNode {
   const root: XmlNode = { name: '', attrs: {}, children: [], text: '' };
   const stack = [root];
   const open: string[] = [];
-  const bad = (): never => { throw new Error('Der Server hat ungültiges XML geliefert.'); };
+  const bad = (): never => { throw new Error(t('The server returned invalid XML.')); };
   let pos = 0;
   for (;;) {
     const lt = source.indexOf('<', pos);

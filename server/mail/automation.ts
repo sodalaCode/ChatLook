@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n.ts';
 import type { AutoReply, ComposePayload, Rule } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import { textToHtml } from './html.ts';
@@ -56,7 +57,7 @@ export class Automation {
               if (target) await this.#mail.act([id], { type: 'move', folderId: target.id });
             }
             if (a.type === 'delete') { noAi.add(id); await this.#mail.act([id], { type: 'delete' }); }
-          } catch (e) { console.error(`Regel „${rule.name}“:`, (e as Error).message); }
+          } catch (e) { console.error(`Rule “${rule.name}”:`, (e as Error).message); }
         }
         if (rule.stop) break;
       }
@@ -81,7 +82,7 @@ export class Automation {
       if (!this.#db.run('INSERT OR IGNORE INTO auto_replied VALUES (?, ?, ?)', account.id, sender, now).changes) continue;
       const payload: ComposePayload = {
         accountId: account.id, mode: 'new', to: [{ name: m.from_name, address: m.from_addr }], cc: [], bcc: [],
-        subject: `Automatische Antwort: ${m.subject}`, html: textToHtml(config.text), relatedMessageId: null, includeQuote: false,
+        subject: t('Automatic reply: {subject}', { subject: m.subject }), html: textToHtml(config.text), relatedMessageId: null, includeQuote: false,
         forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false,
       };
       this.#outbox.enqueue(payload, now, { headers: { 'Auto-Submitted': 'auto-replied', 'X-Auto-Response-Suppress': 'All' } });

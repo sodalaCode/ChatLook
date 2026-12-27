@@ -1,4 +1,5 @@
 // RFC 5545 RRULE <-> EWS t:Recurrence. EWS knows fewer patterns; what it cannot express is refused rather than bent.
+import { t } from '../../../shared/i18n.ts';
 import { el, textAt, type Xml, type XmlNode } from './xml.ts';
 import { utcToWall, wallToUtc } from './timezones.ts';
 
@@ -12,7 +13,7 @@ const GROUPS: Record<string, string> = { Weekday: 'MO,TU,WE,TH,FR', WeekendDay: 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const ORDINALS: Record<string, string> = { 1: 'First', 2: 'Second', 3: 'Third', 4: 'Fourth', '-1': 'Last' };
 
-const unsupported = (): never => { throw new Error('Diese Terminwiederholung wird von Exchange nicht unterstützt.'); };
+const unsupported = (): never => { throw new Error(t('Exchange does not support this recurrence.')); };
 
 /** `start`: wall clock of the first occurrence in `tz`. */
 export function toEwsRecurrence(rrule: string, start: string, tz: string): Xml {

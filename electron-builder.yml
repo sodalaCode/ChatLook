@@ -1,4 +1,4 @@
-# Verpackung der Desktop-Version, siehe docs/desktop.md
+# Packaging of the desktop version, see docs/desktop.md
 appId: de.sodala.chatlook
 productName: ChatLook
 copyright: Copyright © 2026 sodalaCode
@@ -6,7 +6,7 @@ artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 directories:
   output: dist/release
   buildResources: build
-# Alles Nötige steckt gebündelt in dist/desktop/main.cjs, node_modules wird nicht gebraucht.
+# Everything needed is bundled in dist/desktop/main.cjs, node_modules is not used.
 files:
   - "!node_modules"
   - package.json
@@ -22,16 +22,17 @@ extraMetadata:
   desktopName: chatlook.desktop
 asar: true
 npmRebuild: false
-electronLanguages: [de, en-US]
-# Fuses, AppRun (Linux) und Ad-hoc-Signatur (macOS)
+# Also matches the macOS names (en, en_GB). "es" includes es-419.
+electronLanguages: [en-US, en-GB, ar, bn, de, es, fa, fil, fr, gu, hi, id, it, ja, ko, mr, pt-BR, pt-PT, ru, sw, ta, te, th, tr, ur, vi, zh-CN, zh-TW]
+# Fuses, AppRun (Linux) and ad-hoc signature (macOS)
 afterPack: scripts/desktop/after-pack.mjs
 publish: null
-# mailto: nur anbieten; Standardprogramm wird ChatLook erst, wenn der Benutzer es auswählt.
+# Only offer mailto:; ChatLook becomes the default program only when the user chooses it.
 protocols:
-  - name: E-Mail
+  - name: Email
     schemes: [mailto]
 toolsets:
-  # Statische Laufzeit: braucht kein libfuse2 auf dem Zielsystem.
+  # Static runtime: needs no libfuse2 on the target system.
   appimage: 1.0.3
   nsis: 1.2.1
   winCodeSign: 1.1.0
@@ -41,13 +42,15 @@ win:
   requestedExecutionLevel: asInvoker
   extraResources:
     - from: build/icons/256x256.png
-      to: icon.png # Symbol für Windows-Benachrichtigungen
+      to: icon.png # icon for Windows notifications
   target:
-    # Technisch das NSIS-Ziel, aber mit eigenem Startskript statt eines Installationsprogramms.
+    # Technically the NSIS target, but with its own launcher script instead of an installer.
     - target: nsis
       arch: [x64, arm64]
 nsis:
   script: scripts/desktop/portable.nsi
+  # Only the languages portable.nsi has texts for; any other would show empty messages.
+  installerLanguages: [en_US, de_DE]
   artifactName: ${productName}-${version}-windows-${arch}.exe
   buildUniversalInstaller: false
   differentialPackage: false
@@ -60,15 +63,15 @@ linux:
   executableName: chatlook
   category: Office
   artifactName: ${productName}-${version}-linux-${arch}.AppImage
-  synopsis: E-Mail mit vorbereiteten Antworten
+  synopsis: Email with prepared replies
   target:
     - target: AppImage
       arch: [x64, arm64]
   desktop:
     entry:
       Name: ChatLook
-      Comment: E-Mail, Kalender, Kontakte und Aufgaben mit vorbereiteten Antworten
-      Keywords: E-Mail;Mail;Kalender;Kontakte;Aufgaben;
+      Comment: Email, calendar, contacts and tasks with prepared replies
+      Keywords: Email;Mail;Calendar;Contacts;Tasks;
       StartupWMClass: ChatLook
 
 mac:

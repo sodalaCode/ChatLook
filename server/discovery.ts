@@ -1,4 +1,5 @@
 import { resolveMx, resolveSrv } from 'node:dns/promises';
+import { msg, t } from '../shared/i18n.ts';
 import type { AccountDefaults } from '../shared/types.ts';
 
 type Found = Omit<AccountDefaults, 'email'>;
@@ -6,15 +7,15 @@ const NONE = { imapHost: '', imapPort: 993, imapSecure: true, smtpHost: '', smtp
 const imap = (imapHost: string, smtpHost: string, smtpPort = 465, hint = '', label = ''): Found =>
   ({ ...NONE, kind: 'imap', auth: 'password', imapHost, smtpHost, smtpPort, smtpSecure: smtpPort === 465, hint, label });
 const MICROSOFT: Found = { ...NONE, kind: 'graph', auth: 'microsoft', hint: '', label: 'Microsoft 365 / Outlook.com' };
-const GOOGLE: Found = { ...imap('imap.gmail.com', 'smtp.gmail.com', 465, 'Ohne Google-Anmeldung wird ein App-Passwort benötigt (Google-Konto › Sicherheit).', 'Gmail'), auth: 'google' };
-const APP_PASSWORD = 'Dieser Anbieter verlangt ein eigenes App-Passwort für E-Mail-Programme.';
+const GOOGLE: Found = { ...imap('imap.gmail.com', 'smtp.gmail.com', 465, msg('Without signing in with Google you need an app password (Google Account › Security).'), 'Gmail'), auth: 'google' };
+const APP_PASSWORD = msg('This provider requires a separate app password for email programs.');
 
 const DOMAINS: [string, Found][] = [
   ['gmail.com googlemail.com', GOOGLE],
   ['outlook.com outlook.de hotmail.com hotmail.de live.com live.de msn.com', MICROSOFT],
-  ['gmx.de gmx.net gmx.at gmx.ch gmx.com', imap('imap.gmx.net', 'mail.gmx.net', 465, 'POP3/IMAP muss in den GMX-Einstellungen freigeschaltet sein.', 'GMX')],
-  ['web.de', imap('imap.web.de', 'smtp.web.de', 587, 'POP3/IMAP muss in den WEB.DE-Einstellungen freigeschaltet sein.', 'WEB.DE')],
-  ['t-online.de magenta.de', imap('secureimap.t-online.de', 'securesmtp.t-online.de', 465, 'T-Online verlangt ein eigenes „Passwort für E-Mail-Programme“.', 'Telekom')],
+  ['gmx.de gmx.net gmx.at gmx.ch gmx.com', imap('imap.gmx.net', 'mail.gmx.net', 465, msg('POP3/IMAP has to be enabled in the GMX settings.'), 'GMX')],
+  ['web.de', imap('imap.web.de', 'smtp.web.de', 587, msg('POP3/IMAP has to be enabled in the WEB.DE settings.'), 'WEB.DE')],
+  ['t-online.de magenta.de', imap('secureimap.t-online.de', 'securesmtp.t-online.de', 465, msg('T-Online requires a separate “password for email programs”.'), 'Telekom')],
   ['freenet.de', imap('mx.freenet.de', 'mx.freenet.de', 587, '', 'freenet')],
   ['posteo.de posteo.net', imap('posteo.de', 'posteo.de', 465, '', 'Posteo')],
   ['mailbox.org', imap('imap.mailbox.org', 'smtp.mailbox.org', 465, '', 'mailbox.org')],
@@ -53,7 +54,7 @@ export function parseAutoconfig(xml: string, email: string): Found | null {
 
 export async function discover(email: string): Promise<AccountDefaults> {
   const domain = email.split('@')[1]?.trim().toLowerCase() ?? '';
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error('Bitte eine vollständige E-Mail-Adresse angeben.');
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error(t('Please enter a complete email address.'));
   const preset = DOMAINS.find(([names]) => names.split(' ').includes(domain));
   if (preset) return { email, ...preset[1] };
   const mx = (await limit(resolveMx(domain), 5_000) ?? []).map((r) => r.exchange);
@@ -64,5 +65,5 @@ export async function discover(email: string): Promise<AccountDefaults> {
   for (const x of xml) { const found = x && parseAutoconfig(x, email); if (found) return { email, ...found }; }
   const [i, s] = await Promise.all([limit(resolveSrv(`_imaps._tcp.${domain}`), 4_000), limit(resolveSrv(`_submissions._tcp.${domain}`), 4_000)]);
   if (i?.[0]?.name && s?.[0]?.name) return { email, ...NONE, kind: 'imap', auth: 'password', imapHost: i[0].name, imapPort: i[0].port, smtpHost: s[0].name, smtpPort: s[0].port, hint: '', label: '' };
-  return { email, ...imap(`imap.${domain}`, `smtp.${domain}`, 465, 'Die Server wurden geraten. Bitte die Angaben deines Anbieters prüfen – oder „Exchange“ wählen, wenn das Postfach auf einem Exchange-Server liegt.'), guessed: true };
+  return { email, ...imap(`imap.${domain}`, `smtp.${domain}`, 465, msg('The servers are a guess. Please check them against the details of your provider, or choose “Exchange” if the mailbox is on an Exchange server.')), guessed: true };
 }

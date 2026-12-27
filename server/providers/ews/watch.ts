@@ -1,5 +1,6 @@
 // Push notifications over a streaming subscription that covers all folders.
 import { setTimeout as sleep } from 'node:timers/promises';
+import { t } from '../../../shared/i18n.ts';
 import { AuthError } from '../types.ts';
 import { messagesOf, type EwsClient } from './client.ts';
 import { TransportError } from './errors.ts';
@@ -55,7 +56,7 @@ async function run(client: EwsClient, signal: AbortSignal, onChange: () => void,
       }
     } catch (e) {
       if (ended()) return;
-      const error = e instanceof Error ? e : new Error('Unbekannter Verbindungsfehler.');
+      const error = e instanceof Error ? e : new Error(t('Unknown connection error.'));
       // A lost stream alone is no outage: the next subscription attempt shows whether the server is reachable.
       if (error instanceof AuthError || !subscribed) onState(error);
       if (error instanceof AuthError) return;

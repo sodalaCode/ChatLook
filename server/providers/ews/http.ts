@@ -6,6 +6,7 @@ import type { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
+import { t } from '../../../shared/i18n.ts';
 import { AuthError } from '../types.ts';
 import { EwsError, TransportError } from './errors.ts';
 import { authenticateMessage, channelBindingHash, negotiateMessage, parseChallenge } from './ntlm.ts';
@@ -49,9 +50,9 @@ export function normalizeUrl(input: string): URL {
   let url: URL;
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(input.trim()) ? input.trim() : `https://${input.trim()}`);
-  } catch { throw new TransportError('URL', false, 'Die EWS-Adresse ist ungültig.'); }
+  } catch { throw new TransportError('URL', false, t('The EWS address is invalid.')); }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname))) {
-    throw new TransportError('URL', false, 'Die EWS-Adresse muss mit https:// beginnen, sonst würde das Kennwort unverschlüsselt übertragen.');
+    throw new TransportError('URL', false, t('The EWS address has to start with https://, otherwise the password would be sent unencrypted.'));
   }
   url.username = url.password = url.hash = '';
   if (url.pathname === '/') url.pathname = '/EWS/Exchange.asmx';
@@ -246,7 +247,7 @@ export class EwsHttp {
       return (await this.#attempt('none', c, req, timeout, body)) ?? Promise.reject(loginFailed());
     }
     const offered = offeredSchemes(probe);
-    if (!offered.length) throw new AuthError('Der Exchange-Server bietet weder NTLM- noch Basic-Anmeldung an.');
+    if (!offered.length) throw new AuthError(t('The Exchange server offers neither NTLM nor Basic sign-in.'));
     // Servers may advertise NTLM although policy blocks it, hence the second try with Basic.
     for (const scheme of this.options.singleAttempt ? offered.slice(0, 1) : offered) {
       const res = await this.#attempt(scheme, c, req, timeout, body);
@@ -293,4 +294,4 @@ export class EwsHttp {
   }
 }
 
-const loginFailed = () => new AuthError('Anmeldung am Exchange-Server fehlgeschlagen. Bitte Benutzername und Kennwort prüfen.');
+const loginFailed = () => new AuthError(t('Signing in to the Exchange server failed. Please check the user name and password.'));

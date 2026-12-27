@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronLeft, ChevronUp, FileText, Forward, Image, Paperclip, Pencil, Printer, Reply, ReplyAll, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, longDate, nameOf, refresh, size, textToHtml, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
@@ -16,7 +17,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const unseen = m && !m.seen && !summary;
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
-  if (error) return <div className="empty"><p>{error.message}</p><Button onClick={onBack}>Zurück</Button></div>;
+  if (error) return <div className="empty"><p>{error.message}</p><Button onClick={onBack}>{t('Back')}</Button></div>;
   if (!thread || !m) return <div className="reader" />;
 
   // The newest message that carries a result of the AI leads.
@@ -26,19 +27,19 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   return (
     <article className="reader">
       <header className="reader-head">
-        <span className="only-small"><IconButton label="Zurück" onClick={onBack}><ChevronLeft size={20} /></IconButton></span>
+        <span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span>
         <div className="reply-buttons">
-          {draft ? <Button kind="main" icon={<Pencil size={16} />} onClick={() => compose({ ...emptyMail(m.accountId), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html ?? textToHtml(m.text), relatedMessageId: m.id, forwardAttachmentIds: m.attachments.filter((a) => !a.inline).map((a) => a.id) })}>Weiter bearbeiten</Button> : <>
-            <Button icon={<Reply size={16} />} onClick={() => compose(answer(m, 'reply', boot))}>Antworten</Button>
-            {others && <IconButton label="Allen antworten" onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
-            <IconButton label="Weiterleiten" onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}
+          {draft ? <Button kind="main" icon={<Pencil size={16} />} onClick={() => compose({ ...emptyMail(m.accountId), to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, html: m.html ?? textToHtml(m.text), relatedMessageId: m.id, forwardAttachmentIds: m.attachments.filter((a) => !a.inline).map((a) => a.id) })}>{t('Continue editing')}</Button> : <>
+            <Button icon={<Reply size={16} />} onClick={() => compose(answer(m, 'reply', boot))}>{t('Reply')}</Button>
+            {others && <IconButton label={t('Reply all')} onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
+            <IconButton label={t('Forward')} onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}
         </div>
         {actions(m)}
-        <span className="not-small"><IconButton label="Drucken" onClick={() => print()}><Printer size={17} /></IconButton></span>
+        <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
       </header>
       <div className="reader-scroll" ref={scroll}>
-        <h1 className="subject">{m.subject || '(Kein Betreff)'}</h1>
-        {withAi?.ai?.summary && <p className="summary"><Sparkles size={15} aria-label="Zusammenfassung der KI" /><span>{withAi.ai.summary}</span></p>}
+        <h1 className="subject" dir="auto">{m.subject || t('(No subject)')}</h1>
+        {withAi?.ai?.summary && <p className="summary"><Sparkles size={15} aria-label={t('Summary by the AI')} /><span dir="auto">{withAi.ai.summary}</span></p>}
         {thread.map((x) => <MessageView key={x.id} m={x} open={shown.has(x.id)} single={thread.length === 1} onToggle={() => setShown((s) => { const n = new Set(s); if (!n.delete(x.id)) n.add(x.id); return n; })} />)}
       </div>
       {withAi?.ai ? <DraftDock key={withAi.id} m={withAi} ai={withAi.ai} /> : boot.settings.aiEnabled && !draft && m.folderRole !== 'sent' && <DraftDock key={m.id} m={m} ai={null} />}
@@ -57,16 +58,16 @@ function MessageView({ m, open, single, onToggle }: { m: MessageFull; open: bool
         <div className="avatar" aria-hidden>{(nameOf(m.from).match(/\p{L}/gu)?.[0] ?? '?').toUpperCase()}</div>
         <div className="message-who">
           <div><b>{nameOf(m.from)}</b>{m.from.name && <span className="soft"> {m.from.address}</span>}</div>
-          <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>an {m.to.map(nameOf).join(', ') || 'unbekannt'}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
-          {details && <dl><dt>Von</dt><dd>{people([m.from])}</dd><dt>An</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>Antwort an</dt><dd>{people(m.replyTo)}</dd></>}<dt>Ordner</dt><dd>{m.folderName}</dd></dl>}
+          <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
+          {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
         <time>{longDate(m.date)}</time>
-        {!single && <IconButton label="Zuklappen" onClick={onToggle}><ChevronUp size={16} /></IconButton>}
+        {!single && <IconButton label={t('Collapse')} onClick={onToggle}><ChevronUp size={16} /></IconButton>}
       </header>
       {m.invite && <Invite m={m} />}
       {files.length > 0 && <ul className="files">{files.map((a) => {
         const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
-        return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || 'Anlage'}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>Speichern</a>}</li>;
+        return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
       })}</ul>}
       {m.html ? <HtmlBody m={m} /> : <div className="text-body"><Linked text={m.text} /></div>}
     </section>
@@ -105,31 +106,31 @@ function HtmlBody({ m }: { m: MessageFull }) {
   };
   return (
     <>
-      {m.hasRemoteImages && !images && <p className="notice"><Image size={15} />Externe Bilder sind blockiert. Beim Laden erfährt der Absender, dass du die Mail öffnest. <button type="button" onClick={() => setImages(true)}>Bilder laden</button></p>}
-      <iframe ref={ref} className="html-body" title="Inhalt der Nachricht" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body${images ? '?images=1' : ''}`} style={{ height }} onLoad={onLoad} />
+      {m.hasRemoteImages && !images && <p className="notice"><Image size={15} />{t('External images are blocked. Loading them tells the sender that you are opening the message.')} <button type="button" onClick={() => setImages(true)}>{t('Load images')}</button></p>}
+      <iframe ref={ref} className="html-body" title={t('Message content')} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" src={`/api/messages/${m.id}/body${images ? '?images=1' : ''}`} style={{ height }} onLoad={onLoad} />
     </>
   );
 }
 
-const STATUS: Record<AttendeeStatus, string> = { accepted: 'Zugesagt', tentative: 'Mit Vorbehalt zugesagt', declined: 'Abgesagt', 'needs-action': 'Noch nicht beantwortet' };
+const STATUS: Record<AttendeeStatus, string> = { accepted: msg('Accepted'), tentative: msg('Tentatively accepted'), declined: msg('Declined'), 'needs-action': msg('Not answered yet') };
 function Invite({ m }: { m: MessageFull }) {
   const ui = useUi();
   const i = m.invite!;
   const [busy, setBusy] = useState(false);
-  const respond = async (status: 'accepted' | 'tentative' | 'declined') => { setBusy(true); await ui.attempt(api('POST', `/messages/${m.id}/invite`, { status, comment: '' }), `${STATUS[status]}. Der Organisator wird informiert.`); setBusy(false); refresh('thread', 'calendar'); };
-  const date = new Date(i.start).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', ...(i.allDay ? { timeZone: 'UTC' } : {}) });
+  const respond = async (status: 'accepted' | 'tentative' | 'declined') => { setBusy(true); await ui.attempt(api('POST', `/messages/${m.id}/invite`, { status, comment: '' }), t('{status}. The organizer will be informed.', { status: t(STATUS[status]) })); setBusy(false); refresh('thread', 'calendar'); };
+  const date = new Date(i.start).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', ...(i.allDay ? { timeZone: 'UTC' } : {}) });
   return (
     <div className="invite">
-      <div><b>{i.title || 'Termin'}</b><span>{date}{!i.allDay && `, ${time(i.start)} bis ${time(i.end)}`}{i.recurring && ', wiederkehrend'}</span>{i.location && <span>{i.location}</span>}</div>
-      {i.method === 'REQUEST' ? <div className="invite-actions">{i.myStatus && i.myStatus !== 'needs-action' && <span className="chip">{STATUS[i.myStatus]}</span>}
-        <Button kind={i.myStatus ? 'plain' : 'main'} disabled={busy} onClick={() => void respond('accepted')}>Zusagen</Button><Button disabled={busy} onClick={() => void respond('tentative')}>Vorbehalt</Button><Button disabled={busy} onClick={() => void respond('declined')}>Absagen</Button></div>
-        : <span className="chip">{i.method === 'CANCEL' ? 'Termin abgesagt' : i.method === 'REPLY' ? 'Antwort auf eine Einladung' : 'Termin'}</span>}
+      <div><b>{i.title || t('Event')}</b><span>{date}{!i.allDay && `, ${time(i.start)} – ${time(i.end)}`}{i.recurring && `, ${t('recurring')}`}</span>{i.location && <span>{i.location}</span>}</div>
+      {i.method === 'REQUEST' ? <div className="invite-actions">{i.myStatus && i.myStatus !== 'needs-action' && <span className="chip">{t(STATUS[i.myStatus])}</span>}
+        <Button kind={i.myStatus ? 'plain' : 'main'} disabled={busy} onClick={() => void respond('accepted')}>{t('Accept')}</Button><Button disabled={busy} onClick={() => void respond('tentative')}>{t('Maybe')}</Button><Button disabled={busy} onClick={() => void respond('declined')}>{t('Decline')}</Button></div>
+        : <span className="chip">{i.method === 'CANCEL' ? t('Event cancelled') : i.method === 'REPLY' ? t('Reply to an invitation') : t('Event')}</span>}
     </div>
   );
 }
 
-const WISHES = [['Kürzer', 'Kürze den Entwurf deutlich, ohne Inhalte wegzulassen, die gebraucht werden.'], ['Förmlicher', 'Schreibe den Entwurf förmlicher.'], ['Persönlicher', 'Schreibe den Entwurf wärmer und persönlicher.'], ['Freundlich absagen', 'Formuliere stattdessen eine freundliche Absage.']] as const;
-const SURE = { high: 'Durch Quellen gedeckt', medium: 'Teilweise durch Quellen gedeckt', low: 'Kaum durch Quellen gedeckt' } as const;
+const WISHES = [[msg('Shorter'), 'Make the draft much shorter without leaving out anything that is needed.'], [msg('More formal'), 'Make the draft more formal.'], [msg('More personal'), 'Make the draft warmer and more personal.'], [msg('Decline politely'), 'Write a friendly refusal instead.']] as const;
+const SURE = { high: msg('Backed by sources'), medium: msg('Partly backed by sources'), low: msg('Hardly backed by sources') } as const;
 const GAP = /\[[^\]\n]{2,120}\]/g;
 
 function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
@@ -144,8 +145,8 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   useEffect(() => { if (!dirty.current) setText(ai?.draft ?? ''); }, [stamp, ai?.draft]);
   useEffect(() => {
     if (!dirty.current) return;
-    const t = setTimeout(() => { void api('PATCH', `/messages/${m.id}/ai`, { draft: text }).then(() => { dirty.current = false; }, () => {}); }, 700);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => { void api('PATCH', `/messages/${m.id}/ai`, { draft: text }).then(() => { dirty.current = false; }, () => {}); }, 700);
+    return () => clearTimeout(timer);
   }, [text, m.id]);
   useLayoutEffect(() => { const a = area.current; if (a) { a.style.height = '0'; a.style.height = `${a.scrollHeight + 2}px`; } }, [text, open, ai?.status]);
 
@@ -156,40 +157,40 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   };
   const busy = ai && ['queued', 'triaging', 'drafting'].includes(ai.status);
   const example = ai?.isExample;
-  if (busy) return <aside className="dock slim"><span className="pulse" /><span>{ai.error ?? { queued: 'Wartet auf die KI.', triaging: 'Die KI liest die Mail.', drafting: 'Der Entwurf wird mit deiner Wissensdatenbank formuliert.' }[ai.status as 'queued']}</span>{ai.error && <Button onClick={() => go('einstellungen', 'ki')}>KI-Einstellungen</Button>}</aside>;
+  if (busy) return <aside className="dock slim"><span className="pulse" /><span>{ai.error ?? { queued: t('Waiting for the AI.'), triaging: t('The AI is reading the message.'), drafting: t('The draft is being written with your knowledge base.') }[ai.status as 'queued']}</span>{ai.error && <Button onClick={() => go('settings', 'ai')}>{t('AI settings')}</Button>}</aside>;
   if (!ai || ai.status !== 'ready' || !ai.draft) {
     const reason = !ai || ai.status === 'discarded' ? '' : ai.status === 'error' ? ai.error : ai.reason;
     if (!boot.settings.aiEnabled) return reason && ai?.status !== 'discarded' ? <aside className="dock slim"><span>{reason}</span></aside> : null;
-    return <aside className="dock slim"><span>{reason || 'Für diese Mail gibt es keinen Entwurf.'}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>Entwurf erstellen</Button></aside>;
+    return <aside className="dock slim"><span>{reason || t('There is no draft for this message.')}</span><Button icon={<Sparkles size={15} />} onClick={() => void ask(null)}>{t('Create draft')}</Button></aside>;
   }
   const gaps = text.match(GAP) ?? [];
   const payload = () => answer(m, toAll ? 'replyAll' : 'reply', boot, text);
   const jump = () => { const a = area.current, at = text.indexOf(gaps[0]!); if (a) { a.focus(); a.setSelectionRange(at, at + gaps[0]!.length); } };
   return (
-    <aside className="dock" aria-label="Antwortentwurf">
+    <aside className="dock" aria-label={t('Reply draft')}>
       <header>
-        <button type="button" className="dock-title" aria-expanded={open} onClick={() => setOpen(!open)}><span className="chip mark">Entwurf</span><span>an {toAll ? 'alle' : nameOf(m.replyTo[0] ?? m.from)}</span>{open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
-        {ai.confidence && <span className={`sure ${ai.confidence}`}>{SURE[ai.confidence]}</span>}
-        {example && <span className="soft" title="In der Demo ist keine KI angemeldet.">Beispiel, nicht von einer KI erzeugt</span>}
+        <button type="button" className="dock-title" aria-expanded={open} onClick={() => setOpen(!open)}><span className="chip mark">{t('Draft')}</span><span>{t('to {names}', { names: toAll ? t('everyone') : nameOf(m.replyTo[0] ?? m.from) })}</span>{open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
+        {ai.confidence && <span className={`sure ${ai.confidence}`}>{t(SURE[ai.confidence])}</span>}
+        {example && <span className="soft" title={t('No AI is signed in in the demo.')}>{t('Example, not written by an AI')}</span>}
       </header>
       {open && <>
         <div className="dock-scroll">
-          {ai.openQuestions.length > 0 && <div className="questions"><b>Das weiß die KI nicht:</b><ul>{ai.openQuestions.map((q) => <li key={q}>{q}</li>)}</ul></div>}
-          <textarea ref={area} aria-label="Text des Entwurfs" value={text} onChange={(e) => { dirty.current = true; setText(e.target.value); }} spellCheck />
+          {ai.openQuestions.length > 0 && <div className="questions"><b>{t('What the AI does not know:')}</b><ul>{ai.openQuestions.map((q) => <li key={q}>{q}</li>)}</ul></div>}
+          <textarea ref={area} dir="auto" aria-label={t('Text of the draft')} value={text} onChange={(e) => { dirty.current = true; setText(e.target.value); }} spellCheck />
           {ai.sources.length > 0 && <div className="sources">{ai.sources.map((s, i) => <details key={i}><summary><FileText size={13} />{s.title}</summary><p>{s.snippet}</p></details>)}</div>}
         </div>
         {boot.settings.aiEnabled && (
           <form className="wishes" onSubmit={(e) => { e.preventDefault(); if (wish.trim()) void ask(wish.trim()); }}>
-            <input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Was soll anders sein?" aria-label="Wunsch an die KI" />
-            <Menu label="Vorschläge" icon={<Sparkles size={15} />} text="Umformulieren">{(close) => <>{WISHES.map(([label, prompt]) => <button key={label} type="button" onClick={() => { close(); void ask(prompt); }}>{label}</button>)}<button type="button" onClick={() => { close(); void ask(null); }}>Ganz neu schreiben</button></>}</Menu>
+            <input value={wish} onChange={(e) => setWish(e.target.value)} placeholder={t('What should be different?')} aria-label={t('Request to the AI')} />
+            <Menu label={t('Suggestions')} icon={<Sparkles size={15} />} text={t('Rephrase')}>{(close) => <>{WISHES.map(([label, prompt]) => <button key={label} type="button" onClick={() => { close(); void ask(prompt); }}>{t(label)}</button>)}<button type="button" onClick={() => { close(); void ask(null); }}>{t('Rewrite from scratch')}</button></>}</Menu>
           </form>
         )}
         <footer>
-          {gaps.length ? <Button kind="main" onClick={jump}>{gaps.length === 1 ? 'Lücke ausfüllen' : `${gaps.length} Lücken ausfüllen`}</Button>
-            : <Button kind="main" onClick={async () => { if (await send(payload())) refresh('thread', 'list'); }}>Senden</Button>}
-          <Button onClick={() => compose(payload())}>Im Editor öffnen</Button>
-          {m.to.length + m.cc.length > 1 && <label className="check inline"><input type="checkbox" checked={toAll} onChange={(e) => setToAll(e.target.checked)} /><span>An alle</span></label>}
-          <Button kind="quiet" className="push" onClick={() => void ui.attempt(api('DELETE', `/messages/${m.id}/ai`)).then(() => refresh('thread', 'list', 'boot'))}>Verwerfen</Button>
+          {gaps.length ? <Button kind="main" onClick={jump}>{gaps.length === 1 ? t('Fill in the gap') : t('Fill in {n} gaps', { n: gaps.length })}</Button>
+            : <Button kind="main" onClick={async () => { if (await send(payload())) refresh('thread', 'list'); }}>{t('Send')}</Button>}
+          <Button onClick={() => compose(payload())}>{t('Open in the editor')}</Button>
+          {m.to.length + m.cc.length > 1 && <label className="check inline"><input type="checkbox" checked={toAll} onChange={(e) => setToAll(e.target.checked)} /><span>{t('To everyone')}</span></label>}
+          <Button kind="quiet" className="push" onClick={() => void ui.attempt(api('DELETE', `/messages/${m.id}/ai`)).then(() => refresh('thread', 'list', 'boot'))}>{t('Discard')}</Button>
         </footer>
       </>}
     </aside>

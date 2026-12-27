@@ -1,17 +1,17 @@
-// Läuft nach dem Zusammenstellen der App und vor dem Signieren bzw. Verpacken.
+// Runs after the app has been assembled and before it is signed and packaged.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { rcodesign } from './rcodesign.mjs';
 
-/** Echtes Zertifikat vorhanden? Dann signiert electron-builder anschließend selbst (nur auf macOS). */
+/** Is there a real certificate? Then electron-builder signs afterwards itself (only on macOS). */
 const hasMacCertificate = () => Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
 
 /**
- * Unter Windows startet electron-builder NSIS über makensis.cmd. Auf diesem Weg werden Anführungszeichen in Argumenten
- * verdoppelt, was makensis.exe nicht versteht: Texte und Pfade mit Leerzeichen brechen den Bau ab. Mit dieser Variable
- * ruft electron-builder dasselbe makensis.exe direkt auf.
+ * On Windows electron-builder starts NSIS through makensis.cmd. That doubles the quotation marks in arguments, which
+ * makensis.exe does not understand: texts and paths with spaces abort the build. With this variable electron-builder
+ * calls the same makensis.exe directly.
  */
 async function callMakensisDirectly(packager) {
   if (process.platform !== 'win32' || process.env.ELECTRON_BUILDER_NSIS_DIR) return;
@@ -25,7 +25,7 @@ async function callMakensisDirectly(packager) {
 export default async function afterPack(context) {
   const { appOutDir, packager, electronPlatformName: platform } = context;
 
-  // Das Programm soll sich nicht als allgemeine Node.js-Laufzeit missbrauchen lassen und nur das geprüfte app.asar laden.
+  // The program must not be usable as a general Node.js runtime and must load only the verified app.asar.
   await packager.addElectronFuses(context, {
     version: FuseVersion.V1,
     resetAdHocDarwinSignature: false,
@@ -43,14 +43,14 @@ export default async function afterPack(context) {
     const target = join(appOutDir, 'AppRun');
     copyFileSync(join(import.meta.dirname, 'AppRun'), target);
     chmodSync(target, 0o755);
-    rmSync(join(appOutDir, 'chrome-sandbox'), { force: true }); // wirkt nur mit setuid root, das ein AppImage nicht haben kann
+    rmSync(join(appOutDir, 'chrome-sandbox'), { force: true }); // only works with setuid root, which an AppImage cannot have
   }
 
   if (platform === 'darwin' && !(process.platform === 'darwin' && hasMacCertificate())) {
-    // Ohne gültige (mindestens Ad-hoc-)Signatur startet auf Apple Silicon nichts.
+    // Without a valid (at least ad-hoc) signature nothing starts on Apple Silicon.
     const app = join(appOutDir, `${packager.appInfo.productFilename}.app`);
     if (process.platform === 'darwin') execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
     else execFileSync(await rcodesign(), ['sign', app], { stdio: 'inherit' });
-    console.log(`  • Ad-hoc-Signatur gesetzt: ${app}`);
+    console.log(`  • Ad-hoc signature set: ${app}`);
   }
 }

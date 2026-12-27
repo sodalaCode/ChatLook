@@ -1,5 +1,5 @@
-// Startet die fertig verpackte App dieser Plattform wie ein Benutzer und prüft, ob die Oberfläche erscheint.
-// Aufruf: node scripts/desktop/smoke.mjs [weitere Schalter für ChatLook, z. B. --demo]
+// Starts the packaged app of this platform like a user would and checks that the UI appears.
+// Usage: node scripts/desktop/smoke.mjs [more switches for ChatLook, e.g. --demo]
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 const release = resolve(import.meta.dirname, '../../dist/release');
 const suffix = { win32: `-windows-${process.arch}.exe`, darwin: `-macos-${process.arch}.zip`, linux: `-linux-${process.arch === 'x64' ? 'x86_64' : process.arch}.AppImage` }[process.platform];
 const artefact = readdirSync(release).find((name) => name.endsWith(suffix));
-if (!artefact) throw new Error(`Keine Datei *${suffix} in ${release}`);
+if (!artefact) throw new Error(`No file *${suffix} in ${release}`);
 
 const outDir = join(release, 'smoke');
 mkdirSync(outDir, { recursive: true });
@@ -27,16 +27,16 @@ if (process.platform === 'darwin') {
 const args = [`--smoke-test=${png}`, ...process.argv.slice(2)];
 const useXvfb = process.platform === 'linux' && !process.env.DISPLAY;
 const result = useXvfb ? spawn('xvfb-run', ['-a', program, ...args]) : spawn(program, args);
-if (!existsSync(json)) throw new Error(`Keine Ergebnisdatei; Rückgabewert ${result.status}, Signal ${result.signal}, ${result.error ?? ''}`);
+if (!existsSync(json)) throw new Error(`No result file; exit code ${result.status}, signal ${result.signal}, ${result.error ?? ''}`);
 const facts = JSON.parse(readFileSync(json, 'utf8'));
 console.log(JSON.stringify(facts, null, 2));
-if (result.status !== 0 || !facts.ok || !facts.packaged) throw new Error(`Selbsttest fehlgeschlagen (Rückgabewert ${result.status})`);
-console.log(`Selbsttest bestanden: ${artefact}, Bildschirmfoto ${png}`);
+if (result.status !== 0 || !facts.ok || !facts.packaged) throw new Error(`Smoke test failed (exit code ${result.status})`);
+console.log(`Smoke test passed: ${artefact}, screenshot ${png}`);
 
 function spawn(command, list) {
   return spawnSync(command, list, { stdio: 'inherit', timeout: 180_000 });
 }
 function run(command, list) {
   const { status, error } = spawn(command, list);
-  if (status !== 0) throw new Error(`${command} fehlgeschlagen: ${error ?? status}`);
+  if (status !== 0) throw new Error(`${command} failed: ${error ?? status}`);
 }

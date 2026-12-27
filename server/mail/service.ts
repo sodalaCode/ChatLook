@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n.ts';
 import type { Account, AccountKind, AuthKind, AutoReply, FolderRole } from '../../shared/types.ts';
 import type { Db, Row } from '../db.ts';
 import type { EventBus } from '../events.ts';
@@ -52,7 +53,7 @@ export class MailService {
   // ---- accounts ----
   #row(id: number): Row {
     const r = this.#db.get('SELECT * FROM accounts WHERE id = ?', id);
-    if (!r) throw new Error('Das Konto gibt es nicht mehr.');
+    if (!r) throw new Error(t('The account no longer exists.'));
     return r;
   }
   #toAccount(r: Row): Account {
@@ -67,7 +68,7 @@ export class MailService {
   account(id: number): Account { return this.#toAccount(this.#row(id)); }
   provider(id: number): Provider {
     const live = this.#live.get(id);
-    if (!live) throw new Error('Das Konto ist nicht verbunden.');
+    if (!live) throw new Error(t('The account is not connected.'));
     return live.provider;
   }
 
@@ -76,7 +77,7 @@ export class MailService {
     const client: OAuthClient = vendor === 'microsoft'
       ? { vendor, clientId: s.microsoftClientId, tenant: s.microsoftTenant || 'common' }
       : { vendor, clientId: s.googleClientId, clientSecret: this.#settings.secret('googleClientSecret') ?? undefined };
-    if (!client.clientId) throw new Error(`Für die ${vendor === 'microsoft' ? 'Microsoft' : 'Google'}-Anmeldung fehlt noch die Client-ID (Einstellungen › Konten).`);
+    if (!client.clientId) throw new Error(t('The client ID for signing in with {vendor} is still missing (Settings › Accounts).', { vendor: vendor === 'microsoft' ? 'Microsoft' : 'Google' }));
     return client;
   }
 
@@ -87,7 +88,7 @@ export class MailService {
     switch (input.kind) {
       case 'demo': return createDemoProvider();
       case 'graph':
-        if (!getToken) throw new AuthError('Bitte mit Microsoft anmelden.');
+        if (!getToken) throw new AuthError(t('Please sign in with Microsoft.'));
         return createGraphProvider({ email: input.email, getToken });
       case 'ews': return createEwsProvider({ url: input.ewsUrl, username, password: secret.password ?? '', email: input.email });
       case 'imap': return createImapProvider({
@@ -135,7 +136,7 @@ export class MailService {
     const live = this.#live.get(id);
     if (!live || (live.state === state && live.error === error)) return;
     if (state === 'auth-error' && live.state !== 'auth-error') {
-      this.#bus.emit({ type: 'notify', kind: 'error', title: 'Anmeldung erforderlich', body: `${this.#row(id).email}: ${error}` });
+      this.#bus.emit({ type: 'notify', kind: 'error', title: t('Sign-in required'), body: `${this.#row(id).email}: ${error}` });
     }
     live.state = state; live.error = error;
     this.#bus.emit({ type: 'accounts' });
@@ -212,7 +213,7 @@ export class MailService {
       if (this.#live.get(id) !== live) return;
       await this.#syncFolder(id, live.provider, f);
     }
-    if (scope === 'all') await this.onFullSync(id).catch((e: unknown) => console.error('Kalender/Kontakte-Abgleich:', (e as Error).message));
+    if (scope === 'all') await this.onFullSync(id).catch((e: unknown) => console.error('Calendar/contacts sync:', (e as Error).message));
   }
 
   async #syncFolder(accountId: number, provider: Provider, f: Row) {
@@ -290,10 +291,10 @@ export class MailService {
         }
         return this.#move(folder, rows, this.store.folderByRole(folder.account_id, 'trash')!);
       case 'junk': return this.#move(folder, rows, await this.#ensureRole(folder.account_id, 'junk', 'Junk'));
-      case 'archive': return this.#move(folder, rows, await this.#ensureRole(folder.account_id, 'archive', 'Archiv'));
+      case 'archive': return this.#move(folder, rows, await this.#ensureRole(folder.account_id, 'archive', 'Archive'));
       case 'move': {
         const target = this.store.folderRow(action.folderId);
-        if (!target || target.account_id !== folder.account_id) throw new Error('Nachrichten können nur innerhalb eines Kontos verschoben werden.');
+        if (!target || target.account_id !== folder.account_id) throw new Error(t('Messages can only be moved within one account.'));
         return this.#move(folder, rows, target);
       }
     }
@@ -308,7 +309,7 @@ export class MailService {
     await p.createFolder(null, name);
     this.store.updateFolders(accountId, await p.listFolders());
     const created = find();
-    if (!created) throw new Error(`Der Ordner „${name}“ konnte nicht angelegt werden.`);
+    if (!created) throw new Error(t('The folder “{name}” could not be created.', { name }));
     return created;
   }
 
@@ -330,7 +331,7 @@ export class MailService {
 
   async folderOp(op: { type: 'create'; accountId: number; parentId: number | null; name: string } | { type: 'rename'; id: number; name: string } | { type: 'delete'; id: number }) {
     const folder = op.type === 'create' ? null : this.store.folderRow(op.id);
-    if (op.type !== 'create' && (!folder || folder.role)) throw new Error('Standardordner können nicht geändert werden.');
+    if (op.type !== 'create' && (!folder || folder.role)) throw new Error(t('Standard folders cannot be changed.'));
     const accountId = op.type === 'create' ? op.accountId : folder!.account_id as number;
     const p = this.provider(accountId);
     if (op.type === 'create') await p.createFolder(op.parentId ? this.store.folderRow(op.parentId)?.remote_id ?? null : null, op.name);
@@ -343,7 +344,7 @@ export class MailService {
   async attachment(id: number): Promise<{ filename: string; contentType: string; content: Buffer }> {
     const a = this.#db.get(`SELECT a.*, m.remote_id AS mid, m.account_id, f.remote_id AS fid FROM attachments a
       JOIN messages m ON m.id = a.message_id JOIN folders f ON f.id = m.folder_id WHERE a.id = ?`, id);
-    if (!a) throw new Error('Die Anlage gibt es nicht mehr.');
+    if (!a) throw new Error(t('The attachment no longer exists.'));
     return { filename: a.filename, contentType: a.content_type, content: await this.provider(a.account_id).getAttachment(a.fid, a.mid, a.remote_id) };
   }
 

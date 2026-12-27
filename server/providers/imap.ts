@@ -1,5 +1,6 @@
 import { ImapFlow, type ImapFlowOptions, type ListResponse } from 'imapflow';
 import nodemailer, { type TransportOptions } from 'nodemailer';
+import { t } from '../../shared/i18n.ts';
 import { attachmentFromMime, buildMime, parseMime } from '../mail/mime.ts';
 import type { FolderRole } from '../../shared/types.ts';
 import { AuthError, NotSentError, type FlagUpdate, type OutgoingMail, type Provider, type RemoteFolder, type RemoteMessage, type SyncBatch, type SyncContext } from './types.ts';
@@ -24,11 +25,11 @@ const storesSentItself = (host: string) => /(^|\.)(gmail|googlemail)\.com$/i.tes
 
 function readable(e: unknown, host: string): Error {
   const err = e as Error & { authenticationFailed?: boolean; code?: string; responseText?: string };
-  if (err.authenticationFailed || err.code === 'EAUTH') return new AuthError('Anmeldung abgelehnt. Bitte Benutzername und (App-)Passwort prüfen.');
-  if (err.code === 'ENOTFOUND' || err.code === 'EDNS') return new Error(`Server ${host} wurde nicht gefunden.`);
-  if (err.code && /ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNECTION|CONNECT_TIMEOUT/.test(err.code)) return new Error(`${host} ist nicht erreichbar.`);
-  if (err.code && /CERT|TLS|SSL|SELF_SIGNED/.test(err.code)) return new Error(`Das Sicherheitszertifikat von ${host} ist ungültig.`);
-  return new Error(err.responseText || err.message || 'Unbekannter Fehler');
+  if (err.authenticationFailed || err.code === 'EAUTH') return new AuthError(t('Sign-in refused. Please check the user name and (app) password.'));
+  if (err.code === 'ENOTFOUND' || err.code === 'EDNS') return new Error(t('The server {host} was not found.', { host }));
+  if (err.code && /ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNECTION|CONNECT_TIMEOUT/.test(err.code)) return new Error(t('{host} cannot be reached.', { host }));
+  if (err.code && /CERT|TLS|SSL|SELF_SIGNED/.test(err.code)) return new Error(t('The security certificate of {host} is invalid.', { host }));
+  return new Error(err.responseText || err.message || t('Unknown error'));
 }
 
 export function createImapProvider(opts: ImapOptions): Provider {
@@ -58,7 +59,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
   }
 
   async function client(): Promise<ImapFlow> {
-    if (closed) throw new Error('Das Konto ist getrennt.');
+    if (closed) throw new Error(t('The account is disconnected.'));
     if (ops?.usable) return ops;
     connecting ??= open().then((c) => (ops = c)).finally(() => { connecting = null; });
     return connecting;
@@ -99,7 +100,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
       // A folder that stays selected keeps its old counters, so new mail would go unnoticed.
       if (wasOpen) await c.mailboxOpen(path);
       const box = c.mailbox;
-      if (!box) throw new Error('Ordner konnte nicht geöffnet werden.');
+      if (!box) throw new Error(t('The folder could not be opened.'));
       let state: State | null = ctx.syncState ? JSON.parse(ctx.syncState) : null;
       const uidValidity = String(box.uidValidity);
       if (state && state.uidValidity !== uidValidity) { yield { reset: true }; state = null; }
@@ -190,7 +191,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
       const copy = mail.bcc.length ? await buildMime(mail, { keepBcc: true }) : raw;
       await appendTo('sent', copy, ['\\Seen']).catch(() => { /* delivered; a missing copy is no reason to report failure */ });
     }
-    if (rejected.length) throw new Error(`Nicht zugestellt an: ${rejected.join(', ')}. Die übrigen Empfänger haben die Nachricht erhalten.`);
+    if (rejected.length) throw new Error(t('Not delivered to: {addresses}. The other recipients have received the message.', { addresses: rejected.join(', ') }));
   }
 
   return {
@@ -200,7 +201,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
       await client();
       const s = transport(await opts.getToken?.());
       try { await s.verify(); }
-      catch (e) { const r = readable(e, smtp.host); throw r instanceof AuthError ? new AuthError(`Postausgang: ${r.message}`) : new Error(`Postausgang: ${r.message}`); }
+      catch (e) { const r = readable(e, smtp.host); throw r instanceof AuthError ? new AuthError(t('Outgoing mail: {reason}', { reason: r.message })) : new Error(t('Outgoing mail: {reason}', { reason: r.message })); }
       finally { s.close(); }
     },
     async close() { closed = true; const c = ops; ops = null; await c?.logout().catch(() => c.close()); },
@@ -219,7 +220,7 @@ export function createImapProvider(opts: ImapOptions): Provider {
           onState(null);
           onChange(); // catch up on whatever happened while disconnected
           while (!stopped && c.usable) await Promise.race([c.idle(), lost]);
-          throw new Error('Verbindung unterbrochen.');
+          throw new Error(t('The connection was interrupted.'));
         } catch (e) {
           idle?.close();
           idle = null;
@@ -256,22 +257,22 @@ export function createImapProvider(opts: ImapOptions): Provider {
     }),
     move: (folder, ids, target) => inFolder(folder, async (c) => {
       const r = await c.messageMove(range(ids), target, { uid: true });
-      if (!r) throw new Error('Der Server hat das Verschieben abgelehnt.');
+      if (!r) throw new Error(t('The server refused to move the message.'));
       return new Map(ids.map((id) => { const uid = r.uidMap?.get(Number(id)); return [id, uid ? String(uid) : null]; }));
     }),
     remove: (folder, ids) => inFolder(folder, async (c) => {
-      if (!(await c.messageDelete(range(ids), { uid: true }))) throw new Error('Der Server hat das Löschen abgelehnt.');
+      if (!(await c.messageDelete(range(ids), { uid: true }))) throw new Error(t('The server refused to delete the message.'));
     }),
     getAttachment: (folder, id, index) => inFolder(folder, async (c) => {
       const m = await c.fetchOne(id, { source: true }, { uid: true });
-      if (!m || !m.source) throw new Error('Die Nachricht ist auf dem Server nicht mehr vorhanden.');
+      if (!m || !m.source) throw new Error(t('The message no longer exists on the server.'));
       return attachmentFromMime(m.source, Number(index));
     }),
     send,
     async saveDraft(folder, mail, previous) {
       const c = await client();
       const r = await c.append(folder, await buildMime(mail, { keepBcc: true }), ['\\Draft', '\\Seen']);
-      if (!r) throw new Error('Der Entwurf konnte nicht gespeichert werden.');
+      if (!r) throw new Error(t('The draft could not be saved.'));
       if (previous) await inFolder(folder, (cc) => cc.messageDelete(previous, { uid: true }));
       return r.uid ? String(r.uid) : null;
     },

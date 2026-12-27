@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { msg, t } from '../../../shared/i18n.ts';
 import { AuthError } from '../types.ts';
 
 export const GRAPH_URL = 'https://graph.microsoft.com/v1.0';
@@ -60,28 +61,28 @@ export function query(params: Record<string, string | number | undefined>): stri
 export const seg = encodeURIComponent;
 
 const CODES: Record<string, string> = {
-  mailboxnotenabledforrestapi: 'Für dieses Konto gibt es kein Exchange-Online-Postfach, das ChatLook öffnen kann.',
-  mailboxnotsupportedforrestapi: 'Dieses Postfach kann nicht über Microsoft 365 geöffnet werden.',
-  erroraccessdenied: 'Microsoft 365 verweigert den Zugriff. Der App fehlt dafür die Berechtigung; eventuell muss ein Administrator zustimmen.',
-  errorquotaexceeded: 'Das Postfach ist voll.',
-  errormessagesizeexceeded: 'Die Nachricht ist größer, als der Server erlaubt.',
-  errorinvalidrecipients: 'Mindestens eine Empfängeradresse ist ungültig.',
-  errorexceededmessagelimit: 'Das Tageslimit für gesendete Nachrichten ist erreicht.',
-  erroritemnotfound: 'Das Element existiert auf dem Server nicht mehr.',
-  errorfolderexists: 'Einen Ordner mit diesem Namen gibt es bereits.',
-  erroroccurrencecrossingboundary: 'Der Termin darf einen anderen Termin derselben Serie nicht überholen oder berühren.',
+  mailboxnotenabledforrestapi: msg('This account has no Exchange Online mailbox that ChatLook can open.'),
+  mailboxnotsupportedforrestapi: msg('This mailbox cannot be opened through Microsoft 365.'),
+  erroraccessdenied: msg('Microsoft 365 denies access. The app lacks a permission; an administrator may have to agree.'),
+  errorquotaexceeded: msg('The mailbox is full.'),
+  errormessagesizeexceeded: msg('The message is larger than the server allows.'),
+  errorinvalidrecipients: msg('At least one recipient address is invalid.'),
+  errorexceededmessagelimit: msg('The daily limit for sent messages has been reached.'),
+  erroritemnotfound: msg('The item no longer exists on the server.'),
+  errorfolderexists: msg('There already is a folder with this name.'),
+  erroroccurrencecrossingboundary: msg('The event must not pass or touch another event of the same series.'),
 };
 
 /** Deliberately uses only status and error code: the server's text may quote addresses or subjects. */
 function describe(status: number, code: string): string {
   const known = CODES[code.toLowerCase()];
-  if (known) return known;
-  const text = status === 403 ? 'Microsoft 365 verweigert den Zugriff'
-    : status === 404 ? 'Das Element existiert auf dem Server nicht mehr'
-    : status === 413 ? 'Die Daten sind größer, als der Server erlaubt'
-    : status === 429 ? 'Microsoft 365 drosselt gerade die Anfragen. Bitte später erneut versuchen'
-    : status >= 500 ? 'Microsoft 365 ist gerade gestört'
-    : 'Microsoft 365 hat die Anfrage abgelehnt';
+  if (known) return t(known);
+  const text = status === 403 ? t('Microsoft 365 denies access')
+    : status === 404 ? t('The item no longer exists on the server')
+    : status === 413 ? t('The data is larger than the server allows')
+    : status === 429 ? t('Microsoft 365 is limiting requests right now. Please try again later')
+    : status >= 500 ? t('Microsoft 365 is disrupted right now')
+    : t('Microsoft 365 rejected the request');
   return `${text} (${[status, code].filter(Boolean).join(', ')}).`;
 }
 
@@ -111,7 +112,7 @@ function networkError(error: unknown, timedOut: boolean): GraphError {
   const codes = causes.map((e) => e.code).filter((c): c is string => typeof c === 'string' && /^[A-Z_]+$/.test(c));
   const early = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)$|CERT|_SIGNATURE$/;
   const notExecuted = codes.some((c) => early.test(c)) || causes.some((e) => e.syscall === 'connect');
-  const text = timedOut ? 'Microsoft 365 antwortet nicht (Zeitüberschreitung).' : 'Keine Verbindung zu Microsoft 365';
+  const text = timedOut ? t('Microsoft 365 does not respond (timeout).') : t('No connection to Microsoft 365');
   return new GraphError(timedOut ? text : `${text}${codes.length ? ` (${codes[0]})` : ''}.`, 0, codes[0] ?? '', notExecuted);
 }
 
@@ -142,14 +143,14 @@ export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => 
   const token = async (force?: boolean) => {
     try { return await opts.getToken(force); } catch (error) {
       if (error instanceof AuthError) throw error;
-      throw new GraphError(error instanceof Error ? error.message : 'Die Anmeldung konnte nicht erneuert werden.', 0, '', true);
+      throw new GraphError(error instanceof Error ? error.message : t('The sign-in could not be renewed.'), 0, '', true);
     }
   };
 
   function resolve(path: string): string {
     if (!/^https?:/i.test(path)) return base + path;
     // Links come from server responses and from our own database: the token must not go anywhere else.
-    if (new URL(path).origin !== new URL(base).origin) throw new Error('Unerwarteter Link in der Antwort von Microsoft 365.');
+    if (new URL(path).origin !== new URL(base).origin) throw new Error(t('Unexpected link in the answer from Microsoft 365.'));
     return path;
   }
 
@@ -197,7 +198,7 @@ export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => 
       if (res.status < 400) return res;
 
       if (res.status === 401) {
-        if (refreshed) throw new AuthError('Microsoft 365 akzeptiert die Anmeldung nicht mehr. Bitte neu anmelden.');
+        if (refreshed) throw new AuthError(t('Microsoft 365 no longer accepts the sign-in. Please sign in again.'));
         refreshed = true;
         // A parallel request may already have renewed the token.
         if (await token() === bearer) await token(true);
@@ -272,7 +273,7 @@ export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => 
     },
 
     async upload(url, chunk, contentRange) {
-      if (!/^https:/i.test(url) && new URL(url).origin !== new URL(base).origin) throw new Error('Unerwartete Upload-Adresse.');
+      if (!/^https:/i.test(url) && new URL(url).origin !== new URL(base).origin) throw new Error(t('Unexpected upload address.'));
       const headers = { 'content-type': 'application/octet-stream', 'content-range': contentRange };
       for (let attempt = 0; ; attempt++) {
         try {
@@ -286,7 +287,7 @@ export function createGraphClient(opts: { getToken: (forceRefresh?: boolean) => 
         }
       }
     },
-    close: () => closing.abort(new GraphError('Die Verbindung wurde geschlossen.', 0, '', true)),
+    close: () => closing.abort(new GraphError(t('The connection was closed.'), 0, '', true)),
   };
   return client;
 }

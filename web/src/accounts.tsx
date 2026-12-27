@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { t } from '../../shared/i18n.ts';
 import type { Account, AccountDefaults, AutoReply } from '../../shared/types.ts';
 import { api, isoLocal, refresh, useGet } from './api.ts';
 import { useApp } from './app.tsx';
 import { Button, Check, Dialog, Field, useUi } from './ui.tsx';
 
 type Form = Omit<AccountDefaults, 'kind' | 'auth'> & { id: number | null; kind: 'imap' | 'ews'; name: string; signature: string; password: string; username: string; ewsUrl: string };
+const VENDORS = { microsoft: 'Microsoft', google: 'Google' };
 const base = { signature: '', password: '', username: '', ewsUrl: '', name: '' };
 
 export function Welcome() {
@@ -12,10 +14,10 @@ export function Welcome() {
   return (
     <main className="welcome">
       <img src="/icon.svg" alt="" width={72} height={72} />
-      <h1>Willkommen bei ChatLook</h1>
-      <p>Verbinde zuerst dein Postfach. Danach kannst du dich bei ChatGPT oder Claude anmelden, damit Antworten schon bereitliegen, wenn du eine Mail öffnest.</p>
+      <h1>{t('Welcome to ChatLook')}</h1>
+      <p>{t('Connect your mailbox first. Then you can sign in to ChatGPT or Claude, so that replies are ready when you open a message.')}</p>
       <AccountWizard onDone={() => go('mail')} />
-      <button type="button" className="text-btn" onClick={() => go('einstellungen', 'ki')}>Zuerst die KI einrichten</button>
+      <button type="button" className="text-btn" onClick={() => go('settings', 'ai')}>{t('Set up the AI first')}</button>
     </main>
   );
 }
@@ -34,12 +36,12 @@ export function AccountWizard({ onDone, account }: { onDone: () => void; account
 
   useEffect(() => {
     if (!login) return;
-    const t = setInterval(() => void api<{ status: string; error: string | null }>('GET', `/oauth/status?state=${encodeURIComponent(login.state)}`).then((s) => {
+    const timer = setInterval(() => void api<{ status: string; error: string | null }>('GET', `/oauth/status?state=${encodeURIComponent(login.state)}`).then((s) => {
       if (s.status === 'waiting') return;
       setLogin(null);
-      if (s.status === 'done') { refresh('boot'); ui.toast('Konto verbunden'); onDone(); } else ui.toast(s.error ?? 'Die Anmeldung ist fehlgeschlagen.', { error: true });
+      if (s.status === 'done') { refresh('boot'); ui.toast(t('Account connected')); onDone(); } else ui.toast(s.error ?? t('Signing in failed.'), { error: true });
     }, () => {}), 1200);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   }, [login, onDone, ui]);
 
   const manual = (d: AccountDefaults, kind: 'imap' | 'ews') => { setFound(d); setF({ ...base, ...d, id: null, kind, username: d.username ?? '' }); setAdvanced(!!d.guessed || kind === 'ews'); };
@@ -59,44 +61,44 @@ export function AccountWizard({ onDone, account }: { onDone: () => void; account
     setBusy(true);
     const { id, label: _l, hint: _h, guessed: _g, ...rest } = f;
     const body = { kind: rest.kind, email: rest.email.trim(), name: rest.name.trim(), signature: rest.signature, password: rest.password || null, username: rest.username.trim(), ewsUrl: rest.ewsUrl.trim(), imapHost: rest.imapHost.trim(), imapPort: rest.imapPort, imapSecure: rest.imapSecure, smtpHost: rest.smtpHost.trim(), smtpPort: rest.smtpPort, smtpSecure: rest.smtpSecure };
-    const ok = await ui.attempt(api(id ? 'PUT' : 'POST', `/accounts${id ? `/${id}` : ''}`, body), 'Konto verbunden');
+    const ok = await ui.attempt(api(id ? 'PUT' : 'POST', `/accounts${id ? `/${id}` : ''}`, body), t('Account connected'));
     setBusy(false);
     if (ok) { refresh('boot'); onDone(); }
   };
   const vendor = oauth ? account.auth as 'microsoft' | 'google' : found?.auth === 'microsoft' || found?.auth === 'google' ? found.auth : null;
   const hasClient = vendor === 'microsoft' ? boot.settings.microsoftClientId : boot.settings.googleClientId;
 
-  if (login) return <div className="wizard"><p>Melde dich im Browserfenster an. ChatLook macht danach von selbst weiter.</p><p><a href={login.url} target="_blank" rel="noreferrer">Fenster nicht aufgegangen? Hier öffnen</a></p><Button onClick={() => setLogin(null)}>Abbrechen</Button></div>;
+  if (login) return <div className="wizard"><p>{t('Sign in in the browser window. ChatLook then continues by itself.')}</p><p><a href={login.url} target="_blank" rel="noreferrer">{t('The window did not open? Open it here')}</a></p><Button onClick={() => setLogin(null)}>{t('Cancel')}</Button></div>;
   if (vendor && !f) return (
     <div className="wizard">
-      <p><b>{email}</b> {account ? '' : `liegt bei ${found!.label}.`}</p>
-      {hasClient ? <Button kind="main" onClick={() => void signIn(vendor)}>Mit {vendor === 'microsoft' ? 'Microsoft' : 'Google'} anmelden</Button>
-        : <p className="notice">Für die {vendor === 'microsoft' ? 'Microsoft' : 'Google'}-Anmeldung braucht ChatLook einmalig eine App-Registrierung. Die Client-ID trägst du unter Einstellungen › Konten ein. <button type="button" onClick={() => go('einstellungen', 'konten')}>Dorthin</button></p>}
-      {!account && <div className="buttons">{vendor === 'google' && <Button onClick={() => manual(found!, 'imap')}>App-Passwort verwenden</Button>}{vendor === 'microsoft' && <Button onClick={() => manual(found!, 'ews')}>Eigener Exchange-Server</Button>}<Button kind="quiet" onClick={() => setFound(null)}>Zurück</Button></div>}
+      <p><b>{email}</b> {account ? '' : t('is hosted by {provider}.', { provider: found!.label })}</p>
+      {hasClient ? <Button kind="main" onClick={() => void signIn(vendor)}>{t('Sign in with {vendor}', { vendor: VENDORS[vendor] })}</Button>
+        : <p className="notice">{t('To sign in with {vendor}, ChatLook needs an app registration once. Enter its client ID under Settings › Accounts.', { vendor: VENDORS[vendor] })} <button type="button" onClick={() => go('settings', 'accounts')}>{t('Go there')}</button></p>}
+      {!account && <div className="buttons">{vendor === 'google' && <Button onClick={() => manual(found!, 'imap')}>{t('Use an app password')}</Button>}{vendor === 'microsoft' && <Button onClick={() => manual(found!, 'ews')}>{t('My own Exchange server')}</Button>}<Button kind="quiet" onClick={() => setFound(null)}>{t('Back')}</Button></div>}
     </div>
   );
   if (!f) return (
     <form className="wizard" onSubmit={(e) => { e.preventDefault(); void next(); }}>
-      <Field label="Deine E-Mail-Adresse"><input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@firma.de" autoComplete="email" /></Field>
-      <Button type="submit" kind="main" disabled={busy || !email.includes('@')}>{busy ? 'Suche den Anbieter …' : 'Weiter'}</Button>
+      <Field label={t('Your email address')}><input type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoComplete="email" /></Field>
+      <Button type="submit" kind="main" disabled={busy || !email.includes('@')}>{busy ? t('Looking up the provider …') : t('Continue')}</Button>
     </form>
   );
   const set = (p: Partial<Form>) => setF({ ...f, ...p });
   const port = (label: string, host: 'imapHost' | 'smtpHost', p: 'imapPort' | 'smtpPort', secure: 'imapSecure' | 'smtpSecure', std: [number, number]) => (
-    <div className="server"><Field label={label}><input value={f[host]} onChange={(e) => set({ [host]: e.target.value })} /></Field><Field label="Port"><input type="number" value={f[p]} onChange={(e) => set({ [p]: Number(e.target.value) })} /></Field>
-      <Field label="Verschlüsselung"><select value={f[secure] ? 'tls' : 'starttls'} onChange={(e) => set({ [secure]: e.target.value === 'tls', [p]: e.target.value === 'tls' ? std[0] : std[1] })}><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option></select></Field></div>);
+    <div className="server"><Field label={label}><input value={f[host]} onChange={(e) => set({ [host]: e.target.value })} /></Field><Field label={t('Port')}><input type="number" value={f[p]} onChange={(e) => set({ [p]: Number(e.target.value) })} /></Field>
+      <Field label={t('Encryption')}><select value={f[secure] ? 'tls' : 'starttls'} onChange={(e) => set({ [secure]: e.target.value === 'tls', [p]: e.target.value === 'tls' ? std[0] : std[1] })}><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option></select></Field></div>);
   return (
     <form className="wizard" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      {!f.id && <div className="segments"><button type="button" aria-pressed={f.kind === 'imap'} onClick={() => set({ kind: 'imap' })}>IMAP</button><button type="button" aria-pressed={f.kind === 'ews'} onClick={() => { set({ kind: 'ews' }); setAdvanced(true); }}>Exchange-Server</button></div>}
+      {!f.id && <div className="segments"><button type="button" aria-pressed={f.kind === 'imap'} onClick={() => set({ kind: 'imap' })}>IMAP</button><button type="button" aria-pressed={f.kind === 'ews'} onClick={() => { set({ kind: 'ews' }); setAdvanced(true); }}>{t('Exchange server')}</button></div>}
       {f.kind === 'imap' && f.hint && <p className="notice">{f.hint}</p>}
-      <Field label="Dein Name"><input value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="So erscheint er beim Empfänger" autoComplete="name" /></Field>
-      <Field label="E-Mail-Adresse"><input type="email" required value={f.email} onChange={(e) => set({ email: e.target.value })} /></Field>
-      <Field label="Passwort" hint="Wird verschlüsselt auf diesem Computer gespeichert."><input type="password" autoFocus required={!f.id} placeholder={f.id ? 'Unverändert' : ''} value={f.password} onChange={(e) => set({ password: e.target.value })} autoComplete="off" /></Field>
-      {!advanced ? <button type="button" className="text-btn" onClick={() => setAdvanced(true)}>Servereinstellungen</button> : <>
-        <Field label="Benutzername" hint={f.kind === 'ews' ? 'Oft FIRMA\\name oder die E-Mail-Adresse' : 'Leer lassen, wenn er der E-Mail-Adresse entspricht'}><input value={f.username} onChange={(e) => set({ username: e.target.value })} autoComplete="off" /></Field>
-        {f.kind === 'ews' ? <Field label="EWS-Adresse" hint="Leer lassen, dann sucht ChatLook den Server per Autodiscover."><input value={f.ewsUrl} onChange={(e) => set({ ewsUrl: e.target.value })} placeholder="https://mail.firma.de/EWS/Exchange.asmx" /></Field>
-          : <>{port('Posteingang (IMAP)', 'imapHost', 'imapPort', 'imapSecure', [993, 143])}{port('Postausgang (SMTP)', 'smtpHost', 'smtpPort', 'smtpSecure', [465, 587])}</>}</>}
-      <div className="buttons"><Button type="submit" kind="main" disabled={busy}>{busy ? 'Verbindung wird geprüft …' : 'Verbinden'}</Button>{!account && <Button kind="quiet" onClick={() => { setF(null); setFound(null); }}>Zurück</Button>}</div>
+      <Field label={t('Your name')}><input value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder={t('As recipients will see it')} autoComplete="name" /></Field>
+      <Field label={t('Email address')}><input type="email" required value={f.email} onChange={(e) => set({ email: e.target.value })} /></Field>
+      <Field label={t('Password')} hint={t('Stored encrypted on this computer.')}><input type="password" autoFocus required={!f.id} placeholder={f.id ? t('Unchanged') : ''} value={f.password} onChange={(e) => set({ password: e.target.value })} autoComplete="off" /></Field>
+      {!advanced ? <button type="button" className="text-btn" onClick={() => setAdvanced(true)}>{t('Server settings')}</button> : <>
+        <Field label={t('User name')} hint={f.kind === 'ews' ? t('Often COMPANY\\name or the email address') : t('Leave empty if it is the same as the email address')}><input value={f.username} onChange={(e) => set({ username: e.target.value })} autoComplete="off" /></Field>
+        {f.kind === 'ews' ? <Field label={t('EWS address')} hint={t('Leave empty to let ChatLook find the server through Autodiscover.')}><input value={f.ewsUrl} onChange={(e) => set({ ewsUrl: e.target.value })} placeholder="https://mail.example.com/EWS/Exchange.asmx" /></Field>
+          : <>{port(t('Incoming mail (IMAP)'), 'imapHost', 'imapPort', 'imapSecure', [993, 143])}{port(t('Outgoing mail (SMTP)'), 'smtpHost', 'smtpPort', 'smtpSecure', [465, 587])}</>}</>}
+      <div className="buttons"><Button type="submit" kind="main" disabled={busy}>{busy ? t('Checking the connection …') : t('Connect')}</Button>{!account && <Button kind="quiet" onClick={() => { setF(null); setFound(null); }}>{t('Back')}</Button>}</div>
     </form>
   );
 }
@@ -107,14 +109,14 @@ export function AutoReplyForm({ account, onClose }: { account: Account; onClose:
   const loaded = useRef(false);
   const { data, error } = useGet<AutoReply>(`autoreply${account.id}`, `/accounts/${account.id}/autoreply`);
   useEffect(() => { if (data && !loaded.current) { loaded.current = true; setV(data); } }, [data]);
-  const date = (t: number | null) => (t ? isoLocal(new Date(t)) : ''), stamp = (s: string) => (s ? new Date(s).getTime() : null);
+  const date = (ms: number | null) => (ms ? isoLocal(new Date(ms)) : ''), stamp = (s: string) => (s ? new Date(s).getTime() : null);
   return (
-    <Dialog title={`Abwesenheit: ${account.email}`} onClose={onClose} footer={v && <Button kind="main" onClick={async () => { if (await ui.attempt(api('PUT', `/accounts/${account.id}/autoreply`, v), v.enabled ? 'Abwesenheitsantwort ist aktiv' : 'Abwesenheitsantwort ist aus')) { refresh(`autoreply${account.id}`); onClose(); } }}>Speichern</Button>}>
+    <Dialog title={t('Automatic replies: {email}', { email: account.email })} onClose={onClose} footer={v && <Button kind="main" onClick={async () => { if (await ui.attempt(api('PUT', `/accounts/${account.id}/autoreply`, v), v.enabled ? t('Automatic replies are on') : t('Automatic replies are off'))) { refresh(`autoreply${account.id}`); onClose(); } }}>{t('Save')}</Button>}>
       {error && <p className="notice">{error.message}</p>}
       {v && <>
-        <Check label="Automatisch antworten" checked={v.enabled} onChange={(enabled) => setV({ ...v, enabled })} hint={account.capabilities.autoReply ? 'Der Server antwortet, auch wenn ChatLook geschlossen ist.' : 'IMAP-Server können das nicht selbst: ChatLook muss dafür laufen. Jeder Absender bekommt nur eine Antwort.'} />
-        <div className="two"><Field label="Von"><input type="datetime-local" value={date(v.from)} onChange={(e) => setV({ ...v, from: stamp(e.target.value) })} /></Field><Field label="Bis"><input type="datetime-local" value={date(v.until)} onChange={(e) => setV({ ...v, until: stamp(e.target.value) })} /></Field></div>
-        <Field label="Text"><textarea rows={7} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} placeholder="Ich bin bis einschließlich … nicht im Büro." /></Field></>}
+        <Check label={t('Reply automatically')} checked={v.enabled} onChange={(enabled) => setV({ ...v, enabled })} hint={account.capabilities.autoReply ? t('The server replies even when ChatLook is closed.') : t('IMAP servers cannot do this themselves, so ChatLook has to be running. Each sender gets only one reply.')} />
+        <div className="two"><Field label={t('Start')}><input type="datetime-local" value={date(v.from)} onChange={(e) => setV({ ...v, from: stamp(e.target.value) })} /></Field><Field label={t('End')}><input type="datetime-local" value={date(v.until)} onChange={(e) => setV({ ...v, until: stamp(e.target.value) })} /></Field></div>
+        <Field label={t('Text')}><textarea rows={7} value={v.text} onChange={(e) => setV({ ...v, text: e.target.value })} placeholder={t('I am out of the office until …')} /></Field></>}
     </Dialog>
   );
 }

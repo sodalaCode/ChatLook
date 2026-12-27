@@ -1,3 +1,4 @@
+import { t } from '../../../shared/i18n.ts';
 import type { Address, FolderRole } from '../../../shared/types.ts';
 import { parseMime } from '../../mail/mime.ts';
 import type { FlagUpdate, RemoteAttachment, RemoteFolder, RemoteMessage, SyncBatch, SyncContext } from '../types.ts';
@@ -115,7 +116,7 @@ function imageType(a: GraphAttachment): string | null {
 
 function attachmentInfo(a: GraphAttachment, inline: boolean, index: number): RemoteAttachment {
   const item = a['@odata.type']?.endsWith('itemAttachment');
-  const name = a.name || `Anlage-${index + 1}`;
+  const name = a.name || `${t('Attachment')}-${index + 1}`;
   return {
     remoteId: a.id, inline, size: a.size ?? 0,
     filename: item && !/\.\w{2,4}$/.test(name) ? `${name}.eml` : name,
@@ -327,7 +328,7 @@ export function createMessageReader(client: GraphClient, email: string) {
         const oldest = Math.min(state.oldest ?? Infinity, ...dates);
         const count = state.count === undefined ? undefined : state.count + items.length;
         const link = next ?? page['@odata.deltaLink'];
-        if (!link) throw new Error('Microsoft 365 hat die Synchronisierung unerwartet beendet.');
+        if (!link) throw new Error(t('Microsoft 365 ended the synchronization unexpectedly.'));
         if (next) state = { link, ...(count !== undefined && { count, ...(Number.isFinite(oldest) && { oldest }) }) };
         else {
           const cutOff = count !== undefined && count >= DELTA_LIMIT && Number.isFinite(oldest);
@@ -353,7 +354,7 @@ async function forEach(client: GraphClient, ids: string[], request: (id: string)
   const failed = answers.filter((a) => !a.ok && a.status !== 404);
   if (failed.length) {
     const first = failure(failed[0]!.status, failed[0]!.body);
-    if (ids.length > 1) first.message = `${failed.length} von ${ids.length} Nachrichten konnten nicht geändert werden: ${first.message}`;
+    if (ids.length > 1) first.message = t('{failed} of {total} messages could not be changed: {reason}', { failed: failed.length, total: ids.length, reason: first.message });
     throw first;
   }
   return answers;
@@ -388,7 +389,7 @@ export async function getAttachment(client: GraphClient, messageId: string, atta
     return await client.bytes(`${message(messageId)}/attachments/${seg(attachmentId)}/$value`);
   } catch (error) {
     if (error instanceof GraphError && error.status === 405) {
-      throw new Error('Diese Anlage ist ein Link auf OneDrive oder SharePoint und kann nur dort geöffnet werden.');
+      throw new Error(t('This attachment is a link to OneDrive or SharePoint and can only be opened there.'));
     }
     throw error;
   }
