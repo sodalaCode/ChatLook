@@ -62,7 +62,7 @@ Without the “AppIndicator” extension GNOME shows no tray icons. ChatLook not
 
 ## Language
 
-ChatLook speaks 30 languages (see the [README](../README.md#languages)). It starts in the language of the system; if it does not have that language, it starts in English. You can choose the language under **Settings → General**. The change takes effect at once; a few texts of the built-in browser, such as date fields, follow at the next start. For Hausa and Nigerian Pidgin the built-in browser uses English, for Javanese Indonesian and for Western Punjabi Urdu. The messages that the Windows launcher shows while unpacking are in English or German.
+ChatLook speaks 30 languages (see the [README](../README.md#languages)). It starts in the language of the system; if it does not have that language, it starts in English. You can choose the language on the welcome screen or later under **Settings → General**. The change takes effect at once; a few texts of the built-in browser, such as date fields, follow at the next start. For Hausa and Nigerian Pidgin the built-in browser uses English, for Javanese Indonesian and for Western Punjabi Urdu. The messages that the Windows launcher shows while unpacking are in English or German.
 
 ## In the background
 
