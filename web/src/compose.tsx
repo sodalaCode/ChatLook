@@ -57,7 +57,9 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   useEffect(() => { if (!own && (wanted || query !== searched.current)) setLarge(false); }, [own, wanted, query]);
   useEffect(() => { if (own) return; const small = () => { if (Date.now() - state.key > 500) setLarge(false); /* else the change that led here */ }; addEventListener('hashchange', small); return () => removeEventListener('hashchange', small); }, [own, state.key]);
   const resize = () => { localStorage.setItem(sizeKey(p), large ? 'small' : 'large'); setLarge(!large); };
-  const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = true; setSaved(false); setP((x) => ({ ...x, ...patch })); }, []);
+  /** Nothing has been written yet: the draft is only there because the message moved into this window. */
+  const blank = useRef(own && location.hash.endsWith('&blank'));
+  const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = true; blank.current = false; setSaved(false); setP((x) => ({ ...x, ...patch })); }, []);
   const source = useGet<MessageFull>('source', p.relatedMessageId ? `/messages/${p.relatedMessageId}` : null).data;
 
   // S/MIME is only offered to those who have a certificate for the sender.
@@ -73,9 +75,9 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
 
   const mention = useRef<(e: KeyboardEvent) => boolean>(() => false);
   // Who moves into a window of its own goes on writing where they were.
-  const at = useRef(own ? Number(/\?at=(\d+)$/.exec(location.hash)?.[1] ?? 0) : 0);
+  const at = useRef(own ? Number(/\?at=(\d+)/.exec(location.hash)?.[1] ?? 0) : 0);
   const editor = useEditor({
-    extensions: EXTENSIONS, content: state.payload.html, autofocus: at.current > 1 ? at.current : state.payload.to.length ? 'start' : false,
+    extensions: EXTENSIONS, content: state.payload.html, parseOptions: { preserveWhitespace: at.current > 0 }, autofocus: at.current > 1 ? at.current : state.payload.to.length ? 'start' : false,
     textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' },
       // A copied picture goes into the text. Office programs add one to copied text as well; there the text counts.
       handleKeyDown: (_view, e) => mention.current(e),
@@ -96,7 +98,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
     /** Whether there is something to save. What is not handed over yet stays a draft. */
     const open = () => { if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } return touched.current && !closed.current; };
     // A window that closes waits for nobody. The request outlives the page as long as it is not too large; the rest was saved a second ago.
-    const last = () => { if (!open()) return; const body = JSON.stringify({ id: draftId.current, payload: latest.current, done: true }); fetch('/api/drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60_000 }).catch(() => {}); };
+    const last = () => { if (blank.current && !closed.current) fetch(`/api/drafts/${draftId.current}`, { method: 'DELETE', keepalive: true }).catch(() => {}); if (!open()) return; const body = JSON.stringify({ id: draftId.current, payload: latest.current, done: true }); fetch('/api/drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60_000 }).catch(() => {}); };
     const soon = () => { if (touched.current && !closed.current) void save(latest.current).catch(() => {}); };
     // The desktop app asks before it stops the server, and waits for the answer.
     const quit = (e: Event) => { if (open()) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current)); };
@@ -151,11 +153,12 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   const letGo = async () => {
     if (under.current) return;
     setBusy(true); await saving.current;
+    const fresh = !touched.current && !draftId.current;
     const r = await ui.attempt(api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload: { ...p, html: editor?.getHTML() ?? p.html } }));
     setBusy(false);
     if (!r) return;
     draftId.current = r.id;
-    if (openDraft(r.id, p.mode !== 'new' && !!source, editor?.state.selection.from)) { closed.current = true; refresh('drafts', 'boot'); onClose(); }
+    if (openDraft(r.id, p.mode !== 'new' && !!source, editor?.state.selection.from, fresh)) { closed.current = true; refresh('drafts', 'boot'); onClose(); }
   };
   const discard = async () => {
     if (touched.current || draftId.current) { if (!confirm(t('Discard this message?'))) return; }

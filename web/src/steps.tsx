@@ -4,7 +4,7 @@ import { msg, t } from '../../shared/i18n.ts';
 import type { QuickAction, QuickStep, SenderEntry, SenderList } from '../../shared/types.ts';
 import { api, folderTree, refresh, useGet } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, Dialog, Field, IconButton, useUi } from './ui.tsx';
+import { Button, Dialog, IconButton, useUi } from './ui.tsx';
 
 const ACTIONS: [QuickAction['type'], string][] = [['read', msg('Mark as read')], ['unread', msg('Mark as unread')], ['flag', msg('Flag')], ['category', msg('Assign category')], ['task', msg('Create task')], ['reply', msg('Reply with a text')], ['replyAll', msg('Reply to all with a text')], ['aiReply', msg('Let the AI write a reply')], ['forward', msg('Forward to')], ['move', msg('Move to folder')], ['archive', msg('Archive')], ['delete', msg('Delete')]];
 const HINTS: Partial<Record<QuickAction['type'], string>> = { reply: msg('Text of the reply'), replyAll: msg('Text of the reply'), aiReply: msg('What the reply should say'), forward: msg('Address') };
@@ -24,7 +24,7 @@ export function QuickSteps() {
       {boot.quickSteps.length > 0 && <ul className="items group">{boot.quickSteps.map((s) => <li key={s.id}><Zap size={16} aria-hidden /><div><b dir="auto">{s.name}</b><small>{describe(s)}</small></div><Button onClick={() => setEdit(s)}>{t('Edit')}</Button><IconButton label={t('Delete {name}', { name: s.name })} onClick={() => void ui.attempt(api('DELETE', `/quick-steps/${s.id}`)).then(() => refresh('boot'))}><Trash2 size={16} /></IconButton></li>)}</ul>}
       <Button icon={<Plus size={16} />} onClick={() => setEdit({ id: null, name: '', actions: [{ type: 'read', value: '' }, { type: 'archive', value: '' }] })}>{t('New quick step')}</Button>
       {edit && <Dialog title={t('Quick step')} wide onClose={() => setEdit(null)} footer={<Button kind="main" disabled={!ok} onClick={() => void save()}>{t('Save')}</Button>}>
-        <Field label={t('Name')}><input autoFocus value={edit.name} placeholder={t('e.g. Done')} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+        <input className="headline" autoFocus={!edit.name} value={edit.name} placeholder={t('e.g. Done')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
         {edit.actions.map((a, i) => <div key={i} className="rule-line"><select aria-label={t('Action')} value={a.type} onChange={(e) => put(i, { type: e.target.value as QuickAction['type'], value: '' })}>{ACTIONS.filter(([k]) => k !== 'aiReply' || boot.settings.aiEnabled || a.type === k).map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>
           {a.type === 'move' && <select aria-label={t('Choose folder')} value={a.value} onChange={(e) => put(i, { value: e.target.value })}><option value="">{t('Choose folder')}</option>{[...new Set(boot.accounts.flatMap((acc) => folderTree(boot.folders, acc.id).map(({ folder }) => folder.path)))].map((p) => <option key={p}>{p}</option>)}</select>}
           {a.type === 'category' && <select aria-label={t('Category')} value={a.value} onChange={(e) => put(i, { value: e.target.value })}><option value="">{t('Choose category')}</option>{boot.categories.map((c) => <option key={c.id}>{c.name}</option>)}</select>}

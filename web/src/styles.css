@@ -673,3 +673,11 @@ form.seek input:not(:disabled, [hidden]) { padding: 6px 0; background: none; box
 :is(.settings, .with-icon) textarea { field-sizing: content; min-height: 60px; max-height: 40vh; resize: none; } .page section.group { gap: 0; }
 .sheet-text table { width: 100%; } .sheet-text td { max-width: 320px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 a.btn { text-decoration: none; }
+.titled { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; } .titled .avatar { width: 46px; height: 46px; font-size: 19px; }
+.with-icon .two > .field + .check { align-self: end; min-height: 38px; }
+.files li > :is(a, button):not(.save) { flex: 0 1 auto; min-width: 0; max-width: none; } .files li > :is(svg, .soft, .save) { flex: none; } .files .soft { white-space: nowrap; }
+@container (max-width: 470px) {
+  .message .files li:has(> svg) { flex: 1 1 100%; flex-wrap: wrap; gap: 1px 8px; } .message .files li > svg ~ :is(a, button):not(.save) { flex: 1 1 calc(100% - 96px); text-align: start; } .message .files li > .soft + .save { margin-inline-start: 22px; } .message .files .save { padding-block: 2px; } .message .files .save + .save { margin-inline-start: 8px; }
+  .dock.slim > .icon-btn { order: 1; } .dock.slim > .btn { order: 2; }
+}
+.sheet-text .number { text-align: end; white-space: nowrap; }

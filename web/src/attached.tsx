@@ -19,13 +19,16 @@ export default function AttachedDialog({ file, onClose }: { file: AttachmentInfo
 }
 
 const SEEN = 500;
+const NUMBER = /^[-+(]?\s*[€$£]?\s*\d[\d.,'’\s]*\s*([€$£%]|EUR|USD|CHF)?\)?$/;
 /** What stands in a document, a table or slides. How it looks is up to the program it was made with. */
 export function TextDialog({ file, onClose }: { file: AttachmentInfo; onClose: () => void }) {
   const { data, error } = useGet<{ text: string; more: boolean }>('text', `/attachments/${file.id}/text`);
   const rows = /\.xlsx$/i.test(file.filename) && data ? data.text.split('\n').map((x) => x.split(' | ')) : null;
+  // Columns of numbers are easier to compare when they end at the same place.
+  const head = rows?.slice(0, 60) ?? [], numbers = new Set(Array.from({ length: 40 }, (_, j) => j).filter((j) => { const cells = head.flatMap((r) => (r[j]?.trim() ? [r[j]!.trim()] : [])); return cells.length > 1 && cells.filter((c) => c.length < 24 && NUMBER.test(c)).length >= cells.length * 0.6; }));
   return <Dialog title={file.filename || t('Attachment')} wide onClose={onClose} footer={<a className="btn main" href={`/api/attachments/${file.id}`} download={file.filename}>{t('Save')}</a>}>
     {error ? <p className="notice">{error.message}</p> : !data ? <Bones lines={6} /> : <>
       <p className="soft">{data.more || (rows?.length ?? 0) > SEEN ? t('Only the beginning of the text, without layout and pictures.') : t('Only the text, without layout and pictures.')}</p>
-      {rows ? <div className="table-scroll sheet-text"><table><tbody>{rows.slice(0, SEEN).map((r, i) => <tr key={i}>{r.slice(0, 40).map((c, j) => <td key={j} dir="auto">{c}</td>)}</tr>)}</tbody></table></div> : <div className="text-body" dir="auto">{data.text}</div>}</>}
+      {rows ? <div className="table-scroll sheet-text"><table><tbody>{rows.slice(0, SEEN).map((r, i) => <tr key={i}>{r.slice(0, 40).map((c, j) => <td key={j} dir="auto" className={numbers.has(j) ? 'number' : undefined}>{c}</td>)}</tr>)}</tbody></table></div> : <div className="text-body" dir="auto">{data.text}</div>}</>}
   </Dialog>;
 }
