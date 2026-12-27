@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, CheckSquare, Flag, ListTree, Plus, Repeat, Sparkles, Trash2, X } from 'lucide-react';
+import { Bell, CalendarDays, CheckSquare, Flag, Plus, Repeat, Sparkles, Trash2, X } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import type { MessageSummary, Task, TaskInput, TaskRepeat, TaskStep, Understood } from '../../shared/types.ts';
@@ -93,7 +93,7 @@ function TaskDialog({ value, onClose, onSaved }: { value: Edited; onClose: () =>
         <ul className="tasks group steps">{steps.map((s, i) => <li key={i} className={s.done ? 'done' : ''}><input type="checkbox" className="round" checked={s.done} aria-label={t('{title} done', { title: s.text })} onChange={(e) => change(i, { done: e.target.checked })} />
           <input value={s.text} dir="auto" aria-label={t('Step {n}', { n: i + 1 })} onChange={(e) => change(i, { text: e.target.value })} /><IconButton label={t('Remove {name}', { name: s.text })} onClick={() => set({ steps: steps.filter((_, n) => n !== i) })}><X size={14} /></IconButton></li>)}
           <li><Plus size={16} /><input value={step} placeholder={t('Add a step')} aria-label={t('Add a step')} onChange={(e) => setStep(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} onBlur={add} /></li></ul>
-        {boot.settings.aiEnabled && edit.title.trim() && <button type="button" className="text-btn from-title" disabled={busy} onClick={() => void split()}><ListTree size={14} />{busy ? t('Writing …') : t('Break down into steps with the AI')}</button>}</div>
+        {boot.settings.aiEnabled && edit.title.trim() && <button type="button" className="text-btn from-title" disabled={busy} onClick={() => void split()}><Sparkles size={14} />{busy ? t('Writing …') : t('Break down into steps with the AI')}</button>}</div>
       <Field label={t('Notes')}><textarea rows={4} value={edit.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
       {!!boot.accounts.find((a) => a.id === edit.accountId) && <p className="soft">{t('Steps, repetition and reminder are only on this computer.')}</p>}
     </Dialog>

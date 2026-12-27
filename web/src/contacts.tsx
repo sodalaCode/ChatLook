@@ -42,7 +42,7 @@ export default function ContactsPage() {
         </header>
         <div className="segments" role="group" aria-label={t('View mode')}><button type="button" aria-pressed={!groups} onClick={() => setGroups(false)}>{t('People')}</button><button type="button" aria-pressed={groups} onClick={() => setGroups(true)}>{t('Groups')}</button></div>
         <div className="search"><label><Search size={16} /><input type="search" placeholder={t('Search contacts')} aria-label={t('Search contacts')} value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
-        {groups ? <div className="list">{found.map((x) => <button key={x.id} type="button" className={`row faced${x.id === g?.id ? ' on' : ''}`} onClick={() => setGroup(x.id)}><Avatar name={x.name} address="" /><div className="row-main"><div className="row-1"><span className="who">{x.name}</span></div><div className="row-3">{x.members.map(nameOf).join(', ')}</div></div></button>)}
+        {groups ? <div className="list">{found.map((x) => <button key={x.id} type="button" className={`row faced${x.id === g?.id ? ' on' : ''}`} onClick={() => setGroup(x.id)}><span className="avatar many"><Users /></span><div className="row-main"><div className="row-1"><span className="who">{x.name}</span></div><div className="row-3">{x.members.map(nameOf).join(', ')}</div></div></button>)}
           {!found.length && <Empty icon={<Users size={28} strokeWidth={1.5} />} title={q ? t('Nothing found') : t('No groups yet')} />}</div>
         : <div className="list">{list.map((x) => {
           const l = (x.name || x.email)[0]?.toUpperCase() ?? '', head = l !== letter && <div className="day">{l}</div>;
@@ -53,7 +53,7 @@ export default function ContactsPage() {
       {groups ? <section className="read-pane">{g ? (
         <article className="card-view">
           <span className="only-small"><Button onClick={() => setGroup(null)}>{t('Back')}</Button></span>
-          <header className="card-head"><Avatar name={g.name} address="" /><div><h1>{g.name}</h1><p className="soft">{t('{n} people', { n: g.members.length })}</p></div></header>
+          <header className="card-head"><span className="avatar many"><Users /></span><div><h1>{g.name}</h1><p className="soft">{t('{n} people', { n: g.members.length })}</p></div></header>
           <div className="buttons">
             {g.members.length > 0 && <Button kind="main" icon={<Mail size={16} />} onClick={() => write(g.members)}>{t('Write email')}</Button>}
             <Button onClick={() => setChange(g)}>{t('Edit')}</Button>

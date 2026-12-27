@@ -54,7 +54,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
             {others && <IconButton label={t('Reply all')} onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
             <IconButton label={t('Forward')} onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}
         </div>
-        <button type="button" className="running" dir="auto" tabIndex={-1} aria-hidden onClick={() => scroll.current?.scrollTo({ top: 0, behavior: 'smooth' })}>{m.subject || t('(No subject)')}</button>
+        <button type="button" className="bar-title" dir="auto" tabIndex={-1} aria-hidden onClick={() => scroll.current?.scrollTo({ top: 0, behavior: 'smooth' })}>{m.subject || t('(No subject)')}</button>
         {m.folderRole === 'sent' && <Menu label={t('Remind me if nobody answers')} icon={<BellRing size={17} />}>{(done) => REMIND.map(([days, l]) => <button key={days} type="button" onClick={() => { done(); void ui.attempt(api('POST', `/messages/${m.id}/remind`, { days }), t('You will be reminded if nobody answers.')).then(() => refresh('today')); }}>{t(l)}</button>)}</Menu>}
         {actions(m)}
         <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
