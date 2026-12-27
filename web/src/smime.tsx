@@ -13,11 +13,11 @@ export function Smime({ m, children }: { m: MessageFull; children: (opened: Smim
   const trust = () => ui.attempt(api('POST', `/messages/${m.id}/smime/trust`), t('ChatLook now trusts this certificate.')).then(() => refresh('smime', 'certificates'));
   return (
     <>
-      {error ? <p className="notice neutral"><ShieldQuestion size={15} /><span>{error.message}</span></p> : !data ? <p className="soft">{m.smime === 'sealed' ? t('Decrypting …') : t('Checking the signature …')}</p> : <>
+      {error ? <p className="notice"><ShieldQuestion size={15} /><span>{error.message}</span></p> : !data ? <p className="soft">{m.smime === 'sealed' ? t('Decrypting …') : t('Checking the signature …')}</p> : <>
         {data.encrypted && <p className="seal"><Lock size={15} />{t('Encrypted. The content is neither stored nor given to the AI.')}</p>}
         {s && (s.state === 'valid' ? <p className="seal good"><ShieldCheck size={15} /><span>{t('Signed by {name}, confirmed by {issuer}', { name: s.email || s.name, issuer: s.issuer || s.name })}</span></p>
           : s.state === 'changed' ? <div className="warnings" role="alert"><ShieldAlert size={18} aria-hidden /><div><b>{t('The signature does not match.')}</b><p>{s.reason}</p></div></div>
-          : <p className="notice neutral"><ShieldQuestion size={15} /><span>{t('Signed by {name}.', { name: s.email || s.name || t('unknown') })} {s.reason}</span>
+          : <p className="notice"><ShieldQuestion size={15} /><span>{t('Signed by {name}.', { name: s.email || s.name || t('unknown') })} {s.reason}</span>
             {s.email && <button type="button" onClick={() => { if (confirm(t('Trust the certificate of {name}? Only do this if you are sure that it belongs to this person.', { name: s.email }))) void trust(); }}>{t('Trust')}</button>}</p>)}
       </>}
       {data && data.content.attachments.length > 0 && <ul className="files">{data.content.attachments.map((a) => <li key={a.index}><Paperclip size={14} /><a href={`/api/messages/${m.id}/smime/${a.index}`} download={a.filename}>{a.filename}</a><span className="soft">{size(a.size)}</span></li>)}</ul>}

@@ -134,7 +134,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
       {ai.open && <form className="wishes" onSubmit={(e) => { e.preventDefault(); void askAi(); }}><Sparkles size={17} className={ai.busy ? 'thinking' : ''} />
         <input autoFocus value={ai.prompt} disabled={ai.busy} onChange={(e) => setAi({ ...ai, prompt: e.target.value })} placeholder={t('e.g. Ask politely to move the meeting to next week')} aria-label={t('Instruction for the AI')} />
         <Button type="submit" disabled={ai.busy || !ai.prompt.trim()}>{ai.busy ? t('Writing …') : t('Write')}</Button>{ai.note && <small>{ai.note}</small>}</form>}
-      {p.encrypt && ready && ready.missing.length > 0 && <p className="notice neutral"><Lock size={15} />{t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing.join(', ') })}</p>}
+      {p.encrypt && ready && ready.missing.length > 0 && <p className="notice"><Lock size={15} /><span>{t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing.join(', ') })}</span></p>}
       <footer>
         <div className="send"><Button kind="main" disabled={busy} title={t('Ctrl+Enter')} onClick={() => void submit()}>{t('Send')}</Button>
           <Menu label={t('Send later')} icon={<ChevronDown size={16} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu></div>
