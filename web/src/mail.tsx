@@ -230,9 +230,9 @@ export function MailPage() {
 
 /** One message in a window of its own. It closes when the message has gone elsewhere. */
 export function MailWindow({ id }: { id: number }) {
-  const ui = useUi();
+  const ui = useUi(), { boot, compose } = useApp();
   const leave = () => { if (!document.querySelector('.compose')) window.close(); };
-  const subject = useGet<MessageFull[]>('thread', `/messages/${id}/thread`).data?.find((m) => m.id === id)?.subject;
+  const mail = useGet<MessageFull[]>('thread', `/messages/${id}/thread`).data?.find((m) => m.id === id), subject = mail?.subject;
   useEffect(() => { document.title = subject || 'ChatLook'; }, [subject]);
   const act = async (rows: MessageSummary[], action: Action, done?: string) => {
     if (!LEAVES.includes(action.type)) return void await change(ui, idsOf(rows), action, done);
@@ -240,6 +240,20 @@ export function MailWindow({ id }: { id: number }) {
     if (!r) return;
     tell({ ids: idsOf(rows), done, undo: r.undo }); leave();
   };
+  // The same keys as in the main window.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!mail || e.defaultPrevented || e.altKey || (e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose') || document.querySelector('.compose-desk')) return;
+      const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), rows = [{ ...mail, threadCount: 1, threadUnread: 0, ai: null }];
+      const answers = mod && (key === 'r' ? e.shiftKey ? 'replyAll' : 'reply' : key === 'f' && e.shiftKey ? 'forward' : null);
+      const run = answers ? () => compose(answer(mail, answers, boot)) : mod ? null : ({
+        delete: () => act(rows, { type: 'delete' }, t('Deleted')), e: () => act(rows, { type: 'archive' }, t('Archived')), u: () => act(rows, { type: 'unread' }),
+        m: () => act(rows, { type: mail.flagged ? 'unflag' : 'flag' }), escape: leave } as Record<string, () => unknown>)[key];
+      if (run) { e.preventDefault(); void run(); }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  });
   return <main className="page alone"><section className="read-pane" aria-label={t('Message')}><Reader id={id} act={act} summary={undefined} onBack={leave} actions={(m) => <RowActions full={m} onGone={leave} rows={[{ ...m, threadCount: 1, threadUnread: 0, ai: null }]} act={act} />} /></section></main>;
 }
 

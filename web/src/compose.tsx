@@ -29,7 +29,7 @@ export function ComposeWindow({ id }: { id: number }) {
   const load = useCallback(() => { setError(null); api<LocalDraft>('GET', `/drafts/${id}`).then((d) => setState({ key: Date.now(), payload: d.payload, draftId: d.id }), setError); }, [id]);
   useEffect(load, [load]);
   // The main window can tell by this that the draft is open here.
-  useEffect(() => { let free = () => {}; void navigator.locks.request(`draft-${id}`, { ifAvailable: true }, () => new Promise<void>((done) => { free = done; })); return () => free(); }, [id]);
+  useEffect(() => { let free = () => {}; void navigator.locks?.request(`draft-${id}`, { ifAvailable: true }, () => new Promise<void>((done) => { free = done; })); return () => free(); }, [id]);
   if (error) return <main className="page alone"><Failed error={error} refetch={load} /></main>;
   return state && <Compose state={state} own onClose={() => window.close()} />;
 }
@@ -75,7 +75,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   // Who moves into a window of its own goes on writing where they were.
   const at = useRef(own ? Number(/\?at=(\d+)$/.exec(location.hash)?.[1] ?? 0) : 0);
   const editor = useEditor({
-    extensions: EXTENSIONS, content: state.payload.html, autofocus: at.current > 1 ? at.current : state.payload.to.length ? 'start' : false,
+    extensions: EXTENSIONS, content: state.payload.html, parseOptions: { preserveWhitespace: at.current > 0 }, autofocus: at.current > 1 ? at.current : state.payload.to.length ? 'start' : false,
     textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' },
       // A copied picture goes into the text. Office programs add one to copied text as well; there the text counts.
       handleKeyDown: (_view, e) => mention.current(e),
@@ -92,17 +92,16 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
     return run;
   }, []);
   useEffect(() => { if (!touched.current) return; const timer = setTimeout(() => void save(p).catch(() => {}), 1200); return () => clearTimeout(timer); }, [p, save]);
-  // A window that closes waits for nobody. This way out only carries 64 KB; what is larger was saved a second ago.
   useEffect(() => {
-    const last = () => { if (touched.current && !closed.current) fetch('/api/drafts', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: draftId.current, payload: latest.current, done: own }) }).catch(() => {}); };
-    // The desktop app asks before it stops the server, and waits for the answer.
-    const quit = (e: Event) => {
-      if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } // not handed over yet, so it stays a draft
-      if (touched.current && !closed.current) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current));
-    };
+    /** Whether there is something to save. What is not handed over yet stays a draft. */
+    const open = () => { if (under.current === 'way') { under.current = 'stopped'; closed.current = false; } return touched.current && !closed.current; };
+    // A window that closes waits for nobody. The request outlives the page as long as it is not too large; the rest was saved a second ago.
+    const last = () => { if (!open()) return; const body = JSON.stringify({ id: draftId.current, payload: latest.current, done: true }); fetch('/api/drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60_000 }).catch(() => {}); };
     const soon = () => { if (touched.current && !closed.current) void save(latest.current).catch(() => {}); };
-    addEventListener('blur', soon); addEventListener('pagehide', last); addEventListener('quit', quit);
-    return () => { removeEventListener('blur', soon); removeEventListener('pagehide', last); removeEventListener('quit', quit); };
+    // The desktop app asks before it stops the server, and waits for the answer.
+    const quit = (e: Event) => { if (open()) (e as CustomEvent<Promise<unknown>[]>).detail.push(save(latest.current)); };
+    addEventListener('pagehide', last); addEventListener('blur', soon); addEventListener('quit', quit);
+    return () => { removeEventListener('pagehide', last); removeEventListener('blur', soon); removeEventListener('quit', quit); };
   }, [save]);
   // Another message takes the place of this one.
   useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }, [save]);
@@ -150,6 +149,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
     closed.current = true; refresh('drafts', 'boot'); onClose(); if (draftId.current) { if (own) tell({ done: t('Saved as a draft') }); else ui.toast(t('Saved as a draft')); }
   };
   const letGo = async () => {
+    if (under.current) return;
     setBusy(true); await saving.current;
     const r = await ui.attempt(api<{ id: number }>('POST', '/drafts', { id: draftId.current, payload: { ...p, html: editor?.getHTML() ?? p.html } }));
     setBusy(false);
