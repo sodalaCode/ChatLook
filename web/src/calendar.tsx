@@ -1,5 +1,5 @@
 import { AlignLeft, Bell, CalendarDays, ChevronLeft, ChevronRight, Clock, Copy, Download, Mail, MapPin, Pencil, Plus, Printer, Sparkles, Tag, TriangleAlert, Upload, Users, Video } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import { meetingLink } from '../../shared/meeting.ts';
 import type { Address, AiNote, AttendeeStatus, Availability, Bootstrap, Calendar, CalendarOccurrence, EventInput, EventScope, Understood } from '../../shared/types.ts';
@@ -157,8 +157,12 @@ function Grid({ days, events, color, onOpen, onCreate, onDay }: ViewProps & { on
   const { secondZone } = useApp().boot.settings, there = (h: number) => { const d = new Date(days[0]!); d.setHours(h); return inZone(d.getTime(), secondZone); };
   const cols = { gridTemplateColumns: `64px repeat(${days.length}, minmax(0, 1fr))` };
   const isFull = (e: CalendarOccurrence) => e.allDay || e.end - e.start >= DAY;
+  // On paper only the hours in which something happens, and the usual ones.
+  const timed = events.filter((e) => !isFull(e) && days.some((d) => covers(e, d))), clock = (at: number) => { const d = new Date(at); return d.getHours() + d.getMinutes() / 60; };
+  const over = timed.some((e) => new Date(e.start).toDateString() !== new Date(e.end - 1).toDateString());
+  const from = over ? 0 : Math.floor(Math.min(7, ...timed.map((e) => clock(e.start)))), to = over ? 24 : Math.ceil(Math.max(19, ...timed.map((e) => clock(e.end - 1))));
   return (
-    <div className="grid-wrap">
+    <div className="grid-wrap" style={{ '--from': over ? 0 : from - .2, '--hours': to - from + (over ? 0 : .4), '--hour': `${HOUR_PX}px`, '--full': Math.max(...days.map((d) => events.filter((e) => isFull(e) && covers(e, d)).length)) } as CSSProperties}>
       <div className="grid-head" style={cols}>
         <span className="axis" title={secondZone && zoneName(secondZone)}>{there(0) && zoneName(secondZone)}</span>
         {days.map((d) => <button key={d.getTime()} type="button" className={isToday(d) ? 'today' : ''} onClick={() => onDay(d)}><span>{d.toLocaleDateString(locale(), { weekday: 'short' })}</span><b>{d.getDate()}</b></button>)}
