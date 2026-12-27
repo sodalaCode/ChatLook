@@ -282,7 +282,9 @@ function EventDialog({ editing, onClose, onSaved, onCopy }: { editing: Editing; 
   const single = !!from?.recurring && scope === 'occurrence';
   const shift = (start: string) => {
     const d = Math.max(dateOf(e.end).getTime() - dateOf(e.start).getTime(), 0);
-    set({ start, end: e.allDay ? isoDay(addDays(dateOf(start), Math.max(Math.round(d / 86_400_000), 1))) : isoLocal(new Date(dateOf(start).getTime() + d)) });
+    // "Every Friday" becomes "Every Sunday" with an event that is moved to a Sunday.
+    const kind = (v: string) => v.replace(/\d+/g, '').replace(/BYDAY=[A-Z]{2}$/, 'BYDAY'), moved = base && choices.some(([v]) => v === base) ? REPEAT(start).find(([v]) => kind(v) === kind(base))?.[0] : undefined;
+    set({ ...(moved && { rrule: moved }), start, end: e.allDay ? isoDay(addDays(dateOf(start), Math.max(Math.round(d / 86_400_000), 1))) : isoLocal(new Date(dateOf(start).getTime() + d)) });
   };
   const join = meetingLink(e.location, e.description), ai = boot.settings.aiEnabled;
   // The clock elsewhere, with the day if it is another one there.
