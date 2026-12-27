@@ -4,14 +4,14 @@ import { t } from '../../shared/i18n.ts';
 import type { AiSource, KnowledgeDoc } from '../../shared/types.ts';
 import { api, readBase64, refresh, size, useGet } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, IconButton, Kind, Marked, useUi } from './ui.tsx';
+import { Button, Failed, IconButton, Kind, Marked, useUi } from './ui.tsx';
 
 const TYPES = '.txt,.md,.markdown,.csv,.tsv,.json,.html,.htm,.pdf,.docx,.pptx,.xlsx,.eml,.xml,.yaml,.yml,.log';
 
 export default function KnowledgePage() {
   const { go } = useApp();
   const ui = useUi();
-  const { data, isPending } = useGet<KnowledgeDoc[]>('knowledge', '/knowledge');
+  const { data, isPending, error, refetch } = useGet<KnowledgeDoc[]>('knowledge', '/knowledge');
   const docs = data ?? [];
   const [busy, setBusy] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -35,6 +35,7 @@ export default function KnowledgePage() {
         <i><Upload size={20} /></i><span><b>{busy ? t('Reading {name} …', { name: busy }) : t('Drag files here')}</b><small>{t('PDF, Word, PowerPoint, Excel, Markdown, text, HTML, CSV and email files up to 50 MB')}</small></span><Button disabled={!!busy} onClick={() => input.current?.click()}>{t('Choose files')}</Button>
         <input ref={input} type="file" multiple hidden accept={TYPES} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; void add(f); }} />
       </div>
+      {error && !data && <Failed error={error} refetch={refetch} />}
       {docs.length > 0 && <ul className="docs group">{docs.map((d) => <li key={d.id}><Kind name={d.name} /><span><b>{d.name}</b><small>{size(d.bytes)}, {d.chunks === 1 ? t('1 section') : t('{n} sections', { n: d.chunks })}</small></span><IconButton label={t('Remove {name}', { name: d.name })} onClick={() => void ui.attempt(api('DELETE', `/knowledge/${d.id}`), t('Document removed')).then(() => refresh('knowledge', 'knowledge-search'))}><Trash2 size={15} /></IconButton></li>)}</ul>}
       {docs.length > 0 && <section><h2>{t('Try it out')}</h2><div className="search"><label><Search size={16} /><input type="search" value={q} placeholder={t('Which passages would the AI find?')} aria-label={t('Search the knowledge base')} onChange={(e) => setQ(e.target.value)} /></label></div>
         {q.trim() && hits && (hits.length ? <ul className="hits">{hits.map((h, i) => <li key={i}><b><Kind name={h.title} />{h.title}</b><p dir="auto"><Marked text={h.snippet} words={q} /></p></li>)}</ul> : <p className="soft">{t('The documents say nothing about this.')}</p>)}</section>}

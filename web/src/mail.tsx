@@ -3,13 +3,13 @@ import {
   PanelLeft, Paperclip, PenLine, RefreshCw, Search, Send, ShieldAlert, Tag, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
-import { isRtl, t } from '../../shared/i18n.ts';
+import { isRtl, locale, t } from '../../shared/i18n.ts';
 import type { Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
 import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Bones, Button, Dialog, Empty, IconButton, Marked, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Dialog, Empty, Failed, IconButton, Marked, Menu, useUi } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { local: 'drafts' | 'outbox' };
@@ -50,7 +50,7 @@ export function MailPage() {
     p.set('limit', String(Math.min(limit, 200)));
     return `/messages?${p}`;
   }, [place, search, filter, limit]);
-  const { data, isPending, error } = useGet<MessageSummary[]>('list', path);
+  const { data, isPending, error, refetch } = useGet<MessageSummary[]>('list', path);
   // Only free words are marked; from:smith and the like already say where they fit.
   const words = useMemo(() => search.replace(/[\p{L}]+:("[^"]*"|\S*)/gu, ' '), [search]);
   const rows = useMemo(() => (isLocal ? [] : data ?? []), [data, isLocal]);
@@ -105,7 +105,7 @@ export function MailPage() {
     return () => removeEventListener('keydown', onKey);
   });
 
-  const title = 'view' in place ? { inbox: t('Inbox'), ai: t('Drafts ready'), flagged: t('Flagged'), snoozed: t('Snoozed') }[place.view]
+  const title = 'view' in place ? { inbox: boot.accounts.length > 1 ? t('All inboxes') : t('Inbox'), ai: t('Drafts ready'), flagged: t('Flagged'), snoozed: t('Snoozed') }[place.view]
     : 'folderId' in place ? boot.folders.find((f) => f.id === place.folderId)?.name ?? '' : 'categoryId' in place ? boot.categories.find((c) => c.id === place.categoryId)?.name ?? '' : place.local === 'drafts' ? t('Drafts') : t('Outbox');
   const EmptyIcon = search ? Search : 'view' in place ? { inbox: Inbox, ai: PenLine, flagged: Flag, snoozed: Clock }[place.view] : 'folderId' in place ? ROLE_ICONS[boot.folders.find((f) => f.id === place.folderId)?.role ?? 'none'] : 'categoryId' in place ? Tag : Inbox;
   let group = '';
@@ -131,7 +131,7 @@ export function MailPage() {
           </div>
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
-          {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
+          {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error && !data ? <Failed error={error} refetch={refetch} />
             : !rows.length ? isPending ? Array.from({ length: 7 }, (_, i) => <Bones key={i} lines={3} face />) : <Empty icon={<EmptyIcon size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
@@ -228,7 +228,7 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Pla
     return (
       <button type="button" className={`folder${over ? ' over' : ''}`} style={{ paddingInlineStart: 12 + depth * 14 }} aria-current={JSON.stringify(to) === key || undefined} onClick={() => onChoose(to)} {...drop}
         onContextMenu={folder && !folder.role ? (e) => { e.preventDefault(); setEdit({ accountId: folder.accountId, folder, name: folder.name }); } : undefined}>
-        {icon}<span>{label}</span>{!!count && <b className={mark ? 'mark' : ''}>{count}</b>}
+        {icon}<span title={label} dir="auto">{label}</span>{!!count && <b className={mark ? 'mark' : ''}>{count.toLocaleString(locale())}</b>}
       </button>
     );
   };
@@ -257,7 +257,7 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Pla
                 <span dir="ltr">{a.email}</span>
                 <IconButton label={t('New folder')} onClick={() => setEdit({ accountId: a.id, folder: null, name: '' })}><FolderPlus size={14} /></IconButton>
               </h2>
-              {a.error && <p className="account-error">{a.error}</p>}
+              {a.error && (a.state === 'auth-error' ? <a className="account-error" href="#/settings/accounts" dir="auto">{a.error}</a> : <p className="account-error quiet" dir="auto">{a.error}</p>)}
               {folderTree(boot.folders, a.id).map(({ folder: f, depth }) => <Item key={f.id} to={{ folderId: f.id }} icon={<FolderIcon role={f.role} />} label={f.name} count={f.role === 'drafts' ? f.total : f.unread} depth={depth} folder={f} />)}
             </div>
           ))}
@@ -344,8 +344,9 @@ function Row({ r, words, on, marked, onOpen, onDrag, act }: { r: MessageSummary;
 function LocalList({ kind }: { kind: 'drafts' | 'outbox' }) {
   const { compose } = useApp();
   const ui = useUi();
-  const drafts = useGet<LocalDraft[]>('drafts', kind === 'drafts' ? '/drafts' : null).data ?? [];
-  const items = useGet<OutboxItem[]>('outbox', kind === 'outbox' ? '/outbox' : null).data ?? [];
+  const saved = useGet<LocalDraft[]>('drafts', kind === 'drafts' ? '/drafts' : null), waiting = useGet<OutboxItem[]>('outbox', kind === 'outbox' ? '/outbox' : null);
+  const drafts = saved.data ?? [], items = waiting.data ?? [], shown = kind === 'drafts' ? saved : waiting;
+  if (!shown.data) return shown.error ? <Failed error={shown.error} refetch={shown.refetch} /> : <Bones lines={3} />;
   if (kind === 'drafts') return drafts.length ? drafts.map((d) => (
     <div key={d.id} className="row" role="option" aria-selected={false} tabIndex={0} onClick={() => compose(d.payload, d.id)} onKeyDown={(e) => { if (e.key === 'Enter') compose(d.payload, d.id); }}>
       <div className="row-1"><span className="who">{d.payload.to.map(nameOf).join(', ') || t('No recipient yet')}</span><time>{when(d.updatedAt)}</time></div>

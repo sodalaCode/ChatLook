@@ -1,6 +1,6 @@
 import { t } from '../../shared/i18n.ts';
-import { X, Paperclip } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { AlertTriangle, X, Paperclip } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 
 type Kind = 'plain' | 'main' | 'quiet' | 'danger';
 export function Button({ kind = 'plain', icon, children, className = '', ...rest }: { kind?: Kind; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -90,23 +90,37 @@ export function Kind({ name }: { name: string }) {
 /** Button with a small menu; closes on choice, outside click and Escape. */
 export function Menu({ label, icon, children, text }: { label: string; icon: ReactNode; text?: string; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null), byKey = useRef(false);
   useEffect(() => {
     if (!open) return;
     const out = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); if (ref.current?.contains(document.activeElement)) ref.current.querySelector('button')!.focus(); setOpen(false); } };
     document.addEventListener('pointerdown', out); document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key, true); };
   }, [open]);
+  const items = () => [...ref.current!.querySelectorAll<HTMLElement>('.menu-list :is(button, a, input, select):not(:disabled)')];
+  // Opened with a key, the first entry has the focus; the arrow keys go through the entries, not through the list behind.
+  useEffect(() => { if (open && byKey.current) items()[0]?.focus(); }, [open]);
+  const go = (e: ReactKeyboardEvent) => {
+    if (!open || (e.target as Element).matches('select, textarea, input:not([type="checkbox"])')) return;
+    const list = items(), at = list.indexOf(document.activeElement as HTMLElement), last = list.length - 1;
+    const to = { ArrowDown: at < last ? at + 1 : 0, ArrowUp: at > 0 ? at - 1 : last, Home: 0, End: last }[e.key];
+    if (to !== undefined) { e.preventDefault(); e.stopPropagation(); list[to]?.focus(); }
+  };
   return (
-    <div className="menu" ref={ref}>
-      <button type="button" className={text ? 'btn plain' : 'icon-btn'} aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}>{icon}{text}</button>
-      {open && <div className="menu-list">{children(() => setOpen(false))}</div>}
+    <div className="menu" ref={ref} onKeyDown={go} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+      <button type="button" className={text ? 'btn plain' : 'icon-btn'} aria-label={label} title={label} aria-expanded={open} onClick={(e) => { byKey.current = e.detail === 0; setOpen(!open); }}>{icon}{text}</button>
+      {open && <div className="menu-list">{children(() => { if (byKey.current) ref.current?.querySelector('button')!.focus(); setOpen(false); })}</div>}
     </div>
   );
 }
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return <div className="empty">{icon}<h3>{title}</h3>{children}</div>;
+}
+
+/** What did not load must not look as if there were nothing. */
+export function Failed({ error, refetch }: { error: Error; refetch: () => unknown }) {
+  return <Empty icon={<AlertTriangle size={28} strokeWidth={1.5} />} title={t('Loading failed')}><p>{error.message}</p><Button onClick={() => void refetch()}>{t('Try again')}</Button></Empty>;
 }
 
 /** Shows why a passage or a message was found. */

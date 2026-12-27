@@ -4,26 +4,27 @@ import { locale, msg, t } from '../../shared/i18n.ts';
 import type { AiInfo, AttendeeStatus, LocalDraft, MessageFull, MessageSummary } from '../../shared/types.ts';
 import { answer, api, emptyMail, isOwn, longDate, nameOf, refresh, SIGNATURE_FILE, size, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { darken } from './htmlmail.ts';
+import { darken, replaceBlocked } from './htmlmail.ts';
 import type { Action } from './mail.tsx';
 import { Smime } from './smime.tsx';
 import { Suggestions } from './suggestions.tsx';
-import { Avatar, Bones, Button, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Failed, IconButton, Menu, useUi } from './ui.tsx';
 
 export const REMIND = [[1, msg('After 1 day')], [3, msg('After 3 days')], [7, msg('After 1 week')], [14, msg('After 2 weeks')]] as const;
 
 export function Reader({ id, summary, onBack, actions, act }: { id: number; summary: MessageSummary | undefined; onBack: () => void; actions: (m: MessageFull) => ReactNode; act: (rows: MessageSummary[], a: Action) => Promise<void> }) {
   const { boot, compose } = useApp();
   const ui = useUi();
-  const { data: thread, error } = useGet<MessageFull[]>('thread', `/messages/${id}/thread`);
+  const { data: thread, error, refetch } = useGet<MessageFull[]>('thread', `/messages/${id}/thread`);
   const [shown, setShown] = useState<Set<number>>(new Set([id]));
+  const [past, setPast] = useState(false); // the subject has scrolled out of sight
   const scroll = useRef<HTMLDivElement>(null);
   const m = thread?.find((x) => x.id === id);
   // Opened from a notification: the list has not marked it as read.
   const unseen = m && !m.seen && !summary;
   useEffect(() => { if (unseen) void act([{ ...m, threadCount: 1, threadUnread: 1, ai: null }], { type: 'read' }); /* eslint-disable-next-line */ }, [unseen]);
   useLayoutEffect(() => { if (thread && thread.length > 1) document.getElementById(`t${id}`)?.scrollIntoView({ block: 'start' }); /* eslint-disable-next-line */ }, [!!thread]);
-  if (error) return <div className="empty"><p>{error.message}</p><Button onClick={onBack}>{t('Back')}</Button></div>;
+  if (error && !m) return <article className="reader"><header className="reader-head"><span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span></header><Failed error={error} refetch={refetch} /></article>;
   // The list already knows subject and sender, so they stand there at once.
   if (!thread || !m) return (
     <article className="reader" aria-busy><header className="reader-head"><span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span></header>
@@ -39,7 +40,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const others = m.to.length + m.cc.length > 1;
   const draft = m.folderRole === 'drafts';
   return (
-    <article className="reader">
+    <article className={`reader${past ? ' past' : ''}`}>
       <header className="reader-head">
         <span className="only-small"><IconButton label={t('Back')} onClick={onBack}><ChevronLeft size={20} /></IconButton></span>
         <div className="reply-buttons">
@@ -48,11 +49,12 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
             {others && <IconButton label={t('Reply all')} onClick={() => compose(answer(m, 'replyAll', boot))}><ReplyAll size={17} /></IconButton>}
             <IconButton label={t('Forward')} onClick={() => compose(answer(m, 'forward', boot))}><Forward size={17} /></IconButton></>}
         </div>
+        <button type="button" className="running" dir="auto" tabIndex={-1} aria-hidden onClick={() => scroll.current?.scrollTo({ top: 0, behavior: 'smooth' })}>{m.subject || t('(No subject)')}</button>
         {m.folderRole === 'sent' && <Menu label={t('Remind me if nobody answers')} icon={<BellRing size={17} />}>{(done) => REMIND.map(([days, l]) => <button key={days} type="button" onClick={() => { done(); void ui.attempt(api('POST', `/messages/${m.id}/remind`, { days }), t('You will be reminded if nobody answers.')).then(() => refresh('today')); }}>{t(l)}</button>)}</Menu>}
         {actions(m)}
         <span className="not-small"><IconButton label={t('Print')} onClick={() => print()}><Printer size={17} /></IconButton></span>
       </header>
-      <div className="reader-scroll" ref={scroll}>
+      <div className="reader-scroll" ref={scroll} onScroll={(e) => { const h = e.currentTarget.querySelector('h1'); setPast(!!h && e.currentTarget.scrollTop > h.offsetTop + h.offsetHeight - e.currentTarget.offsetTop); }}>
         <h1 className="subject" dir="auto">{m.subject || t('(No subject)')}</h1>
         {withAi?.ai?.summary && <p className="summary"><Sparkles size={15} aria-label={t('Summary by the AI')} /><span dir="auto">{withAi.ai.summary}</span></p>}
         <Suggestions list={thread.flatMap((x) => x.suggestions)} onMoved={onBack} />
@@ -129,6 +131,7 @@ function HtmlBody({ m, checked = false }: { m: MessageFull; /** Show what the si
     const doc = ref.current?.contentDocument;
     if (!doc?.body) return;
     setAdapted(dark && darken(doc));
+    if (!images) replaceBlocked(doc);
     const measure = () => setHeight(Math.min(Math.max(doc.body.scrollHeight, doc.documentElement.offsetHeight) + 6, 30_000));
     measure();
     observer.current?.disconnect();

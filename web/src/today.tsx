@@ -7,15 +7,15 @@ import { useApp } from './app.tsx';
 import { Answer } from './ask.tsx';
 import { Block } from './overview.tsx';
 import { Suggestions } from './suggestions.tsx';
-import { Avatar, Button, Empty, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Bones, Button, Empty, Failed, IconButton, Menu, useUi } from './ui.tsx';
 
 export default function TodayPage() {
   const { boot, go, want, compose } = useApp();
   const ui = useUi();
-  const { data } = useGet<Today>('today', '/today', { refetchInterval: 5 * 60_000 });
+  const { data, error, refetch } = useGet<Today>('today', '/today', { refetchInterval: 5 * 60_000 });
   const [busy, setBusy] = useState(0);
   const [writing, setWriting] = useState(false);
-  if (!data) return <main className="page narrow" />;
+  if (!data) return <main className="page narrow">{error ? <Failed error={error} refetch={refetch} /> : <Bones lines={5} />}</main>;
   const open = (id: number) => { want(id); go('mail'); };
   const brief = async () => { setWriting(true); await ui.attempt(api<Brief>('POST', '/today/brief')); setWriting(false); refresh('today'); };
   const followUp = async (f: FollowUp, body: object) => { await ui.attempt(api('POST', `/follow-ups/${f.id}`, body)); refresh('today'); };
