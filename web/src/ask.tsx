@@ -1,10 +1,10 @@
-import { ArrowUp, MessageCircleQuestion, Plus, Trash2 } from 'lucide-react';
+import { ArrowUp, History, MessageCircleQuestion, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { msg, t } from '../../shared/i18n.ts';
 import type { ChatInfo, ChatTurn, MailRef } from '../../shared/types.ts';
 import { api, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, IconButton, useUi } from './ui.tsx';
+import { Button, IconButton, Menu, useUi } from './ui.tsx';
 
 const EXAMPLES = [msg('Which messages are still waiting for a reply from me?'), msg('What was last agreed about the delivery date?'), msg('Which invoices are open, and when are they due?'), msg('What is coming up this week?')];
 
@@ -63,6 +63,9 @@ export default function AskPage() {
           <IconButton label={t('Delete conversation')} onClick={() => void ui.attempt(api('DELETE', `/ask/${c.id}`)).then(() => { if (c.id === chat) setChat(null); refresh('chats'); })}><Trash2 size={14} /></IconButton></li>)}</ul>
       </aside>
       <section className="talk">
+        {/* In a small window there is no room for the list beside the conversation. */}
+        {chats.length > 0 && <div className="only-small earlier"><Menu label={t('Earlier questions')} text={t('Earlier questions')} icon={<History size={16} />}>{(done) => chats.map((c) => <button key={c.id} type="button" aria-current={c.id === chat || undefined} onClick={() => { done(); setChat(c.id); }}><span dir="auto">{c.title}</span><time>{when(c.updatedAt)}</time></button>)}</Menu>
+          {chat !== null && <IconButton label={t('New question')} onClick={() => setChat(null)}><Plus size={18} /></IconButton>}</div>}
         <div className="turns" aria-live="polite">
           {!shown.length && !asked && <div className="start"><MessageCircleQuestion size={30} strokeWidth={1.4} /><h1>{t('What would you like to know?')}</h1>
             <p>{t('The AI looks it up in your messages, attachments, appointments, contacts and tasks. It cannot change or send anything.')}</p>
