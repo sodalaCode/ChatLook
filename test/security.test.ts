@@ -11,9 +11,13 @@ import { usableRule } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
 import { Db } from '../server/db.ts';
 import { belongs, fromSrv } from '../server/discovery.ts';
+import { Certificates } from '../server/mail/certificates.ts';
 import { hasRemoteImages, htmlToText } from '../server/mail/html.ts';
+import { buildMime } from '../server/mail/mime.ts';
+import { protectMail, readPkcs12 } from '../server/mail/smime.ts';
 import { warnings } from '../server/mail/warnings.ts';
 import { htmlToText as ewsText } from '../server/providers/ews/html.ts';
+import { certificate } from './support/certs.ts';
 
 // Everything here can arrive with a mail from a stranger, or concerns other users of the same computer.
 const quick = <T>(what: string, run: () => T, ms = 3_000): T => {
@@ -164,4 +168,24 @@ test('the mail password goes unasked only to a calendar server of the same provi
   for (const u of ['https://dav.provider.example/', 'https://cloud.company.example/dav', 'https://company.example:8443/']) assert.ok(ok(u), u);
   assert.ok(ok('https://caldav.icloud.com/', 'imap.mail.me.com'));
   for (const u of ['https://evil.example/', 'https://company.example.evil.example/', 'https://notcompany.example/', 'https://caldav.icloud.com/', 'nonsense']) assert.ok(!ok(u), u);
+});
+
+test('S/MIME: trust only covers the address the user was asked about', async () => {
+  const eve = certificate('eve@evil.example', undefined, { also: ['boss@company.example'] }), me = readPkcs12(eve.p12('x'), 'x'), db = new Db(':memory:');
+  const from = ['eve@evil.example', 'boss@company.example'], raw = await Promise.all(from.map(async (address) => protectMail(await buildMime({
+    from: { name: '', address }, to: [{ name: '', address: 'me@company.example' }], cc: [], bcc: [], subject: 'x', html: '<p>x</p>', text: 'x', messageId: '<1@x>', inReplyTo: '', references: [], importance: 'normal', requestReadReceipt: false, attachments: [],
+  }), { sign: me })));
+  const certs = new Certificates(db, {} as never, { store: { row: (id: number) => ({ id, from_addr: from[id] }) }, source: async (m: { id: number }) => raw[m.id] } as never);
+  const seen = async () => Promise.all([0, 1].map(async (i) => { const { signature } = (await certs.open(i)).info; return `${signature!.state} ${signature!.email}`; }));
+  assert.deepEqual(await seen(), ['unknown eve@evil.example', 'unknown boss@company.example']);
+  await certs.trust(0);
+  assert.deepEqual(await seen(), ['valid eve@evil.example', 'unknown boss@company.example']);
+  assert.deepEqual(certs.ready('me@company.example', from).missing, ['boss@company.example'], 'not for encrypting either');
+  assert.deepEqual(certs.list().map((c) => c.emails), [['eve@evil.example']]);
+  await certs.trust(1);
+  assert.deepEqual([await seen(), certs.ready('me@company.example', from).missing], [['valid eve@evil.example', 'valid boss@company.example'], []]);
+  // Added as a file, where the settings list all addresses.
+  db.run('DELETE FROM certificates');
+  certs.addOthers(Buffer.from(eve.pem));
+  assert.deepEqual([await seen(), certs.list()[0]!.emails], [['valid eve@evil.example', 'valid boss@company.example'], from]);
 });

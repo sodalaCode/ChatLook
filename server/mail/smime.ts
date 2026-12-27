@@ -20,6 +20,9 @@ const CIPHERS: Record<string, string> = {
 };
 
 export interface Identity { cert: X509Certificate; key: string; chain: X509Certificate[] }
+/** Someone else's certificate, and the addresses it was trusted for; none means all it contains. */
+export interface Known { cert: X509Certificate; addresses: string[] }
+export const worksFor = (k: Known, address: string) => !k.addresses.length || k.addresses.includes(address.toLowerCase());
 export interface Signature {
   /** changed: the content is not what was signed. unknown: intact, but nobody ChatLook trusts vouches for the certificate. other: signed by someone else than the sender. */
   state: 'valid' | 'unknown' | 'other' | 'changed'; name: string; emails: string[]; issuer: string; reason: string; cert: X509Certificate | null;
@@ -74,9 +77,10 @@ function systemRoots(): X509Certificate[] {
   return (roots = [...new Set(pem)].flatMap((p) => { try { return [new X509Certificate(p)]; } catch { return []; } }));
 }
 const forMail = (cert: X509Certificate) => { const use = cert.keyUsage as string[] | undefined; return !use?.length || use.includes('1.3.6.1.5.5.7.3.4') || use.includes('2.5.29.37.0'); };
-/** Whether a chain leads from the certificate to one that is trusted. A certificate in `people` vouches for nobody but itself. */
-function trusted(leaf: X509Certificate, pool: X509Certificate[], own: X509Certificate[], people: X509Certificate[], at: number): boolean {
-  if ([...own, ...people].some((x) => x.fingerprint256 === leaf.fingerprint256)) return true;
+/** Whether a chain leads from the certificate to one that is trusted. A certificate in `people` vouches for nobody but itself, and only under the addresses the user agreed to. */
+function trusted(leaf: X509Certificate, pool: X509Certificate[], own: X509Certificate[], people: Known[], sender: string, at: number): boolean {
+  const same = (x: X509Certificate) => x.fingerprint256 === leaf.fingerprint256;
+  if (own.some(same) || people.some((p) => same(p.cert) && worksFor(p, sender))) return true;
   if (!forMail(leaf)) return false;
   const { emails } = certificateInfo(leaf);
   let cert = leaf, depth = 0;
@@ -128,12 +132,12 @@ function sign(content: Buffer, me: Identity): Buffer {
   return der(seq(id(OID.signed), context(0, [seq(int(1), set(seq(id(OID.sha256), nil())), seq(id(OID.data)), context(0, [me.cert, ...me.chain].map((x) => read(x.raw))), set(signer))])));
 }
 
-function check(signedData: Node[], content: Buffer, sender: string, own: X509Certificate[], people: X509Certificate[]): Signature {
+function check(signedData: Node[], content: Buffer, sender: string, own: X509Certificate[], people: Known[]): Signature {
   const none = { name: '', emails: [], issuer: '', cert: null };
   const pool = certificatesIn(signedData), signer = kids(signedData.at(-1))[0];
   if (!signer) return { ...none, state: 'changed', reason: t('The signature is incomplete.') };
   const parts = kids(signer), attributes = parts[3]!.tagClass === Class.CONTEXT_SPECIFIC ? parts[3] : undefined, [algorithm, value] = parts.slice(attributes ? 4 : 3), who = parts[1]!;
-  const cert = [...pool, ...own, ...people].find((x) => {
+  const cert = [...pool, ...own, ...people.map((p) => p.cert)].find((x) => {
     const n = names(x);
     return who.tagClass === Class.CONTEXT_SPECIFIC ? !!n.keyId?.equals(bytes(who)) : der(n.issuer).equals(der(kids(who)[0]!)) && der(n.serial).equals(der(kids(who)[1]!));
   });
@@ -155,7 +159,7 @@ function check(signedData: Node[], content: Buffer, sender: string, own: X509Cer
   try { good = verifyData(hash, signed, pss ? { key: cert.publicKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_AUTO } : cert.publicKey, bytes(value!)); } catch { /* does not fit the key */ }
   if (!good) return { ...result, state: 'changed', reason: t('The message was changed after signing.') };
   if (!within(cert, at)) return { ...result, state: 'unknown', reason: t('The certificate was not valid at the time of signing.') };
-  if (!trusted(cert, pool, own, people, at)) return { ...result, state: 'unknown', reason: t('ChatLook does not know who issued the certificate.') };
+  if (!trusted(cert, pool, own, people, sender, at)) return { ...result, state: 'unknown', reason: t('ChatLook does not know who issued the certificate.') };
   if (!info.emails.includes(sender.toLowerCase())) return { ...result, state: 'other', reason: t('The certificate belongs to {email}, not to the sender.', { email: info.emails.join(', ') || info.name }) };
   return { ...result, state: 'valid', reason: '' };
 }
@@ -220,7 +224,7 @@ function signedParts(e: ReturnType<typeof entity>): [Buffer, Buffer] | null {
 
 export interface Opened { encrypted: boolean; signature: Signature | null; /** What was inside, as MIME. */ content: Buffer }
 /** Takes the wrapping off a mail. Returns null if it is not an S/MIME mail. Certificates in `own` are trusted with all they issued, those in `people` only for themselves. */
-export function openMail(raw: Buffer, sender: string, mine: Identity[], own: X509Certificate[], people: X509Certificate[] = []): Opened | null {
+export function openMail(raw: Buffer, sender: string, mine: Identity[], own: X509Certificate[], people: Known[] = []): Opened | null {
   let content = raw, encrypted = false, signature: Signature | null = null, found = false;
   for (let depth = 0; depth < 4; depth++) {
     const e = entity(content), type = e.header('content-type');

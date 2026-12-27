@@ -7,7 +7,7 @@ import type { SecretBox } from '../secrets.ts';
 import { hasRemoteImages } from './html.ts';
 import { parseMime, type ParsedContent } from './mime.ts';
 import type { MailService } from './service.ts';
-import { canEncryptFor, certificateInfo, openMail, readCertificates, readPkcs12, type Identity } from './smime.ts';
+import { canEncryptFor, certificateInfo, openMail, readCertificates, readPkcs12, worksFor, type Identity, type Known } from './smime.ts';
 
 const KEEP = 20;
 /** How far a certificate is trusted. A person's vouches for that person only, even if it calls itself an authority. */
@@ -21,10 +21,10 @@ export class Certificates {
   constructor(db: Db, box: SecretBox, mail: MailService) { this.#db = db; this.#box = box; this.#mail = mail; }
 
   #own(): Identity[] { return this.#db.all('SELECT * FROM identities ORDER BY id DESC').map((r) => ({ cert: new X509Certificate(r.pem), key: this.#box.open<string>(r.secret), chain: (JSON.parse(r.chain) as string[]).map((p) => new X509Certificate(p)) })); }
-  #others(least = SEEN): X509Certificate[] { return this.#db.all('SELECT pem FROM certificates WHERE trusted >= ? ORDER BY id DESC', least).map((r) => new X509Certificate(r.pem)); }
+  #others(least = SEEN): Known[] { return this.#db.all('SELECT pem, addresses FROM certificates WHERE trusted >= ? ORDER BY id DESC', least).map((r) => ({ cert: new X509Certificate(r.pem), addresses: String(r.addresses).split(' ').filter(Boolean) })); }
 
   list(): CertificateInfo[] {
-    const info = (r: Row, own: boolean): CertificateInfo => { const cert = new X509Certificate(r.pem), i = certificateInfo(cert); return { id: r.id, own, name: i.name, emails: i.emails, issuer: i.issuer, until: i.until, trusted: own || !!r.trusted, encrypts: canEncryptFor(cert) }; };
+    const info = (r: Row, own: boolean): CertificateInfo => { const cert = new X509Certificate(r.pem), i = certificateInfo(cert); return { id: r.id, own, name: i.name, emails: r.addresses ? r.addresses.split(' ') : i.emails, issuer: i.issuer, until: i.until, trusted: own || !!r.trusted, encrypts: canEncryptFor(cert) }; };
     return [...this.#db.all('SELECT * FROM identities ORDER BY id').map((r) => info(r, true)), ...this.#db.all('SELECT * FROM certificates ORDER BY id').map((r) => info(r, false))];
   }
   /** The user's own certificate with its private key. */
@@ -34,8 +34,12 @@ export class Certificates {
     this.#db.run('INSERT OR REPLACE INTO identities (pem, chain, secret, fingerprint) VALUES (?, ?, ?, ?)', me.cert.toString(), JSON.stringify(me.chain.map((x) => x.toString())), this.#box.seal(me.key), i.fingerprint);
     this.#opened.clear();
   }
-  #store(cert: X509Certificate, trusted: number) {
-    this.#db.run('INSERT INTO certificates (pem, trusted, fingerprint) VALUES (?, ?, ?) ON CONFLICT (fingerprint) DO UPDATE SET trusted = max(trusted, excluded.trusted)', cert.toString(), trusted, certificateInfo(cert).fingerprint);
+  /** A certificate can contain any number of addresses. The user only vouches for the one they were asked about, unless they add it as a file. */
+  #store(cert: X509Certificate, trusted: number, address = '') {
+    const { fingerprint } = certificateInfo(cert), old = this.#db.get('SELECT trusted, addresses FROM certificates WHERE fingerprint = ?', fingerprint);
+    if (old && trusted === SEEN) return;
+    const all = !address || (old && old.trusted > SEEN && !old.addresses), addresses = all ? '' : [...new Set([...(old?.addresses ?? '').split(' '), address.toLowerCase()])].join(' ').trim();
+    this.#db.run('INSERT INTO certificates (pem, trusted, fingerprint, addresses) VALUES (?, ?, ?, ?) ON CONFLICT (fingerprint) DO UPDATE SET trusted = max(trusted, excluded.trusted), addresses = excluded.addresses', cert.toString(), trusted, fingerprint, addresses);
   }
   /** Certificates the user got from someone, or the one of their company's own authority. */
   addOthers(file: Buffer): number {
@@ -60,14 +64,14 @@ export class Certificates {
   async #open(id: number): Promise<Result> {
     const m = this.#mail.store.row(id);
     if (!m) throw new Error(t('The message no longer exists.'));
-    const opened = openMail(await this.#mail.source(m), m.from_addr, this.#own(), this.#others(AUTHORITY), this.#others(PERSON));
+    const opened = openMail(await this.#mail.source(m), m.from_addr, this.#own(), this.#others(AUTHORITY).map((o) => o.cert), this.#others(PERSON));
     if (!opened) throw new Error(t('The signature of this message cannot be checked.'));
     const s = opened.signature, inner = await parseMime(opened.content);
     if (s?.state === 'valid' && s.cert) this.#store(s.cert, SEEN); // so that the user can answer encrypted
     const files = inner.attachments.map((a, index) => ({ index, filename: a.filename, contentType: a.contentType, size: a.size, inline: a.inline })).filter((a) => !a.inline || !inner.html).map(({ inline: _, ...a }) => a);
     return {
       info: {
-        encrypted: opened.encrypted, signature: s && { state: s.state, name: s.name, email: s.emails[0] ?? '', issuer: s.issuer, reason: s.reason },
+        encrypted: opened.encrypted, signature: s && { state: s.state, name: s.name, email: s.emails.find((e) => e === String(m.from_addr).toLowerCase()) ?? s.emails[0] ?? '', issuer: s.issuer, reason: s.reason },
         // Always shown from what was checked, so that nothing unsigned can hide next to a valid signature.
         content: { text: inner.text, html: !!inner.html, hasRemoteImages: !opened.encrypted && !!inner.html && hasRemoteImages(inner.html), attachments: files },
       },
@@ -77,16 +81,19 @@ export class Certificates {
   /** The user vouches for the certificate a mail was signed with. */
   async trust(messageId: number) {
     const { signer, info } = await this.open(messageId);
-    if (!signer || info.signature?.state !== 'unknown') throw new Error(t('The certificate of the signature is missing.'));
-    this.#store(signer, PERSON);
+    if (!signer || info.signature?.state !== 'unknown' || !info.signature.email) throw new Error(t('The certificate of the signature is missing.'));
+    this.#store(signer, PERSON, info.signature.email);
     this.#opened.clear();
   }
 
+  #for(address: string): X509Certificate | undefined {
+    const all = [...this.#others(), ...this.#own().map((i): Known => ({ cert: i.cert, addresses: [] }))];
+    return all.find((k) => canEncryptFor(k.cert) && worksFor(k, address) && this.#valid(k.cert, address))?.cert;
+  }
   #valid(cert: X509Certificate, address: string): boolean { const i = certificateInfo(cert), now = Date.now(); return i.emails.includes(address.toLowerCase()) && i.from <= now && now <= i.until; }
   /** What is possible for a mail before it is sent. */
   ready(sender: string, recipients: string[]): { own: boolean; missing: string[] } {
-    const others = [...this.#others(), ...this.#own().map((i) => i.cert)].filter(canEncryptFor);
-    return { own: this.#own().some((i) => this.#valid(i.cert, sender)), missing: recipients.filter((a) => !others.some((c) => this.#valid(c, a))) };
+    return { own: this.#own().some((i) => this.#valid(i.cert, sender)), missing: recipients.filter((a) => !this.#for(a)) };
   }
   protection(p: ComposePayload, sender: string): OutgoingMail['smime'] {
     if (!p.sign && !p.encrypt) return undefined;
@@ -95,9 +102,8 @@ export class Certificates {
     if (!p.encrypt) return { sign: me };
     if (p.bcc.length) throw new Error(t('Encrypted messages cannot have “Bcc” recipients, because the encryption would reveal them.'));
     if (!canEncryptFor(me.cert)) throw new Error(t('Your certificate can only sign, not encrypt.'));
-    const all = [...this.#others(), ...mine.map((i) => i.cert)].filter(canEncryptFor);
     const certs = [...p.to, ...p.cc].map(({ address }) => {
-      const c = all.find((x) => this.#valid(x, address));
+      const c = this.#for(address);
       if (!c) throw new Error(t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address }));
       return c;
     });
