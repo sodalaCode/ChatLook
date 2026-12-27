@@ -1,0 +1,111 @@
+import { t } from '../../shared/i18n.ts';
+import type { AiNote, MailRef, NoteKind } from '../../shared/types.ts';
+import type { Db, Row } from '../db.ts';
+import type { MailService } from '../mail/service.ts';
+import type { SettingsStore } from '../settings.ts';
+import { isHidden } from './access.ts';
+import { cite } from './assistant.ts';
+import type { AttachmentReader } from './attachments.ts';
+import { mailRef, type Mailbox } from './mailbox.ts';
+import type { AiPipeline } from './pipeline.ts';
+import { askSchema, askShape, describe, fence, limit, uiLanguage, UNTRUSTED } from './prompts.ts';
+
+const THREAD = 25, FIRST = 12_000, OTHERS = 5_000, LONG = 24_000, FILE = 60_000, DIGEST = 30, WEEK = 7 * 86_400_000;
+const RULES = `${UNTRUSTED.replace('in “reason” or “openQuestions”', 'in the answer')}
+Plain text without Markdown; list items start with “– ” on a new line. Make nothing up. Reply only with a JSON object with the field “answer”.`;
+const CITE = 'Back up statements with the identifier of the message in square brackets right behind them, for example [M12]. Only use identifiers that were shown to you.';
+
+const conversationSystem = () => `You summarize an email conversation for the owner of the mailbox, in ${uiLanguage()}.
+- First one or two sentences: what it is about and where it stands now. Then, only if there is something: “– ” items with what was agreed (amounts, dates, commitments, and who made them), what is still open, and what the owner has to do next.
+- At most 150 words. If messages contradict each other, the latest one counts; mention the change. ${CITE}
+${RULES}`;
+const translateSystem = () => `You translate an email into ${uiLanguage()}.
+- Translate the complete text faithfully, with the same tone, paragraphs and lists. Keep names, addresses, links, numbers and codes unchanged. Add no comments and leave nothing out.
+- If the text is already in ${uiLanguage()}, return it unchanged.
+${RULES.replace('list items start with “– ” on a new line', 'keep the line breaks of the original')}`;
+const fileSystem = () => `You summarize a document that was attached to an email, in ${uiLanguage()}.
+- First one sentence: what kind of document it is, from whom and about what. Then “– ” items with what matters: amounts, dates and deadlines, obligations, conditions, unusual points. At most 180 words.
+${RULES}`;
+const digestSystem = () => `You give the owner of a mailbox an overview of newsletters, notifications and other less important messages, so that they need not open them, in ${uiLanguage()}.
+- “– ” items grouped by topic, the most useful first, one line per item and at most 12 items. Name concrete news, dates and amounts instead of describing the message.
+- If one of them seems to need action after all (invoice, deadline, security notice), begin with it and say so. Leave out mere advertising or mention it together in one line at the end. ${CITE}
+${RULES}`;
+
+/** Reads for the user what is already in the mailbox: only when they ask for it, and only what the AI may see. */
+export class Reading {
+  #db: Db; #mail: MailService; #settings: SettingsStore; #ai: AiPipeline; #files: AttachmentReader; #mailbox: Mailbox;
+  constructor(db: Db, mail: MailService, settings: SettingsStore, ai: AiPipeline, files: AttachmentReader, mailbox: Mailbox) {
+    this.#db = db; this.#mail = mail; this.#settings = settings; this.#ai = ai; this.#files = files; this.#mailbox = mailbox;
+  }
+
+  /** Nothing of excluded people and nothing encrypted leaves this computer. */
+  #open(m: Row): boolean { return !isHidden(m, this.#settings.get().aiExcluded) && this.#mail.store.smime(m) !== 'sealed'; }
+  #message(id: number): Row {
+    const m = this.#mail.store.row(id);
+    if (!m) throw new Error(t('The message no longer exists.'));
+    if (this.#mail.store.smime(m) === 'sealed') throw new Error(t('Encrypted messages are not given to the AI.'));
+    if (!this.#open(m)) throw new Error(t('This sender is excluded from the AI in the settings.'));
+    return m;
+  }
+  #save(about: string, kind: NoteKind, text: string, refs: MailRef[] = [], stamp = ''): AiNote {
+    const at = Date.now();
+    this.#db.run('INSERT OR REPLACE INTO ai_notes (about, kind, text, refs, stamp, created_at) VALUES (?, ?, ?, ?, ?, ?)', about, kind, text, JSON.stringify(refs), stamp, at);
+    return { kind, text, refs, createdAt: at, outdated: false };
+  }
+  #note(about: string, kind: NoteKind, stamp?: string): AiNote | null {
+    const r = this.#db.get('SELECT * FROM ai_notes WHERE about = ? AND kind = ?', about, kind);
+    return r ? { kind, text: r.text, refs: JSON.parse(r.refs) as MailRef[], createdAt: r.created_at, outdated: stamp !== undefined && r.stamp !== stamp } : null;
+  }
+
+  #thread(m: Row): Row[] { return this.#mail.store.thread(m.id).filter((r) => this.#open(r)).slice(-THREAD); }
+  /** The summary belongs to the conversation, whichever of its messages is open. */
+  #about(thread: Row[]) { return `m${thread[0]!.id}`; }
+  /** What was written down before; needs no AI. */
+  notes(id: number): AiNote[] {
+    const m = this.#mail.store.row(id);
+    if (!m) return [];
+    const thread = this.#mail.store.thread(id), about = [...new Set(thread.map((r) => `m${r.id}`))], last = String(thread.at(-1)?.id ?? '');
+    const summary = about.map((a) => this.#note(a, 'conversation', last)).find((n) => n);
+    return [summary, this.#note(`m${id}`, 'translation')].filter((n): n is AiNote => !!n);
+  }
+  fileNote(attachmentId: number): AiNote | null { return this.#note(`a${attachmentId}`, 'file'); }
+
+  async conversation(id: number): Promise<AiNote> {
+    const m = this.#message(id), thread = this.#thread(m), mark = fence(), seen = new Map(thread.map((r) => [r.id as number, mailRef(r)]));
+    const { value } = await this.#ai.run({
+      purpose: 'ask', system: conversationSystem(), schema: askSchema, validate: askShape,
+      user: `Now it is ${new Date().toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' })}. The mailbox belongs to ${this.#mail.account(m.account_id).email}.\n\nConversation, oldest first:\n${thread.map((r, i) => `[M${r.id}]\n${mark('Message', describe(r, i === thread.length - 1 ? FIRST : OTHERS))}`).join('\n\n')}`,
+    });
+    const { text, refs } = cite(value.answer, seen), all = this.#mail.store.thread(m.id);
+    return this.#save(this.#about(thread), 'conversation', text, refs, String(all.at(-1)?.id ?? ''));
+  }
+
+  async translate(id: number): Promise<AiNote> {
+    const m = this.#message(id);
+    if (!String(m.text).trim()) throw new Error(t('This message contains no text.'));
+    const { value } = await this.#ai.run({ purpose: 'ask', system: translateSystem(), schema: askSchema, validate: askShape, user: fence()('Message', `Subject: ${m.subject}\n\n${limit(m.text, LONG)}`) });
+    return this.#save(`m${id}`, 'translation', value.answer.trim());
+  }
+
+  async file(attachmentId: number): Promise<AiNote> {
+    const a = this.#db.get('SELECT message_id FROM attachments WHERE id = ?', attachmentId);
+    if (!a) throw new Error(t('The attachment no longer exists.'));
+    this.#message(a.message_id);
+    if (!this.#settings.get().aiAttachments) throw new Error(t('In the settings, the AI is not allowed to read attachments.'));
+    const f = await this.#files.read(attachmentId);
+    if (!f.text) throw new Error(t('No text could be read from this file.'));
+    const { value } = await this.#ai.run({ purpose: 'ask', system: fileSystem(), schema: askSchema, validate: askShape, user: fence()('Document', `File name: ${f.name}\n\n${limit(f.text, FILE)}`) });
+    return this.#save(`a${attachmentId}`, 'file', value.answer.trim());
+  }
+
+  digestNote(): AiNote | null { return this.#note('digest', 'digest'); }
+  /** What the other half of the inbox is about. */
+  async digest(): Promise<AiNote> {
+    const rows = this.#mail.store.list({ view: 'inbox', part: 'other', limit: DIGEST }).filter((x) => x.date > Date.now() - WEEK).map((x) => this.#mail.store.row(x.id)).filter((m): m is Row => !!m && this.#open(m));
+    if (!rows.length) throw new Error(t('There is nothing new to summarize.'));
+    const mark = fence(), seen = new Map(rows.map((r) => [r.id as number, mailRef(r)]));
+    const { value } = await this.#ai.run({ purpose: 'ask', system: digestSystem(), schema: askSchema, validate: askShape, user: mark('Messages', rows.map((r) => this.#mailbox.line(r, 1_200)).join('\n\n')) });
+    const { text, refs } = cite(value.answer, seen);
+    return this.#save('digest', 'digest', text, refs);
+  }
+}
