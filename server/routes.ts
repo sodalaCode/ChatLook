@@ -142,7 +142,9 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   });
   app.post('/api/messages/actions', async (req) => {
     const { ids, action } = z.object({ ids: z.array(id).max(1000), action: actionShape }).parse(req.body);
-    return { ok: true, undo: mail.remember(await mail.act(ids, action)) };
+    // Taking a category back must spare the messages that had it before.
+    const fresh = action.type === 'category' ? ids.filter((x) => !mail.store.categoryIds(x).includes(action.categoryId)) : undefined;
+    return { ok: true, undo: mail.remember(await mail.act(ids, action)), fresh };
   });
   app.post('/api/messages/undo', async (req) => { await mail.undo(z.object({ undo: id }).parse(req.body).undo); return ok; });
   app.post('/api/messages/:id/invite', async (req) => {

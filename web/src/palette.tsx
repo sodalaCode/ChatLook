@@ -69,7 +69,7 @@ export function Find({ onMail }: { onMail: boolean }) {
   const items: Item[] = !q ? commands.slice(0, 5) : [
     { id: 'search', group: '', icon: <Search size={17} />, title: t('“{text}”', { text: q }), side: t('Mail'), run: () => { if (!onMail) go('mail'); } },
     ...commands.filter((c) => fits(c.title, q)).slice(0, 4),
-    ...(look ? people ?? [] : []).slice(0, 3).map((a): Item => ({ id: `p${a.address}`, group: t('Contacts'), icon: <Avatar {...a} />, title: nameOf(a), note: a.name ? a.address : '', side: t('Write email'), run: () => { if (!boot.accounts.length) return; const from = mainAccount(boot); compose({ ...emptyMail(from.id, from.signature), to: [a] }); } })),
+    ...(look ? people ?? [] : []).slice(0, 3).map((a): Item => ({ id: `p${a.address}`, group: t('Contacts'), icon: <Avatar {...a} />, title: nameOf(a), note: a.name ? a.address : '', side: t('Write email'), run: () => { const from = boot.accounts.length ? mainAccount(boot) : undefined; if (from) compose({ ...emptyMail(from.id, from.signature), to: [a] }); } })),
     ...(look ? mails ?? [] : []).slice(0, 5).map((m): Item => {
       const sent = boot.folders.find((f) => f.id === m.folderId)?.role === 'sent';
       return { id: `m${m.id}`, group: t('Messages'), icon: <Avatar {...(sent && m.to[0]) || m.from} />, title: m.subject || t('(No subject)'), note: sent ? t('To {names}', { names: m.to.map(nameOf).join(', ') }) : nameOf(m.from), side: when(m.date), run: () => { want(m.id); go('mail'); } };
