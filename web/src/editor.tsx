@@ -3,7 +3,7 @@ import Image from '@tiptap/extension-image';
 import { TableKit } from '@tiptap/extension-table';
 import TextAlign from '@tiptap/extension-text-align';
 import { BackgroundColor, Color, FontSize, TextStyle } from '@tiptap/extension-text-style';
-import { useEditorState, type Editor } from '@tiptap/react';
+import { EditorContent, useEditorState, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { AlignCenter, AlignLeft, AlignRight, Ban, Bold, CalendarClock, CalendarPlus, Highlighter, ImagePlus, Italic, Link2, List, ListOrdered, Palette, Quote, Smile, Strikethrough, Table2, TextAlignStart, Type, Underline } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -65,7 +65,13 @@ function Grid({ onPick }: { onPick: (rows: number, cols: number) => void }) {
     return <button key={i} type="button" className={r <= at[0]! && c <= at[1]! ? 'on' : ''} aria-label={`${c} × ${r}`} onPointerEnter={on} onFocus={on} onClick={() => onPick(r, c)} />; })}<small aria-hidden>{at[0] ? `${at[1]} × ${at[0]}` : t('Table')}</small></div>;
 }
 
-export function Toolbar({ editor, people, accountId }: { editor: Editor; people: Address[]; accountId: number }) {
+/** A field with its own bar for colours, links and pictures: signatures and templates. */
+export function RichField({ editor, label, hint }: { editor: Editor | null; label: string; hint?: string }) {
+  return <div className="field rich"><span>{label}</span><div>{editor && <Toolbar editor={editor} />}<EditorContent editor={editor} /></div>{hint && <small>{hint}</small>}</div>;
+}
+
+/** Without people and an account there are no times to offer. */
+export function Toolbar({ editor, people = [], accountId }: { editor: Editor; people?: Address[]; accountId?: number }) {
   const ui = useUi();
   const s = useEditorState({ editor, selector: ({ editor: e }) => ({ bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), quote: e.isActive('blockquote'), link: e.isActive('link'), table: e.isActive('table'),
     align: ['center', 'right', 'left'].find((a) => e.isActive({ textAlign: a })) ?? '', ...(e.getAttributes('textStyle') as { color?: string; backgroundColor?: string; fontSize?: string }) }) });
@@ -99,11 +105,11 @@ export function Toolbar({ editor, people, accountId }: { editor: Editor; people:
         <button type="button" onClick={() => { done(); c().deleteRow().run(); }}>{t('Delete row')}</button><button type="button" onClick={() => { done(); c().deleteColumn().run(); }}>{t('Delete column')}</button><button type="button" onClick={() => { done(); c().deleteTable().run(); }}>{t('Delete table')}</button></>
         : <Grid onPick={(rows, cols) => { done(); c().insertTable({ rows, cols, withHeaderRow: false }).run(); }} />}</Menu>
       <Menu label={t('Emoji')} icon={<Smile {...i} />}>{(done) => <div className="emoji">{EMOJI.map((x) => <button key={x} type="button" onClick={() => { done(); c().insertContent(x).run(); }}>{x}</button>)}</div>}</Menu>
-      <Menu label={t('Insert time')} icon={<CalendarClock {...i} />}>{(done) => <>
+      {accountId !== undefined && <Menu label={t('Insert time')} icon={<CalendarClock {...i} />}>{(done) => <>
         <button type="button" onClick={() => { done(); c().insertContent(new Date().toLocaleString(locale(), { dateStyle: 'long', timeStyle: 'short' })).run(); }}><CalendarClock size={16} />{t('Date and time')}</button>
-        <button type="button" onClick={() => { done(); setAsking('times'); }}><CalendarPlus size={16} />{t('Free times …')}</button></>}</Menu>
+        <button type="button" onClick={() => { done(); setAsking('times'); }}><CalendarPlus size={16} />{t('Free times …')}</button></>}</Menu>}
       {asking === 'link' && <LinkDialog onClose={() => setAsking(null)} onPick={setLink} />}
-      {asking === 'times' && <FreeTimes people={people} accountId={accountId} onClose={() => setAsking(null)} onPick={(lines) => { setAsking(null); c().insertContent({ type: 'bulletList', content: lines.map((text) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })) }).run(); }} />}
+      {asking === 'times' && accountId !== undefined && <FreeTimes people={people} accountId={accountId} onClose={() => setAsking(null)} onPick={(lines) => { setAsking(null); c().insertContent({ type: 'bulletList', content: lines.map((text) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })) }).run(); }} />}
     </div>
   );
 }

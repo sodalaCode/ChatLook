@@ -287,7 +287,7 @@ test('IMAP: importing messages, exporting a folder, reading an attached message'
   const file = await (await anna.raw('GET', `/api/folders/${folder.id}/export.mbox`)).text();
   assert.match(file, /^From eva@else\.test Mon Feb {2}2 10:00:00 2015\n/); assert.match(file, /\n>From then on\./);
 
-  await send('With a message inside', { attachments: [{ filename: 'inner.eml', contentType: 'message/rfc822', content: 'From: Kim <kim@else.test>\r\nTo: otto@company.test\r\nSubject: Inside\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n<p>Hi<script>alert(1)</script></p>' }] });
+  await send('With a message inside', { attachments: [{ filename: 'inner.eml', contentType: 'message/rfc822', contentDisposition: 'attachment', content: 'From: Kim <kim@else.test>\r\nTo: otto@company.test\r\nSubject: Inside\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n<p>Hi<script>alert(1)</script></p>' }] });
   const outer = await anna.api<MessageFull>('GET', `/messages/${(await find(anna, 'inbox', /With a message inside/)).id}`), at = outer.attachments[0]!;
   const inner = await anna.api('GET', `/attachments/${at.id}/mail`);
   assert.equal(inner.subject, 'Inside'); assert.equal(inner.from.address, 'kim@else.test');
