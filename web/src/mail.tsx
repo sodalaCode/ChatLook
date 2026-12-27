@@ -5,7 +5,7 @@ import {
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react';
 import { isRtl, locale, t } from '../../shared/i18n.ts';
 import type { Category, Folder, LocalDraft, MessageFull, MessageSummary, OutboxItem } from '../../shared/types.ts';
-import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when } from './api.ts';
+import { answer, api, change, dayGroup, emptyMail, folderTree, idsOf, isoDay, nameOf, refresh, useGet, when, mainAccount } from './api.ts';
 import { useApp } from './app.tsx';
 import { Gather } from './gather.tsx';
 import { Digest } from './notes.tsx';
@@ -79,7 +79,7 @@ export function MailPage() {
     if (!targets.length) return;
     if (LEAVES.includes(action.type)) {
       const gone = new Set(targets.map((x) => x.id)), at = rows.findIndex((r) => r.id === open);
-      if (open && gone.has(open)) setOpen(rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
+      if (open && gone.has(open)) setOpen(boot.settings.afterMove === 'list' ? null : rows.slice(at + 1).find((r) => !gone.has(r.id))?.id ?? rows.slice(0, Math.max(at, 0)).reverse().find((r) => !gone.has(r.id))?.id ?? null);
       setMarked(new Set());
     }
     const ok = await change(ui, idsOf(targets), action, done);
@@ -99,6 +99,7 @@ export function MailPage() {
   useEffect(() => { if (!open || boot.settings.markRead !== 'delay') return; const timer = setTimeout(() => read.current(), 4000); return () => clearTimeout(timer); }, [open, boot.settings.markRead]);
   // Without a reading pane the message covers the list; on the way back the focus returns to its row.
   const back = () => { setOpen(null); requestAnimationFrame(() => document.getElementById(`m${open}`)?.focus()); };
+  const write = () => { const a = mainAccount(boot, 'folderId' in place ? place.folderId : undefined); compose(emptyMail(a.id, a.signature)); };
   const reply = async (mode: 'reply' | 'replyAll' | 'forward') => {
     if (!current) return;
     const m = await ui.attempt(api<MessageFull>('GET', `/messages/${current.id}`));
@@ -123,7 +124,7 @@ export function MailPage() {
       const quick = mod && e.shiftKey && /^Digit[1-9]$/.test(e.code) && boot.quickSteps[Number(e.code.slice(5)) - 1];
       if (quick) return run(() => steps(quick, selection));
       if (mod && !e.shiftKey && key === 'a' && rows.length) return run(() => setMarked(new Set(rows.map((r) => r.id))));
-      if (mod && key === 'n') return run(() => compose(emptyMail(boot.accounts[0]!.id, boot.accounts[0]!.signature)));
+      if (mod && key === 'n') return run(() => write());
       if (mod && key === 'r') return run(() => reply(e.shiftKey ? 'replyAll' : 'reply'));
       if (mod && e.shiftKey && key === 'f') return run(() => reply('forward'));
       if (mod || e.altKey) return;
@@ -222,7 +223,7 @@ function Chosen({ rows, act, onClear }: { rows: MessageSummary[]; act: (rows: Me
       <div className="pile" aria-hidden>{rows.slice(0, 4).reverse().map((r) => <div key={r.id}><Avatar {...r.from} /><span><b>{nameOf(r.from)}</b><small dir="auto">{r.subject || t('(No subject)')}</small></span></div>)}</div>
       <h1>{t('{n} selected', { n: rows.length })}</h1>
       <div className="buttons"><RowActions rows={rows} act={act} /></div>
-      <Gather key={rows.map((r) => r.id).join()} rows={rows} />
+      <Gather key={rows.map((r) => r.id).join()} rows={rows} onDone={onClear} />
       <Button kind="quiet" onClick={onClear}>{t('Clear selection')}</Button>
     </div>
   );
@@ -299,7 +300,7 @@ function FolderPane({ place, onChoose, open, onClose, onDropMail, editing, onEdi
       {open && <div className="scrim" onClick={onClose} />}
       <aside className={`folders${open ? ' open' : ''}`} aria-label={t('Folders')}>
         <div className="folders-top">
-          <Button kind="main" icon={<PenLine size={16} />} onClick={() => { const a = boot.accounts[0]!; compose(emptyMail(a.id, a.signature)); onClose(); }}>{t('New message')}</Button>
+          <Button kind="main" icon={<PenLine size={16} />} onClick={() => { const a = mainAccount(boot, place && 'folderId' in place ? place.folderId : undefined); compose(emptyMail(a.id, a.signature)); onClose(); }}>{t('New message')}</Button>
           <IconButton label={t('Send and receive')} onClick={() => void sync()} disabled={syncing}><RefreshCw size={16} className={syncing ? 'spin' : ''} /></IconButton>
         </div>
         <div className="folders-scroll">
