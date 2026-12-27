@@ -1,12 +1,25 @@
 // Läuft nach dem Zusammenstellen der App und vor dem Signieren bzw. Verpacken.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, copyFileSync, existsSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { rcodesign } from './rcodesign.mjs';
 
 /** Echtes Zertifikat vorhanden? Dann signiert electron-builder anschließend selbst (nur auf macOS). */
 const hasMacCertificate = () => Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
+
+/**
+ * Unter Windows startet electron-builder NSIS über makensis.cmd. Auf diesem Weg werden Anführungszeichen in Argumenten
+ * verdoppelt, was makensis.exe nicht versteht: Texte und Pfade mit Leerzeichen brechen den Bau ab. Mit dieser Variable
+ * ruft electron-builder dasselbe makensis.exe direkt auf.
+ */
+async function callMakensisDirectly(packager) {
+  if (process.platform !== 'win32' || process.env.ELECTRON_BUILDER_NSIS_DIR) return;
+  const { getMakeNsisPath } = await import('app-builder-lib/out/toolsets/windows.js');
+  const { path } = await getMakeNsisPath(packager.config.toolsets?.nsis);
+  const dir = join(dirname(path), 'windows');
+  if (existsSync(join(dir, 'Bin', 'makensis.exe'))) process.env.ELECTRON_BUILDER_NSIS_DIR = dir;
+}
 
 /** @param {import('electron-builder').AfterPackContext} context */
 export default async function afterPack(context) {
@@ -23,6 +36,8 @@ export default async function afterPack(context) {
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
     [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
   });
+
+  if (platform === 'win32') await callMakensisDirectly(packager);
 
   if (platform === 'linux') {
     const target = join(appOutDir, 'AppRun');

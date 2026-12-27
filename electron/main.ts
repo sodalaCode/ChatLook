@@ -456,7 +456,10 @@ function finishSmoke(result: Record<string, unknown> & { ok: boolean }): void {
 function watchSmoke(target: BrowserWindow, facts: Record<string, unknown>): void {
   const consoleErrors: string[] = [];
   let status = 0;
-  const timer = setTimeout(() => finishSmoke({ ok: false, error: `Zeitüberschreitung nach ${SMOKE_TIMEOUT / 1000} s`, consoleErrors, ...facts }), SMOKE_TIMEOUT);
+  const capture = { attempts: 0, lastError: '' };
+  const timer = setTimeout(() => finishSmoke({
+    ok: false, error: `Zeitüberschreitung nach ${SMOKE_TIMEOUT / 1000} s`, windowVisible: !target.isDestroyed() && target.isVisible(), capture, consoleErrors, ...facts,
+  }), SMOKE_TIMEOUT);
   target.webContents.on('console-message', (event) => {
     if (event.level === 'error') consoleErrors.push(event.message.slice(0, 500));
   });
@@ -471,13 +474,24 @@ function watchSmoke(target: BrowserWindow, facts: Record<string, unknown>): void
       calm = text.length > 0 && text.length === previous ? calm + 1 : 0;
       if (smokeDone) return;
     }
-    const image = await target.webContents.capturePage();
+    // Text ist schon vor dem ersten gezeichneten Bild da. Bis dahin und während der Grafikprozess neu startet, scheitert die
+    // Aufnahme („UnknownVizError“). Erscheint das Fenster nie, greift die Zeitüberschreitung.
+    let image: Electron.NativeImage | undefined;
+    while (!image && !smokeDone) {
+      if (target.isVisible()) {
+        capture.attempts += 1;
+        const shot = await target.webContents.capturePage().catch((error: Error) => { capture.lastError = error.message; });
+        if (shot && !shot.isEmpty()) image = shot;
+      }
+      if (!image) await new Promise((resolve) => { setTimeout(resolve, 250); });
+    }
+    if (!image) return;
     const { width, height } = image.getSize();
     writeFileSync(smoke!, image.toPNG());
     clearTimeout(timer);
     finishSmoke({
       ok: status === 200 && width > 0, status, title: target.getTitle(), textLength: text.length, screenshot: smoke, width, height,
-      consoleErrors, startMs: Date.now() - startedAt, ...facts,
+      capture, consoleErrors, startMs: Date.now() - startedAt, ...facts,
     });
   })().catch((error) => finishSmoke({ ok: false, error: String(error), consoleErrors, ...facts })));
 }
