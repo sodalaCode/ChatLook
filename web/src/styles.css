@@ -91,7 +91,7 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 .chip.busy { color: var(--soft); }
 .swatch { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--good); }
-.dot.connecting { background: var(--soft); } .dot.offline, .dot.auth-error { background: var(--bad); }
+.dot.connecting { background: var(--soft); } .dot.connecting { animation: wait 1.4s ease-in-out infinite; } .dot.offline { background: radial-gradient(circle, var(--paper) 32%, var(--soft) 40%); } .dot.auth-error { background: var(--bad); } @keyframes wait { 50% { opacity: .35; } }
 .menu { position: relative; display: inline-flex; }
 .menu-list { position: absolute; z-index: 30; top: calc(100% + 4px); inset-inline-end: 0; min-width: 210px; max-height: 60vh; overflow: auto; padding: 5px; border-radius: 13px; background: var(--raised); box-shadow: var(--shadow); animation: rise .18s var(--out); --from: -4px; }
 .menu-list > button { display: flex; gap: 9px; align-items: center; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 14px; white-space: nowrap; }
@@ -165,12 +165,12 @@ input[type='color'] { appearance: none; width: 24px; height: 24px; margin: 0 4px
 .folder b.mark { color: var(--mark-ink); padding: 0 7px; border-radius: 7px; }
 .folder:hover { background: var(--fill); }
 .folder[aria-current] { background: light-dark(#ffffffb3, #ffffff17); font-weight: 650; } .folder[aria-current] svg { color: var(--plum); }
-.folder.over { outline: 2px solid var(--plum); }
+.folder.over { outline: 2px solid var(--plum); outline-offset: -2px; background: var(--tint); color: var(--plum); font-weight: 600; } .folder.over svg { color: inherit; }
 .account { margin-top: 16px; }
 .account h2 { display: flex; align-items: center; gap: 8px; padding: 0 2px 4px 12px; font-size: 13px; font-weight: 600; color: var(--soft); }
 .account h2 > span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account h2 .icon-btn { width: 24px; height: 24px; margin-inline-start: auto; opacity: 0; } .account:hover h2 .icon-btn, .account h2 .icon-btn:focus-visible { opacity: 1; }
-.account-error { padding: 2px 12px 6px; font-size: 13px; color: var(--bad); }
+.account-error { display: block; padding: 2px 12px 6px; font-size: 13px; color: var(--bad); }
 .list-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .search { display: flex; gap: 6px; padding: 12px 12px 6px; }
 .search label { position: relative; flex: 1; } .search label svg { position: absolute; inset-inline-start: 12px; top: 11px; color: var(--soft); }
@@ -515,3 +515,10 @@ mark { border-radius: 4px; padding: 0 2px; margin: 0 -2px; background: var(--mar
     .dock .wishes { flex-wrap: nowrap; } .dock .wishes input { flex: 1 1 0; min-width: 0; } .dock .wishes .btn { padding-inline: 10px; font-size: 0; gap: 0; }
 }
 @media (min-width: 761px) and (max-width: 1040px) { .calendar .page-head > .btn.main { gap: 0; padding-inline: 10px; font-size: 0; } }
+a.account-error:hover { text-decoration: underline; } .account-error.quiet { color: var(--soft); }
+/* A month on a phone: too narrow for titles, so events are dots and a tap opens the day. */
+@media (max-width: 560px) {
+  .month-day { position: relative; flex-flow: row wrap; align-content: flex-start; gap: 5px 4px; padding: 4px 9px; } .day-number { margin-inline: -5px 40%; } .day-number::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+  .month-day .month-event { width: 7px; height: 7px; padding: 0; border-radius: 4px; font-size: 0; background: var(--c); } .month-day .month-event.full { width: 18px; background: var(--c); } .month-day .month-event > *, .month-day .month-event::before { display: none !important; }
+  .month-more { padding: 0; font-size: 0; line-height: 7px; } .month-more::after { content: '+'; font-size: 13px; font-weight: 650; }
+}
