@@ -10,6 +10,7 @@ import type { Action } from './mail.tsx';
 import { askAbout, note } from './notes.tsx';
 import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState } from './ui.tsx';
 
+const Unsubscribe = lazy(() => import('./reader.tsx').then((x) => ({ default: x.Unsubscribe })));
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
 export type Asked = 'meeting' | 'due' | 'snooze' | 'sender' | 'headers' | null;
 const seen = () => refresh('list', 'boot', 'thread', 'today');
@@ -192,6 +193,7 @@ function Sender({ m, onClose, onGone }: { m: MessageFull; onClose: () => void; o
       <p className="soft" dir="ltr">{m.from.address}</p>
       {boot.settings.focusedInbox && <Field label={t('Show messages in the inbox under')}><select value={place} onChange={(e) => void set((e.target.value || place) as SenderList, !!e.target.value)}><option value="">{t('Automatic')}</option><option value="focused">{t('Focused')}</option><option value="other">{t('Other')}</option></select></Field>}
       <Check label={t('Always load external images')} checked={lists.includes('images')} onChange={(on) => void set('images', on)} />
+      {m.unsubscribe && <p><Suspense><Unsubscribe m={m} /></Suspense></p>}
       {lists.includes('blocked') ? <Button onClick={() => void set('blocked', false)}>{t('Unblock sender')}</Button> : <Button kind="danger" onClick={() => void block()}>{t('Block sender')}</Button>}
       <h3>{t('Clean up the inbox')}</h3>
       <Field label={t('Messages')}><select value={what} onChange={(e) => setWhat(e.target.value as 'all')}><option value="all">{t('All ({n})', { n: info?.all ?? 0 })}</option><option value="latest">{t('All but the latest ({n})', { n: info?.latest ?? 0 })}</option><option value="old">{t('Older than 10 days ({n})', { n: info?.old ?? 0 })}</option></select></Field>

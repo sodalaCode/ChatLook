@@ -112,7 +112,7 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
   );
 }
 
-function Unsubscribe({ m }: { m: MessageFull }) {
+export function Unsubscribe({ m }: { m: MessageFull }) {
   const ui = useUi();
   const [done, setDone] = useState(false);
   const { kind, target } = m.unsubscribe!;

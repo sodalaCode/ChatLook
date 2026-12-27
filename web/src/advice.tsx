@@ -42,6 +42,18 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
     setBusy(false);
     if (r) setFresh({ from, to, old, text: r.text });
   };
+  /** Goes on where the cursor stands. The words are there at once, and one step back takes them away. */
+  const further = async () => {
+    if (!editor) return;
+    const at = editor.state.selection.to, doc = editor.state.doc, before = doc.textBetween(0, at, '\n', '\n');
+    setBusy(true);
+    const r = await ui.attempt(api<{ text: string }>('POST', '/continue', { payload: read(), before }));
+    setBusy(false);
+    if (!r?.text) return;
+    if (!editor.state.doc.eq(doc)) return ui.toast(t('This passage has changed in the meantime.'), { error: true });
+    editor.chain().focus().insertContentAt(at, { type: 'text', text: `${before && !/\s$/.test(before) && !/^[.,;:!?)]/.test(r.text) ? ' ' : ''}${r.text.replace(/\s*\n\s*/g, ' ')}` }).run();
+    ui.toast(t('Inserted. Ctrl+Z brings back the previous text.'));
+  };
   const accept = () => {
     const f = fresh!, still = f.to <= editor!.state.doc.content.size && editor!.state.doc.textBetween(f.from, f.to, '\n\n', '\n') === f.old;
     setFresh(null);
@@ -57,7 +69,8 @@ export function AdviceMenu({ editor, read, onSubject }: { editor: Editor | null;
   return <>
     <Menu label={t('Advice from the AI')} icon={<MessageSquareQuote size={17} className={busy ? 'thinking' : ''} />}>{(close) => <>
       <button type="button" disabled={busy} onClick={() => { close(); void ask<Advice>('/advice', setAdvice); }}>{t('How does this come across?')}</button>
-      <button type="button" disabled={busy} onClick={() => { close(); void ask<{ subjects: string[] }>('/subjects', (r) => setSubjects(r.subjects)); }}>{t('Suggest a subject')}</button><hr />
+      <button type="button" disabled={busy} onClick={() => { close(); void ask<{ subjects: string[] }>('/subjects', (r) => setSubjects(r.subjects)); }}>{t('Suggest a subject')}</button>
+      <button type="button" disabled={busy || !editor || editor.isEmpty} onClick={() => { close(); void further(); }}>{t('Continue writing here')}</button><hr />
       <span className="menu-title">{some() ? t('Rewrite the selected text') : t('Select text to rewrite it')}</span>
       {WAYS.map(([k, l]) => <button key={k} type="button" disabled={busy || !some()} onClick={() => { close(); void rewrite(k); }}>{t(l)}</button>)}
       <label className="menu-form field"><span>{t('Translate into')}</span><select disabled={busy || !some()} value="" onChange={(e) => { close(); void rewrite(null, e.target.value); }}><option value="">{t('Choose language')}</option>{Object.entries(LANGUAGES).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label></>}</Menu>

@@ -2,7 +2,7 @@ import { Building2, Cake, CalendarDays, Copy, Download, Mail, MapPin, Paperclip,
 import { useEffect, useRef, useState } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Address, AiNote, CalendarOccurrence, Contact, ContactGroup, ContactInput, MessageSummary } from '../../shared/types.ts';
-import { api, emptyMail, endOf, nameOf, refresh, startOf, useGet, when } from './api.ts';
+import { api, emptyMail, endOf, nameOf, refresh, startOf, useGet, when, mainAccount } from './api.ts';
 import { useApp } from './app.tsx';
 import { People } from './compose.tsx';
 import { Block } from './overview.tsx';
@@ -29,7 +29,7 @@ export default function ContactsPage() {
   // From the search in the title bar; the address goes back so that it works a second time.
   useEffect(() => { if (!detail) return; location.replace('#/contacts'); if (detail === 'new') fresh(); else if (Number(detail)) { setGroups(false); setOpen(Number(detail)); } /* eslint-disable-next-line */ }, [detail]);
   const found = boot.groups.filter((x) => x.name.toLowerCase().includes(q.trim().toLowerCase())), chosenGroup = boot.groups.find((x) => x.id === group), g = chosenGroup ?? (innerWidth > 760 ? found[0] : undefined);
-  const write = (to: Address[]) => { const a = boot.accounts[0]!; go('mail'); compose({ ...emptyMail(a.id, a.signature), to }); };
+  const write = (to: Address[]) => { const a = mainAccount(boot); go('mail'); compose({ ...emptyMail(a.id, a.signature), to }); };
   let letter = '';
   return (
     <main className={`page split${(groups ? chosenGroup : chosen) ? ' reading' : ''}`}>

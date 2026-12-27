@@ -185,13 +185,14 @@ function Provider({ id, c, chosen, onChoose }: { id: AiProvider; c: AiConnection
     await ui.attempt(api('POST', `/ai/${id}/logout`), t('Signed out')); refresh('ai');
   };
   const models = c?.models ?? [];
-  const Model = ({ label, k, auto }: { label: string; k: 'chatgptModel' | 'claudeModel' | 'claudeTriageModel'; auto?: string }) => <Field label={label}><select value={s[k]} onChange={(e) => void save({ [k]: e.target.value })}>{auto && <option value="">{auto}</option>}{s[k] && !models.some((m) => m.id === s[k]) && <option value={s[k]}>{s[k]}</option>}{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>;
+  // Called, not used as a component: made anew with each drawing, it would lose the focus.
+  const model = (label: string, k: 'chatgptModel' | 'claudeModel' | 'claudeTriageModel', auto?: string) => <Field label={label}><select value={s[k]} onChange={(e) => void save({ [k]: e.target.value })}>{auto && <option value="">{auto}</option>}{s[k] && !models.some((m) => m.id === s[k]) && <option value={s[k]}>{s[k]}</option>}{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>;
   return (
     <div className={`provider${chosen ? ' chosen' : ''}`}>
       <label className="check"><input type="radio" name="provider" checked={chosen} onChange={onChoose} /><span><b>{NAMES[id]}</b></span></label>
       {!c ? <p className="soft">{t('Checking the status …')}</p> : c.state === 'connected' ? <>
         <p>{c.account ? t('Signed in as {name}', { name: c.account }) : t('Signed in')}{c.plan && ` (${c.plan})`}</p>
-        {id === 'chatgpt' ? <Model label={t('Model')} k="chatgptModel" auto={t('Automatic')} /> : <><Model label={t('Model for drafts')} k="claudeModel" /><Model label={t('Model for sorting')} k="claudeTriageModel" /></>}
+        {id === 'chatgpt' ? model(t('Model'), 'chatgptModel', t('Automatic')) : <>{model(t('Model for drafts'), 'claudeModel')}{model(t('Model for sorting'), 'claudeTriageModel')}</>}
         {id === 'chatgpt' && <p>{t('Drafts use your ChatGPT plan.')} <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">{t('Manage usage')}</a></p>}
         <Button disabled={boot.demo} onClick={() => void logout()}>{t('Sign out')}</Button>
       </> : c.state === 'missing' ? <>
@@ -399,6 +400,8 @@ function General() {
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       <Field label={t('Mark opened messages as read')}><select value={boot.settings.markRead} onChange={(e) => void save({ markRead: e.target.value as Settings['markRead'] })}><option value="now">{t('At once')}</option><option value="delay">{t('After a few seconds')}</option><option value="never">{t('Only by hand')}</option></select></Field>
+      <Field label={t('After deleting or moving the open message')}><select value={s.afterMove} onChange={(e) => void save({ afterMove: e.target.value as Settings['afterMove'] })}><option value="next">{t('Open the next message')}</option><option value="list">{t('Back to the list')}</option></select></Field>
+      {boot.accounts.length > 1 && <Field label={t('Write new messages from')} hint={t('In a folder of another account, that account counts.')}><select value={s.defaultAccount ?? boot.accounts[0]!.id} onChange={(e) => void save({ defaultAccount: Number(e.target.value) })}>{boot.accounts.map((a) => <option key={a.id} value={a.id}>{a.email}</option>)}</select></Field>}
       <Check label={t('Group by conversation')} hint={t('Shows one line per conversation instead of one per message.')} checked={boot.settings.conversations} onChange={(conversations) => void save({ conversations })} />
       <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />

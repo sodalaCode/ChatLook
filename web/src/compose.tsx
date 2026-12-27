@@ -139,7 +139,12 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         <label className="line title"><input value={p.subject} placeholder={t('Subject')} aria-label={t('Subject')} dir="auto" onChange={(e) => change({ subject: e.target.value })} /></label>
       </div>
       <div className="compose-scroll">
-        <EditorContent editor={editor} />
+        {/* The empty space below the signature belongs to the text: a click there does not start behind the signature. */}
+        <EditorContent editor={editor} onMouseDown={(e) => {
+          const last = editor?.view.dom.lastElementChild, { text, signature } = splitSignature(editor?.getHTML() ?? '', account);
+          if (e.button || !last || !signature || e.clientY <= last.getBoundingClientRect().bottom || new DOMParser().parseFromString(text, 'text/html').body.textContent?.trim()) return;
+          e.preventDefault(); editor!.commands.focus('start');
+        }} />
         {pair ? <label className="check inline quote"><input type="checkbox" checked={p.includeQuote} onChange={(e) => change({ includeQuote: e.target.checked })} /><span>{t('Include the original message')}</span></label> : source && p.mode !== 'new' && <details className="quote"><summary><input type="checkbox" checked={p.includeQuote} aria-label={t('Include the original message')} onClick={(e) => e.stopPropagation()} onChange={(e) => change({ includeQuote: e.target.checked })} />{t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}</summary><div>{source.text.slice(0, 6000)}</div></details>}
       </div>
       {(p.attachments.length > 0 || forwarded.length > 0) && <ul className="files">

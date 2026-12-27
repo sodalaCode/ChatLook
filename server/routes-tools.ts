@@ -55,6 +55,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
   const chosen = z.array(id).min(1).max(500);
   app.post('/api/selection/summary', (req) => s.reading.selection(z.object({ ids: chosen }).parse(req.body).ids));
   app.post('/api/selection/table', (req) => { const b = z.object({ ids: chosen, columns: z.string().trim().min(1).max(500) }).parse(req.body); return s.reading.table(b.ids, b.columns); });
+  app.post('/api/selection/sort', (req) => { const b = z.object({ ids: chosen, wish: z.string().trim().max(500) }).parse(req.body); return s.reading.sort(b.ids, b.wish); });
   /** Where messages of this sender usually end up; the first ones in the menu for moving. */
   app.get('/api/messages/:id/folders', (req) => tools.usual(params.parse(req.params).id));
   app.get('/api/digest', () => ({ note: s.reading.digestNote() }));
@@ -65,6 +66,7 @@ export function registerToolRoutes(app: FastifyInstance, s: Services, composeSha
     const b = z.object({ payload: composeShape, text: z.string().trim().min(1).max(TEXT), how: z.enum(Object.keys(REWRITE) as [keyof typeof REWRITE]).nullable(), language: z.string().max(60) }).parse(req.body);
     return { text: await s.writing.rewrite(b.payload, b.text, b.how, b.language) };
   });
+  app.post('/api/continue', async (req) => { const b = z.object({ payload: composeShape, before: z.string().max(1_000_000) }).parse(req.body); return { text: await s.writing.further(b.payload, b.before) }; });
   app.post('/api/messages/:id/replies', async (req) => ({ replies: await s.writing.replies(params.parse(req.params).id) }));
   app.post('/api/accounts/:id/autoreply/draft', async (req) => {
     const b = z.object({ from: z.number().nullable(), until: z.number().nullable(), notes: line }).parse(req.body);

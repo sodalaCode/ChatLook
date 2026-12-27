@@ -108,6 +108,8 @@ export function isOwn(boot: Bootstrap, accountId: number, address: string): bool
   const a = boot.accounts.find((x) => x.id === accountId), x = address.toLowerCase();
   return !!a && [a.email, ...a.aliases.map((y) => y.address)].some((y) => y.toLowerCase() === x);
 }
+/** The account new messages go out from, unless the folder in view belongs to another one. */
+export const mainAccount = (boot: Bootstrap, folderId?: number) => { const id = folderId ? boot.folders.find((f) => f.id === folderId)?.accountId : boot.settings.defaultAccount; return boot.accounts.find((a) => a.id === id) ?? boot.accounts[0]!; };
 export const emptyMail = (accountId: number, signature = ''): ComposePayload => ({
   accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: signature ? `<p></p><p></p>${signature}` : '', relatedMessageId: null, includeQuote: false,
   forwardAttachmentIds: [], attachments: [], importance: 'normal', requestReadReceipt: false,

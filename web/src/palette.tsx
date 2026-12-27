@@ -2,7 +2,7 @@ import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, Mail,
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
-import { api, emptyMail, nameOf, refresh, useGet, when } from './api.ts';
+import { api, emptyMail, nameOf, refresh, useGet, when, mainAccount } from './api.ts';
 import { useApp } from './app.tsx';
 import { SearchForm, useWish } from './organize.tsx';
 import { IconButton, Avatar, useUi } from './ui.tsx';
@@ -41,7 +41,7 @@ export function Find({ onMail }: { onMail: boolean }) {
   const people = useGet<Address[]>('suggest', look && !asked.includes(':') ? `/suggest?q=${encodeURIComponent(asked)}` : null).data;
 
   const commands = useMemo<Item[]>(() => {
-    const account = boot.accounts[0], save = async (patch: Partial<Settings>) => { await ui.attempt(api('PATCH', '/settings', patch)); refresh('boot'); }, theme = (value: Settings['theme']) => save({ theme: value });
+    const account = boot.accounts.length ? mainAccount(boot) : undefined, save = async (patch: Partial<Settings>) => { await ui.attempt(api('PATCH', '/settings', patch)); refresh('boot'); }, theme = (value: Settings['theme']) => save({ theme: value });
     const make = (id: string, icon: ReactNode, title: string, run: () => void): Item => ({ id, group: '', icon, title, run });
     return [
       ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)))] : []),

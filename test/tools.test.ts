@@ -365,7 +365,7 @@ test('a line of the list stands only for what it shows', async () => {
 
 test('an ignored conversation stays ignored after the trash is emptied', () => {
   const db = new Db(':memory:'), store = new MailStore(db);
-  const account = db.run(`INSERT INTO accounts (kind, auth, email, name, config) VALUES ('demo', '', 'a@x.test', '', '{}')`).id;
+  const account = db.run(`INSERT INTO accounts (kind, auth, email) VALUES ('imap', 'password', 'a@x.test')`).id;
   store.updateFolders(account, [{ remoteId: 'in', parentRemoteId: null, name: 'Inbox', path: 'Inbox', role: 'inbox' }]);
   const inbox = store.folderByRole(account, 'inbox')!.id as number;
   const put = (n: number, inReplyTo = '') => store.upsert(account, inbox, { remoteId: `r${n}`, messageId: `<i${n}@x>`, inReplyTo, references: [], from: { name: '', address: 'a@x.test' }, to: [], cc: [], bcc: [], replyTo: [], subject: 'S', date: n, text: 't', html: null, seen: false, flagged: false, answered: false, importance: 'normal', attachments: [], ics: null, headers: {} } as any)!;
@@ -375,4 +375,22 @@ test('an ignored conversation stays ignored after the trash is emptied', () => {
   assert.equal(thread(put(2, '<i1@x>')), before);
   assert.notEqual(thread(put(3)), before);
   db.close();
+});
+
+test('sorting with the AI only suggests, and only what exists; writing on starts at the cursor', async () => {
+  const t = await demo((r: any) => {
+    const s = JSON.stringify(r), ids = [...s.matchAll(/\[M(\d+)\]/g)].map((m) => m[1]!);
+    if (/could file emails/.test(s)) return { json: { messages: [{ message: `M${ids[0]}`, folder: 'projects', category: 'invoices', why: 'fits' }, { message: `M${ids[0]}`, folder: 'Archive', category: '', why: 'twice' }, { message: `M${ids[1]}`, folder: 'Trash', category: 'Secret', why: 'made up' }, { message: 'M999999', folder: 'Projects', category: '', why: '' }] } };
+    return { json: { text: 'and more.' } };
+  });
+  try {
+    const [a, b] = (await t.api<MessageSummary[]>('GET', '/messages?view=inbox')).filter((m) => !m.categoryIds.length || /Question/.test(m.subject)) as [MessageSummary, MessageSummary], boot = await t.boot();
+    const r = await t.api('POST', '/selection/sort', { ids: [a.id, b.id], wish: '' }), first = r.items[0];
+    assert.equal(r.items.length, 1); assert.equal(first.archive, false);
+    assert.equal(first.folderId, boot.folders.find((f) => f.name === 'Projects')!.id); assert.equal(first.categoryId, boot.categories.find((c) => c.name === 'Invoices')!.id);
+    assert.equal((await t.api<MessageFull>('GET', `/messages/${first.ref.id}`)).folderRole, 'inbox');
+    const payload = { accountId: a.accountId, mode: 'new', to: [], cc: [], bcc: [], subject: '', html: '<p>We deliver on Monday</p>', attachments: [], relatedMessageId: null, includeQuote: false, forwardAttachmentIds: [], importance: 'normal', requestReadReceipt: false };
+    assert.equal((await t.api('POST', '/continue', { payload, before: 'We deliver' })).text, 'and more.');
+    const n = t.ai.requests.length; await assert.rejects(t.api('POST', '/continue', { payload: { ...payload, encrypt: true }, before: 'x' })); assert.equal(t.ai.requests.length, n);
+  } finally { await t.stop(); }
 });
