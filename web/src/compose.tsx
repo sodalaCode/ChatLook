@@ -7,6 +7,7 @@ import { MAIL_FONTS } from '../../shared/mailfont.ts';
 import { replySignature, splitSignature } from '../../shared/signature.ts';
 import { AdviceMenu } from './advice.tsx';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
+import { Together } from './together.tsx';
 import { useApp } from './app.tsx';
 import { EXTENSIONS, insertPictures, isPicture, Toolbar } from './editor.tsx';
 import { Mentions } from './mention.tsx';
@@ -170,6 +171,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
         }}>{boot.accounts.flatMap((a) => [{ name: a.name, address: a.email, from: '' }, ...a.aliases.map((x) => ({ name: x.name || a.name, address: x.address, from: x.address }))].map((x) => <option key={`${a.id} ${x.from}`} value={`${a.id} ${x.from}`}>{x.name ? `${x.name} <${x.address}>` : x.address}</option>))}</select></label>}
         <div className="line"><span id="to">{t('To')}</span><People label={t('To')} value={p.to} onChange={(to) => change({ to })} autoFocus={!p.to.length} />{!copies && <button type="button" className="text-btn" onClick={() => setCopies(true)}>{t('Cc/Bcc')}</button>}</div>
         {copies && <><div className="line"><span>Cc</span><People label="Cc" value={p.cc} onChange={(cc) => change({ cc })} /></div><div className="line"><span>{t('Bcc')}</span><People label={t('Bcc')} value={p.bcc} onChange={(bcc) => change({ bcc })} /></div></>}
+        {!p.separately && (p.mode === 'new' || p.mode === 'forward') && <Together accountId={p.accountId} chosen={[...p.to, ...p.cc, ...p.bcc]} onAdd={(x) => change({ to: [...p.to, x] })} />}
         <label className="line title"><input value={p.subject} placeholder={t('Subject')} aria-label={t('Subject')} dir="auto" onChange={(e) => change({ subject: e.target.value })} /></label>
       </div>
       <div className={`compose-scroll${boot.settings.mailFont || boot.settings.mailSize ? ' own-font' : ''}`} style={{ '--mail-font': MAIL_FONTS[boot.settings.mailFont], '--mail-size': boot.settings.mailSize ? `${boot.settings.mailSize}pt` : '15px' } as React.CSSProperties}>

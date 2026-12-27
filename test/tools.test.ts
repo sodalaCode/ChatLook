@@ -412,3 +412,14 @@ test('slips with names, Bcc and the AI, replies from another address', async () 
     assert.ok(t.ai.requests.length > n); assert.doesNotMatch(JSON.stringify(t.ai.requests.slice(n)), new RegExp(knows.from.address));
   } finally { await t.stop(); }
 });
+
+test('people who are nearly always written to together', async () => {
+  const t = await demo(() => ({ json: {} }));
+  try {
+    const account = (await t.boot()).accounts[0]!, sent = (await t.boot()).folders.find((f) => f.role === 'sent')!, a = (n: string) => ({ name: n, address: `${n}@t.example` });
+    const put = (n: number, to: object[]) => t.sql(`INSERT INTO messages (account_id, folder_id, remote_id, message_id, in_reply_to, refs, thread_id, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, subject, date, snippet, text, seen, flagged, answered, importance, has_attachments, headers) VALUES (?, ?, ?, ?, '', '', ?, '', ?, ?, '[]', '[]', '[]', 'x', ?, '', '', 1, 0, 0, 'normal', 0, '{}')`, account.id, sent.id, `tg${n}`, `<tg${n}@x>`, `tg${n}`, account.email, JSON.stringify(to), Date.now() - n * 1000);
+    [[a('ann'), a('ben')], [a('ann'), a('ben'), a('cid')], [a('ann'), a('ben'), { name: '', address: account.email }], [a('ann')]].forEach((to, n) => put(n, to));
+    const ask = async (...to: string[]) => (await t.api('POST', '/together', { accountId: account.id, to })).map((x: { name: string }) => x.name);
+    assert.deepEqual(await ask('Ann@t.example'), ['ben']); assert.deepEqual(await ask('ann@t.example', 'ben@t.example'), []); assert.deepEqual(await ask('cid@t.example'), []);
+  } finally { await t.stop(); }
+});
