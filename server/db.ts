@@ -175,6 +175,9 @@ const MIGRATIONS = [
   `,
 ];
 
+/** The message an outgoing one answers. Read from the index, because attachments make the payload many megabytes large. */
+export const ANSWERS = `(CASE WHEN json_extract(payload, '$.mode') NOT IN ('new', 'forward') THEN json_extract(payload, '$.relatedMessageId') END)`;
+
 /**
  * Checked at every start, so new ones need no migration; one that changes needs a new name. Mail rows are large, and whatever has to read them all blocks
  * the program: lists, counters and the search for a conversation must get by with an index.
@@ -186,6 +189,7 @@ const INDEXES = `
   CREATE INDEX IF NOT EXISTS messages_snoozed ON messages (snoozed_until) WHERE snoozed_until IS NOT NULL;
   CREATE INDEX IF NOT EXISTS messages_flagged ON messages (folder_id) WHERE flagged = 1;
   CREATE INDEX IF NOT EXISTS messages_unsorted ON messages (id) WHERE bulk IS NULL;
+  CREATE INDEX IF NOT EXISTS outbox_answers ON outbox (${ANSWERS}, account_id, status, send_at);
   CREATE INDEX IF NOT EXISTS tasks_message ON tasks (message_id) WHERE message_id IS NOT NULL;
 `;
 
