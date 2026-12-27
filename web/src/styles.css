@@ -633,3 +633,12 @@ a.account-error:hover { text-decoration: underline; } .account-error.quiet { col
 @media (max-width: 600px) { .facts { grid-template-columns: minmax(0, 1fr) !important; } .facts > div + div { border-top: 1px solid var(--line) !important; } }
 input:placeholder-shown { text-overflow: ellipsis; }
 .drag-card { position: fixed; inset: -200px auto auto 0; display: flex; align-items: center; gap: 9px; max-width: 300px; padding: 9px 14px; border-radius: 12px; background: var(--raised); color: var(--ink); font-size: 14px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--plum); } .drag-card span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .drag-card b { flex: none; min-width: 22px; padding: 2px 7px; border-radius: 11px; background: var(--plum); color: var(--on-plum); font-size: 12.5px; text-align: center; }
+input:not(:focus) { text-overflow: ellipsis; }
+/* On a phone a dialog is a sheet from below, within reach of the thumb. */
+@media (max-width: 480px) {
+  .dialog, .dialog.wide { width: 100%; max-width: none; max-height: calc(100dvh - var(--bar) - 6px); margin: auto 0 0; border-radius: 24px 24px 0 0; animation: sheet .32s var(--out); }
+  .dialog > header { padding-block: 18px 8px; padding-inline-start: 20px; } .dialog-body { padding-inline: 20px; overscroll-behavior: contain; } .dialog > footer { padding: 12px 20px 16px; }
+  .dialog > footer .btn { flex: 1 1 auto; justify-content: center; min-height: 44px; }
+}
+@keyframes sheet { from { transform: translateY(100%); } }
+@media (hover: none) { .tasks .icon-btn { opacity: 1; } }
