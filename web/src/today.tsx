@@ -1,7 +1,7 @@
-import { CalendarDays, Check as Tick, CheckSquare, Clock, Flag, Hourglass, Lightbulb, Mail, MessageCircleQuestion, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Check as Tick, CheckSquare, Clock, Flag, Hourglass, Lightbulb, Mail, MessageCircleQuestion, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
-import type { Brief, FollowUp, MessageFull, MessageSummary, Task, Today } from '../../shared/types.ts';
+import type { Brief, DayPlan, FollowUp, MessageFull, MessageSummary, Task, Today } from '../../shared/types.ts';
 import { answer, api, isoDay, nameOf, refresh, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { Answer } from './answer.tsx';
@@ -9,15 +9,32 @@ import { Block } from './overview.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Empty, Failed, IconButton, Menu, useUi } from './ui.tsx';
 
+/** The plan stays while the window is open, also when another page is looked at. Nothing of it is saved until the user takes it over. */
+let kept: DayPlan | null = null;
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export default function TodayPage() {
   const { boot, go, want, compose } = useApp();
   const ui = useUi();
   const { data, error, refetch } = useGet<Today>('today', '/today', { refetchInterval: 5 * 60_000 });
   const [busy, setBusy] = useState(0);
   const [writing, setWriting] = useState(false);
+  const [plan, setPlan] = useState(() => (kept && kept.day >= isoDay(new Date()) ? kept : null));
+  const keep = (p: DayPlan | null) => { kept = p; setPlan(p); };
   if (!data) return <main className="page narrow">{error ? <Failed error={error} refetch={refetch} /> : <Bones lines={5} />}</main>;
   const open = (id: number) => { want(id); go('mail'); };
-  const brief = async () => { setWriting(true); await ui.attempt(api<Brief>('POST', '/today/brief')); setWriting(false); refresh('today'); };
+  const brief = async () => { setWriting(true); const [, p] = await Promise.all([ui.attempt(api<Brief>('POST', '/today/brief')).then(() => refresh('today')), ui.attempt(api<DayPlan>('POST', '/ai/plan'))]); if (p) keep(p); setWriting(false); };
+  /** Puts blocks of the plan into the calendar. */
+  const take = async (blocks: DayPlan['blocks']) => {
+    const own = boot.calendars.find((c) => c.accountId && c.main && c.writable && !boot.accounts.find((a) => a.id === c.accountId)?.shared) ?? boot.calendars[0]!;
+    let left = plan!.blocks;
+    for (const b of blocks) {
+      if (!await ui.attempt(api('POST', '/calendar', { sendFrom: null, event: { accountId: own.accountId, calendarId: own.id, title: b.title, location: '', description: b.why, start: b.start, end: b.end, tz: TZ, allDay: false, rrule: null, reminderMinutes: null, showAs: 'busy', attendees: [] } }))) break;
+      left = left.filter((x) => x !== b);
+      keep({ ...plan!, blocks: left });
+    }
+    refresh('calendar', 'today');
+  };
   const followUp = async (f: FollowUp, body: object) => { await ui.attempt(api('POST', `/follow-ups/${f.id}`, body)); refresh('today'); };
   /** The reminder is only prepared: it opens in the editor. */
   const remind = async (f: FollowUp) => {
@@ -44,8 +61,12 @@ export default function TodayPage() {
     <main className="page today">
       <header className="today-head"><h1>{new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
         {boot.settings.aiEnabled && <span className="only-small"><Button icon={<MessageCircleQuestion size={15} />} onClick={() => go('ask')}>{t('Ask')}</Button></span>}
-        {boot.settings.aiEnabled && !nothing && <Button icon={data.brief ? <RefreshCw size={15} /> : <Sparkles size={15} />} disabled={writing} onClick={() => void brief()}>{writing ? t('Writing …') : data.brief ? t('Summarize again') : t('Summarize the day')}</Button>}</header>
-      {data.brief && <div className="brief"><Sparkles size={17} /><div><Answer text={data.brief.text} refs={data.brief.refs} onOpen={open} /><small className="soft">{t('Written by the AI, {time}', { time: time(data.brief.createdAt) })}</small></div></div>}
+        {boot.settings.aiEnabled && !nothing && <Button icon={data.brief ? <RefreshCw size={15} /> : <Sparkles size={15} />} disabled={writing} onClick={() => void brief()}>{writing ? t('Writing …') : data.brief ? t('Summarize again') : t('Summarize and plan the day')}</Button>}</header>
+      {(data.brief || plan) && <div className="brief"><Sparkles size={17} /><div>{data.brief && <><Answer text={data.brief.text} refs={data.brief.refs} onOpen={open} /><small className="soft">{t('Written by the AI, {time}', { time: time(data.brief.createdAt) })}</small></>}
+        {plan && (plan.blocks.length > 0 || plan.note) && <div className="plan"><h2>{plan.day === isoDay(new Date()) ? t('Suggested plan for today') : t('Suggested plan for {day}', { day: new Date(`${plan.day}T12:00:00`).toLocaleDateString(locale(), { weekday: 'long' }) })}</h2>
+          {plan.blocks.length ? <><ul>{plan.blocks.map((b) => <li key={b.start}><time>{time(new Date(b.start).getTime())}<small>{time(new Date(b.end).getTime())}</small></time><span><b dir="auto">{b.title}</b>{b.why && <small dir="auto">{b.why}</small>}</span>
+            <IconButton label={t('Add {title} to the calendar', { title: b.title })} onClick={() => void take([b])}><CalendarPlus size={16} /></IconButton></li>)}</ul>
+            <div className="actions"><button type="button" className="text-btn" onClick={() => void take(plan.blocks)}>{t('Add all to the calendar')}</button><button type="button" className="text-btn" onClick={() => keep(null)}>{t('Discard')}</button></div></> : <p className="soft">{plan.note}</p>}</div>}</div></div>}
       {nothing && <Empty icon={<Sun size={30} strokeWidth={1.4} />} title={t('Nothing urgent today')} />}
       <div className="today-grid">
         {data.events.length + data.tasks.length > 0 && <div>

@@ -376,6 +376,9 @@ function General() {
       <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
       </div>
+      <section><h2>{t('Calendar')}</h2><div className="group">
+        <Field label={t('Second time zone')} hint={t('Its time stands next to your own in the calendar.')}><select value={s.secondZone} onChange={(e) => void save({ secondZone: e.target.value })}><option value="">{t('None')}</option>{Intl.supportedValuesOf('timeZone').map((z) => <option key={z} value={z}>{z.replaceAll('_', ' ')}</option>)}</select></Field>
+      </div></section>
       <section><h2>{t('Notifications')}</h2><div className="group">
         <Field label={t('New messages')}><select value={s.notifyMail} onChange={(e) => void save({ notifyMail: e.target.value as Settings['notifyMail'] })}><option value="all">{t('All')}</option><option value="focused">{t('Only important ones')}</option><option value="none">{t('Off')}</option></select></Field>
         <Field label={t('Quiet from')} hint={t('No notifications about new messages during this time. Reminders of events still come.')}><Saved type="time" value={s.quietFrom} onSave={(quietFrom) => void save({ quietFrom })} /></Field>
