@@ -1,10 +1,10 @@
-import { CalendarDays, Check as Tick, CheckSquare, Clock, Hourglass, Lightbulb, Mail, MessageCircleQuestion, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { CalendarDays, Check as Tick, CheckSquare, Clock, Flag, Hourglass, Lightbulb, Mail, MessageCircleQuestion, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Brief, FollowUp, MessageFull, MessageSummary, Task, Today } from '../../shared/types.ts';
 import { answer, api, isoDay, nameOf, refresh, time, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
-import { Answer } from './ask.tsx';
+import { Answer } from './answer.tsx';
 import { Block } from './overview.tsx';
 import { Suggestions } from './suggestions.tsx';
 import { Avatar, Bones, Button, Empty, Failed, IconButton, Menu, useUi } from './ui.tsx';
@@ -39,7 +39,7 @@ export default function TodayPage() {
   const mails = (list: MessageSummary[]) => list.map((m) => <li key={m.id}><button type="button" onClick={() => open(m.id)}><Avatar {...m.from} /><span><b dir="auto">{nameOf(m.from)}</b><small dir="auto">{m.ai?.summary || m.subject || t('(No subject)')}</small></span><time>{when(m.date)}</time></button></li>);
   const important = data.important, drafts = data.drafts.filter((d) => !important.some((m) => m.id === d.id));
   const finish = async (x: Task) => { const { id, createdAt: _at, ...rest } = x; await ui.attempt(api('PUT', `/tasks/${id}`, { ...rest, done: true }), t('Done')); refresh('tasks', 'today'); };
-  const nothing = !data.events.length && !important.length && !drafts.length && !data.followUps.length && !data.tasks.length && !data.suggestions.length;
+  const nothing = !data.events.length && !important.length && !drafts.length && !data.followUps.length && !data.tasks.length && !data.suggestions.length && !data.flagged.length;
   return (
     <main className="page today">
       <header className="today-head"><h1>{new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
@@ -58,6 +58,7 @@ export default function TodayPage() {
         <div>
           {drafts.length > 0 && <Block className="ready" icon={<PenLine size={16} />} title={t('Drafts to check')}>{mails(drafts)}</Block>}
           {important.length > 0 && <Block icon={<Mail size={16} />} title={t('Important and not answered yet')}>{mails(important)}</Block>}
+          {data.flagged.length > 0 && <Block icon={<Flag size={16} />} title={t('Flagged and due')}>{data.flagged.map((m) => <li key={m.id}><button type="button" onClick={() => open(m.id)}><Avatar {...m.from} /><span><b dir="auto">{nameOf(m.from)}</b><small dir="auto">{m.subject || t('(No subject)')}</small></span>{m.flagDue && <time className={m.flagDue < isoDay(new Date()) ? 'late' : ''}>{m.flagDue === isoDay(new Date()) ? t('Today') : date(new Date(`${m.flagDue}T12:00:00`).getTime())}</time>}</button></li>)}</Block>}
           {data.followUps.length > 0 && <Block icon={<Hourglass size={16} />} title={t('Waiting and promised')}>{data.followUps.map((f) => (
             <li key={f.id} className="with-steps"><button type="button" disabled={!f.messageId} onClick={() => open(f.messageId!)}><span><b dir="auto">{f.person}</b><small dir="auto">{f.kind === 'waiting' ? t('No reply yet: {what}', { what: f.text || f.subject }) : t('Promised: {what}', { what: f.text || f.subject })}</small></span>{f.due && <time className={f.due < Date.now() ? 'late' : ''}>{date(f.due)}</time>}</button>
               <div>{f.messageId && <Button disabled={busy === f.id} onClick={() => void remind(f)}>{busy === f.id ? t('Writing …') : f.kind === 'waiting' ? t('Remind') : t('Write')}</Button>}

@@ -3,6 +3,7 @@ import { ALargeSmall, ChevronDown, ImagePlus, Lock, LockOpen, Maximize2, Minimiz
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, MessageFull } from '../../shared/types.ts';
+import { AdviceMenu } from './advice.tsx';
 import { api, isoLocal, nameOf, parseAddresses, readBase64, refresh, size, textToHtml, useGet, validAddress, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { EXTENSIONS, insertPictures, isPicture, Toolbar } from './editor.tsx';
@@ -156,6 +157,7 @@ export function Compose({ state, onClose }: { state: ComposeState; onClose: () =
           <button type="button" className="soft" disabled={!editor || editor.isEmpty} onClick={() => { done(); const html = editor!.getHTML(); setKeep(account.signature && html.endsWith(account.signature) ? html.slice(0, -account.signature.length) : html); }}>{t('Save this text as a template')}</button>
           {templates.length > 0 && <button type="button" className="soft" onClick={() => { done(); void close(); go('settings', 'templates'); }}>{t('Manage templates')}</button>}</>}</Menu>
         {boot.settings.aiEnabled && <IconButton label={t('Check before sending')} onClick={() => void check({ ...p, html: editor?.getHTML() ?? p.html }, false)}><SpellCheck size={17} /></IconButton>}
+        {boot.settings.aiEnabled && <AdviceMenu editor={editor} read={() => ({ ...p, html: editor?.getHTML() ?? p.html })} onSubject={(subject) => change({ subject })} />}
         {(ready?.own || p.encrypt) && <><IconButton label={t('Sign')} on={sign} onClick={() => change({ sign: !sign })}><ShieldCheck size={17} /></IconButton>
           <IconButton label={p.encrypt ? t('Encrypted. The subject stays readable.') : t('Encrypt')} on={!!p.encrypt} onClick={() => change({ encrypt: !p.encrypt })}>{p.encrypt ? <Lock size={17} /> : <LockOpen size={17} />}</IconButton></>}
         <Menu label={t('Options')} icon={<MoreHorizontal size={17} />}>{() => <div className="menu-form">

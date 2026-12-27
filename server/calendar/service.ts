@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import ICAL from 'ical.js';
 import { locale, msg, t } from '../../shared/i18n.ts';
 import { meetingLink } from '../../shared/meeting.ts';
@@ -10,11 +10,14 @@ import type { Outbox } from '../mail/outbox.ts';
 import type { MailService } from '../mail/service.ts';
 import { ConflictError, type CalDav } from '../providers/dav.ts';
 import type { RemoteCalendar, RemoteEvent } from '../providers/types.ts';
+import { feedUrl, loadFeed, type FeedOptions } from './feed.ts';
 import { buildIcs, parseIcs, storeIcs, type IcsEvent } from './ics.ts';
 import { startTime, usableRule } from './recur.ts';
 import { addLocal, localDiff, localToUtc, utcToLocal, validTz } from './time.ts';
 
 const DAY = 86_400_000;
+/** Subscribed calendars: how often they are read, and how much of them is taken. */
+const FEED_EVERY = 3 * 3_600_000, FEED_RETRY = 6 * 3_600_000, FEED_PAST = 400 * DAY, FEED_EVENTS = 5_000, FEED_SERIES = 500;
 const REMOTE_PAST = 60 * DAY, REMOTE_FUTURE = 400 * DAY;
 /** Changed dates of a series are stored as events of their own; the date itself is excluded from the series. */
 const storedUid = (e: IcsEvent) => (e.recurrence ? `${e.uid}#${e.recurrence.utc}` : e.uid);
@@ -22,9 +25,17 @@ const baseUid = (uid: string) => uid.replace(/#\d+$/, '');
 type Response = 'accepted' | 'tentative' | 'declined';
 const ANSWER: Record<Response, string> = { accepted: msg('Accepted'), tentative: msg('Tentative'), declined: msg('Declined') };
 
+/** Not from a subscribed calendar: those cannot be changed by mail. */
+const OWN = 'COALESCE(calendar_id, 1) NOT IN (SELECT id FROM calendars WHERE url IS NOT NULL)';
+
 export class CalendarService {
   #db: Db; #mail: MailService; #outbox: Outbox; #bus: EventBus;
   #remoteAt = new Map<number, number>();
+  /** Whether the user wants to see the birthdays of their contacts. */
+  birthdays: () => boolean = () => true;
+  /** Replaced in tests. */
+  feeds: FeedOptions = {};
+  #loading = new Set<number>();
   constructor(db: Db, mail: MailService, outbox: Outbox, bus: EventBus) { this.#db = db; this.#mail = mail; this.#outbox = outbox; this.#bus = bus; }
 
   // ---- reading ----
@@ -34,7 +45,36 @@ export class CalendarService {
       WHERE COALESCE(c.visible, 1) AND (NOT ? OR (COALESCE(c.writable, 1) AND NOT COALESCE(json_extract(a.config, '$.shared'), 0)))
       AND ((rrule IS NULL AND start_utc < ? AND end_utc > ?) OR (rrule IS NOT NULL AND e.account_id IS NOT NULL AND start_utc < ? AND end_utc > ?) OR (rrule IS NOT NULL AND e.account_id IS NULL AND start_utc < ?))`, Number(own), to, from, to, from, to);
     // Servers deliver occurrences already expanded; only series managed here are expanded.
-    return rows.flatMap((r) => (r.rrule && !r.account_id ? this.#expand(r, from, to) : [this.#occurrence(r, r.start_utc, r.end_utc)])).sort((a, b) => a.start - b.start);
+    const events = rows.flatMap((r) => (r.rrule && !r.account_id ? this.#expand(r, from, to) : [this.#occurrence(r, r.start_utc, r.end_utc)]));
+    const marked = new Map(this.#db.all('SELECT uid, category_id FROM event_categories').map((r) => [r.uid as string, r.category_id as number])), uids = marked.size ? new Map(rows.map((r) => [r.id as number, baseUid(r.uid)])) : null;
+    if (uids) for (const e of events) e.categoryId = marked.get(uids.get(e.eventId)!) ?? null;
+    return [...events, ...(own || !this.birthdays() ? [] : this.#birthdays(from, to))].sort((a, b) => a.start - b.start);
+  }
+  /** Birthdays of the contacts, as whole days that only exist while they are shown. */
+  #birthdays(from: number, to: number): CalendarOccurrence[] {
+    const out: CalendarOccurrence[] = [], seen = new Set<string>();
+    for (const c of this.#db.all(`SELECT id, name, email, birthday FROM contacts WHERE birthday <> ''`)) {
+      const m = /^(\d{4}|-)-(\d{2})-(\d{2})$/.exec(c.birthday), name = c.name || c.email, key = `${name}${c.birthday}`.toLowerCase();
+      // The same person may be in several address books.
+      if (!m || seen.has(key)) continue;
+      seen.add(key);
+      for (let year = new Date(from).getUTCFullYear(); year <= new Date(to).getUTCFullYear(); year++) {
+        // 29 February is celebrated on the 28th in other years.
+        const last = new Date(Date.UTC(year, Number(m[2]), 0)).getUTCDate(), start = Date.UTC(year, Number(m[2]) - 1, Math.min(Number(m[3]), last)), age = year - Number(m[1]);
+        if (start >= to || start + DAY <= from || age < 0) continue;
+        out.push({
+          key: `b${c.id}:${year}`, eventId: 0, accountId: null, calendarId: null, title: age > 0 ? t('Birthday: {name} ({age})', { name, age }) : t('Birthday: {name}', { name }), location: '', description: '', start, end: start + DAY,
+          allDay: true, recurring: true, rrule: null, tz: 'UTC', reminderMinutes: null, showAs: 'free', organizer: null, attendees: [], isOrganizer: true, myStatus: null, categoryId: null, contactId: c.id,
+        });
+      }
+    }
+    return out;
+  }
+  /** Only on this computer; the whole series shares one category. */
+  setCategory(id: number, categoryId: number | null) { this.#categorize(baseUid(this.#event(id).uid), categoryId); this.#bus.emit({ type: 'calendar' }); }
+  #categorize(uid: string, categoryId: number | null) {
+    if (categoryId) this.#db.run('INSERT INTO event_categories (uid, category_id) SELECT ?, id FROM categories WHERE id = ? ON CONFLICT (uid) DO UPDATE SET category_id = excluded.category_id', uid, categoryId);
+    else this.#db.run('DELETE FROM event_categories WHERE uid = ?', uid);
   }
   #occurrence(r: Row, start: number, end: number): CalendarOccurrence {
     return {
@@ -102,13 +142,17 @@ export class CalendarService {
     this.#check(e);
     const cal = this.#target(e);
     if (cal.account_id && !this.#mail.provider(cal.account_id).caldav) {
+      const before = this.#db.get('SELECT COALESCE(MAX(id), 0) AS id FROM events')!.id as number;
       await this.#remoteCalendar(cal.account_id).create(e, cal.main ? undefined : cal.remote_id);
-      return this.syncRemote(cal.account_id, true);
+      await this.syncRemote(cal.account_id, true);
+      const made = e.categoryId ? this.#db.get('SELECT uid FROM events WHERE id > ? AND account_id = ? AND title = ? ORDER BY start_utc LIMIT 1', before, cal.account_id, e.title) : undefined;
+      if (made) { this.#categorize(baseUid(made.uid), e.categoryId!); this.#bus.emit({ type: 'calendar' }); }
+      return;
     }
     const from = (cal.account_id ?? sendFrom) as number | null;
     if (e.attendees.length && !from) throw new Error(t('Invitations need an email account as the sender.'));
     const uid = `${randomUUID()}@chatlook`;
-    await this.#store(cal, uid, () => this.#insert(e, uid, cal.id, from));
+    await this.#store(cal, uid, () => { this.#insert(e, uid, cal.id, from); if (e.categoryId) this.#categorize(uid, e.categoryId); });
     this.#notify(uid, cal.id, 'REQUEST', e.attendees);
   }
   #insert(e: EventInput, uid: string, calendarId: number, sendFrom: number | null) {
@@ -122,6 +166,7 @@ export class CalendarService {
   async update(id: number, e: EventInput, scope: EventScope, occurrenceStart: number | null) {
     this.#check(e);
     const r = this.#event(id);
+    if (e.categoryId !== undefined) this.#categorize(baseUid(r.uid), e.categoryId);
     if (r.account_id) {
       await this.#remoteCalendar(r.account_id).update(r.remote_id, e, scope, this.#remoteId(r.calendar_id));
       return this.syncRemote(r.account_id, true);
@@ -194,6 +239,56 @@ export class CalendarService {
     else this.#db.run('INSERT INTO calendars (name, color) VALUES (?, ?)', name.trim(), color);
     this.#changed();
     if (old?.account_id && visible && !old.visible) await this.syncRemote(old.account_id, true);
+  }
+  /** Adds a published calendar. It is read first, so that a wrong address shows at once. */
+  async subscribe(address: string, name: string, color: string) {
+    const url = feedUrl(address);
+    if (this.#db.get('SELECT 1 FROM calendars WHERE url = ?', url)) throw new Error(t('This calendar is already there.'));
+    const feed = (await loadFeed(url, '', this.feeds))!, events = this.#readFeed(feed.text);
+    const title = name.trim() || (/^X-WR-CALNAME[^:\r\n]*:([^\r\n]{1,200})/im.exec(feed.text.slice(0, 20_000))?.[1] ?? '').replace(/\\([,;\\])/g, '$1').trim() || new URL(url).hostname;
+    const { id } = this.#db.run('INSERT INTO calendars (name, color, writable, url) VALUES (?, ?, 0, ?)', title, color, url);
+    this.#storeFeed(id, events, feed);
+    this.#changed();
+  }
+  #readFeed(text: string): IcsEvent[] {
+    let events: IcsEvent[];
+    try { ({ events } = parseIcs(text)); } catch { throw new Error(t('The calendar at this address cannot be read.')); }
+    const since = Date.now() - FEED_PAST;
+    let series = 0;
+    return events.filter((e) => !e.cancelled && (e.rrule ? ++series <= FEED_SERIES : e.endUtc > since)).slice(-FEED_EVENTS);
+  }
+  #storeFeed(id: number, events: IcsEvent[], feed: { text: string; etag: string }) {
+    this.#db.tx(() => {
+      this.#db.run('DELETE FROM events WHERE calendar_id = ?', id);
+      const series = new Map(events.filter((e) => !e.recurrence).map((e) => [e.uid, e]));
+      // A changed date replaces the one in its series.
+      for (const e of events) { const master = e.recurrence && series.get(e.uid); if (master?.rrule) master.exdates.push(master.allDay ? new Date(e.recurrence!.utc).toISOString().slice(0, 10) : utcToLocal(e.recurrence!.utc, master.tz)); }
+      for (const e of events) this.#insertIcs({ ...e, reminderMinutes: null, attendees: [], rrule: e.rrule && usableRule(e.rrule, e.start) ? e.rrule : null }, { calendarId: id, isOrganizer: false, myStatus: null, accountId: null, exact: true });
+      this.#db.run('UPDATE calendars SET fetched_at = ?, error = NULL, sync_state = ? WHERE id = ?', Date.now(), JSON.stringify([feed.etag, createHash('sha256').update(feed.text).digest('hex')]), id);
+    });
+  }
+  /** Reads a subscribed calendar again. What is wrong with it is shown next to it. */
+  async refreshFeed(id: number) {
+    const c = this.#db.get('SELECT * FROM calendars WHERE id = ? AND url IS NOT NULL', id);
+    if (!c || this.#loading.has(id)) return;
+    this.#loading.add(id);
+    try {
+      const [etag, hash] = JSON.parse(c.sync_state ?? '["",""]') as [string, string], feed = await loadFeed(c.url, etag, this.feeds);
+      if (!this.#db.get('SELECT 1 FROM calendars WHERE id = ?', id)) return;
+      if (feed && createHash('sha256').update(feed.text).digest('hex') !== hash) { this.#storeFeed(id, this.#readFeed(feed.text), feed); this.#bus.emit({ type: 'calendar' }); }
+      else this.#db.run('UPDATE calendars SET fetched_at = ?, error = NULL WHERE id = ?', Date.now(), id);
+      if (c.error) this.#bus.emit({ type: 'accounts' });
+    } catch (e) {
+      const message = (e as Error).message;
+      this.#db.run('UPDATE calendars SET fetched_at = ?, error = ? WHERE id = ?', Date.now(), message, id);
+      if (message !== c.error) this.#bus.emit({ type: 'accounts' });
+    } finally { this.#loading.delete(id); }
+  }
+  /** One at a time, so that the regular check stays light. */
+  checkFeeds() {
+    const now = Date.now();
+    const c = this.#loading.size ? undefined : this.#db.get('SELECT id FROM calendars WHERE url IS NOT NULL AND visible = 1 AND COALESCE(fetched_at, 0) < CASE WHEN error IS NULL THEN ? ELSE ? END ORDER BY fetched_at LIMIT 1', now - FEED_EVERY, now - FEED_RETRY);
+    if (c) void this.refreshFeed(c.id);
   }
   removeCalendar(id: number) {
     this.#db.run('DELETE FROM calendars WHERE id = ? AND account_id IS NULL AND main = 0', id);
@@ -294,7 +389,7 @@ export class CalendarService {
     this.#outbox.enqueue({ ...this.#mailBase(m.account_id, `${t(ANSWER[status])}: ${e.title}`, textToHtml(text)), to: [e.organizer], from: invited }, Date.now(), { ics: { method: 'REPLY', content: reply } });
     this.#db.run('UPDATE messages SET invite_status = ? WHERE id = ?', status, messageId);
     this.#bus.emit({ type: 'mail' });
-    const known = this.#db.get('SELECT * FROM events WHERE account_id IS NULL AND uid = ?', e.uid);
+    const known = this.#db.get(`SELECT * FROM events WHERE account_id IS NULL AND uid = ? AND ${OWN}`, e.uid);
     if (known?.is_organizer) return;
     const cal = known ? this.#calendarOf(known) : this.#db.get('SELECT * FROM calendars WHERE account_id = ? AND main = 1 AND writable = 1', m.account_id) ?? this.#calendarOf({});
     await this.#store(cal, e.uid, () => {
@@ -335,7 +430,7 @@ export class CalendarService {
         const e = events[0];
         if (!e) continue;
         const sender = String(m.from_addr).toLowerCase();
-        const find = () => this.#db.get('SELECT * FROM events WHERE account_id IS NULL AND uid IN (?, ?) ORDER BY uid = ? DESC', storedUid(e), e.uid, storedUid(e));
+        const find = () => this.#db.get(`SELECT * FROM events WHERE account_id IS NULL AND uid IN (?, ?) AND ${OWN} ORDER BY uid = ? DESC`, storedUid(e), e.uid, storedUid(e));
         const row = find();
         if (!row) continue;
         const cal = this.#calendarOf(row);
@@ -367,7 +462,7 @@ export class CalendarService {
     this.#bus.emit({ type: 'calendar' });
     return events.length;
   }
-  exportIcs(): string { return buildIcs('PUBLISH', this.#db.all('SELECT e.* FROM events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id IS NULL').map((r) => this.#ics(r))); }
+  exportIcs(): string { return buildIcs('PUBLISH', this.#db.all('SELECT e.* FROM events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id IS NULL AND c.url IS NULL').map((r) => this.#ics(r))); }
 
   // ---- calendars on a CalDAV server ----
   // Their events are stored and expanded here like local ones; every change is written to the server at once.

@@ -39,7 +39,7 @@ export class Helper {
     return {
       problem: problem.trim(),
       rule: {
-        ...rule, name: rule.name.trim() || t('Rule'), enabled: true, conditions: rule.conditions.map((c) => ({ ...c, value: c.field === 'attachment' ? '' : c.value.trim() })),
+        ...rule, name: rule.name.trim() || t('Rule'), enabled: true, conditions: rule.conditions.map(({ field, value, not }) => ({ field, value: ['attachment', 'bulk', 'important', 'cc'].includes(field) ? '' : value.trim(), ...(not ? { not } : {}) })),
         // What does not exist stays empty, so that the user has to choose.
         actions: rule.actions.map((a) => ({ ...a, value: a.type === 'move' ? exact(folders, a.value) : a.type === 'category' ? exact(categories, a.value) : '' })),
       },

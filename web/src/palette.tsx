@@ -1,9 +1,10 @@
-import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Mail, MessageCircleQuestion, Moon, PenLine, RefreshCw, Search, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
+import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Search, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
 import { api, emptyMail, nameOf, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
+import { useWish } from './organize.tsx';
 import { Avatar, useUi } from './ui.tsx';
 
 interface Item { id: string; group: string; icon: ReactNode; title: string; note?: string; side?: string; run: () => void }
@@ -15,6 +16,7 @@ const fits = (text: string, query: string) => { const words = plain(text).split(
 export function Find({ onMail }: { onMail: boolean }) {
   const { boot, go, compose, want, query, setQuery } = useApp();
   const ui = useUi();
+  const wish = useWish();
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -52,6 +54,7 @@ export function Find({ onMail }: { onMail: boolean }) {
       make('calendar', <CalendarDays size={17} />, t('Calendar'), () => go('calendar')),
       make('contacts', <Users size={17} />, t('Contacts'), () => go('contacts')),
       make('tasks', <CheckSquare size={17} />, t('Tasks'), () => go('tasks')),
+      make('files', <Paperclip size={17} />, t('Files from messages'), () => go('knowledge', 'files')),
       make('knowledge', <BookOpen size={17} />, t('Knowledge'), () => go('knowledge')),
       ...([['accounts', t('Accounts')], ['ai', t('AI')], ['rules', t('Rules')], ['templates', t('Templates')], ['categories', t('Categories')], ['general', t('General')]] as const).map(([k, l]) => make(`settings-${k}`, <Cog size={17} />, `${t('Settings')} › ${l}`, () => go('settings', k))),
       make('light', <Sun size={17} />, `${t('Appearance')} › ${t('Light')}`, () => void theme('light')),
@@ -68,7 +71,7 @@ export function Find({ onMail }: { onMail: boolean }) {
       const sent = boot.folders.find((f) => f.id === m.folderId)?.role === 'sent';
       return { id: `m${m.id}`, group: t('Messages'), icon: <Avatar {...(sent && m.to[0]) || m.from} />, title: m.subject || t('(No subject)'), note: sent ? t('To {names}', { names: m.to.map(nameOf).join(', ') }) : nameOf(m.from), side: when(m.date), run: () => { want(m.id); go('mail'); } };
     }),
-    ...(boot.settings.aiEnabled && q.length > 2 ? [{ id: 'question', group: t('AI'), icon: <MessageCircleQuestion size={17} />, title: t('“{text}”', { text: q }), side: t('Ask'), run: () => go('ask', q) }] : []),
+    ...(boot.settings.aiEnabled && q.length > 2 ? [{ id: 'question', group: t('AI'), icon: <MessageCircleQuestion size={17} />, title: t('“{text}”', { text: q }), side: t('Ask'), run: () => go('ask', q) }, { id: 'wish', group: t('AI'), icon: <Sparkles size={17} />, title: t('“{text}”', { text: q }), side: t('Search in your own words'), run: () => void wish.ask(q) }] : []),
   ];
   const at = Math.min(active, items.length - 1);
   const pick = (item: Item) => {

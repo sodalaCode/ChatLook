@@ -9,6 +9,8 @@ import type { Helper } from './ai/helper.ts';
 import type { Knowledge } from './ai/knowledge.ts';
 import { checkMcpUrl, listMcpTools } from './ai/mcp.ts';
 import type { AiPipeline } from './ai/pipeline.ts';
+import type { Reading } from './ai/reading.ts';
+import type { Writing } from './ai/writing.ts';
 import type { Suggestions } from './ai/suggestions.ts';
 import type { DayView } from './ai/today.ts';
 import type { CalendarService } from './calendar/service.ts';
@@ -29,12 +31,14 @@ import { beginAuth, finishAuth, type OAuthVendor } from './oauth.ts';
 import type { Pim } from './pim.ts';
 import { discoverEwsUrl } from './providers/ews.ts';
 import type { SettingsStore } from './settings.ts';
+import type { Planner } from './ai/planning.ts';
+import { registerPlanningRoutes } from './routes-planning.ts';
 import { registerToolRoutes } from './routes-tools.ts';
 import type { Updater } from './update.ts';
 
 export interface Services {
   db: Db; bus: EventBus; settings: SettingsStore; mail: MailService; outbox: Outbox; drafts: Drafts; calendar: CalendarService; pim: Pim;
-  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; helper: Helper; certificates: Certificates; claude: ClaudeEngine; automation: Automation; updater: Updater;
+  knowledge: Knowledge; ai: AiPipeline; assistant: Assistant; suggestions: Suggestions; followUps: FollowUps; day: DayView; helper: Helper; planner: Planner; reading: Reading; writing: Writing; certificates: Certificates; claude: ClaudeEngine; automation: Automation; updater: Updater;
   tools: MailTools; applyLanguage: () => Promise<void>; applyTheme: () => void; demo: boolean; version: string; port: () => number; openExternal: (url: string) => void;
 }
 
@@ -98,6 +102,7 @@ export function registerRoutes(app: FastifyInstance, s: Services) {
   };
   const ok = { ok: true };
   registerToolRoutes(app, s, composeShape);
+  registerPlanningRoutes(app, s);
 
   app.get('/api/bootstrap', (): Bootstrap => ({
     accounts: mail.accounts(), folders: mail.store.folders(), categories: mail.store.categories(), calendars: calendar.calendars(), settings: settings.get(),

@@ -32,7 +32,7 @@ export type MessageQuery = {
  * Whether a message belongs to the less important half of the inbox. What the user decided about the sender counts first,
  * then the judgement of the AI, then whether it was sent automatically. Everything it needs is on this computer.
  */
-export const OTHER = `(CASE WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address = m.from_addr AND s.list = 'focused') THEN 0 WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address = m.from_addr AND s.list = 'other') THEN 1
+export const OTHER = `(CASE WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list = 'focused') THEN 0 WHEN EXISTS (SELECT 1 FROM senders s WHERE s.address IN (m.from_addr, SUBSTR(m.from_addr, INSTR(m.from_addr, '@'))) AND s.list = 'other') THEN 1
   WHEN m.flagged THEN 0 ELSE COALESCE((SELECT CASE WHEN ai.priority = 'high' OR ai.status = 'ready' THEN 0 WHEN ai.priority = 'low' THEN 1 END FROM ai WHERE ai.message_id = m.id), m.bulk, 0) END)`;
 const ORDER_BY = { newest: 'date DESC, id DESC', oldest: 'date, id', from: `COALESCE(NULLIF(from_name, ''), from_addr) COLLATE NOCASE, date DESC`, subject: `LTRIM(REPLACE(REPLACE(REPLACE(REPLACE(subject, 'RE:', ''), 'AW:', ''), 'FW:', ''), 'WG:', '')) COLLATE NOCASE, date DESC` };
 const TYPES: Record<string, string> = { pdf: '%.pdf', word: '%.doc%|%.odt|%.rtf', table: '%.xls%|%.csv|%.ods', slides: '%.ppt%|%.odp', image: '%.png|%.jp%g|%.gif|%.webp|%.heic|%.svg|%.tif%' };
@@ -243,6 +243,7 @@ export class MailStore {
       ignored: !!this.#db.get('SELECT 1 FROM ignored_threads WHERE account_id = ? AND thread_id = ?', r.account_id, r.thread_id), senderLists: this.lists(r.from_addr),
     };
   }
+  isOther(id: number): boolean { return !!this.#db.get(`SELECT ${OTHER} AS n FROM messages m WHERE m.id = ?`, id)?.n; }
   /** Lists with this address or its whole domain. */
   lists(address: string): SenderList[] { return this.#db.all('SELECT DISTINCT list FROM senders WHERE address IN (?, ?)', address, `@${address.split('@').at(-1)}`).map((r) => r.list as SenderList); }
   /** Flagged messages with a day that has come. */

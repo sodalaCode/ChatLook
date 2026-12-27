@@ -8,6 +8,7 @@ import { AccountWizard, AutoReplyForm, DavForm, LanguageSelect, SharedMailbox } 
 import { api, folderTree, parseAddresses, refresh, useGet, when } from './api.ts';
 import { useApp } from './app.tsx';
 import { CertificateList } from './smime.tsx';
+import { QuickSteps, Senders } from './steps.tsx';
 import { Templates } from './templates.tsx';
 import { Avatar, Button, Check, Dialog, Field, IconButton, useUi } from './ui.tsx';
 
@@ -247,8 +248,9 @@ function Connectors() {
 
 // ---- rules ----
 type Draft = Omit<Rule, 'id'>;
-const FIELDS: [RuleCondition['field'], string][] = [['from', msg('Sender contains')], ['to', msg('Recipient contains')], ['subject', msg('Subject contains')], ['body', msg('Text contains')], ['attachment', msg('has an attachment')]];
-const ACTIONS: [RuleAction['type'], string][] = [['move', msg('Move to folder')], ['category', msg('Assign category')], ['markRead', msg('Mark as read')], ['flag', msg('Flag')], ['delete', msg('Delete')], ['noAi', msg('Do not give to the AI')]];
+const FIELDS: [RuleCondition['field'], string][] = [['from', msg('Sender contains')], ['to', msg('Recipient contains')], ['subject', msg('Subject contains')], ['body', msg('Text contains')], ['attachment', msg('has an attachment')], ['topic', msg('Is about (the AI decides)')], ['bulk', msg('Is a newsletter or automatic message')], ['important', msg('Marked as important by the sender')], ['cc', msg('I am only in Cc')]];
+const PLAIN: RuleCondition['field'][] = ['attachment', 'bulk', 'important', 'cc'];
+const ACTIONS: [RuleAction['type'], string][] = [['move', msg('Move to folder')], ['category', msg('Assign category')], ['markRead', msg('Mark as read')], ['flag', msg('Flag')], ['archive', msg('Archive')], ['delete', msg('Delete')], ['noAi', msg('Do not give to the AI')]];
 function Rules() {
   const { boot } = useApp();
   const ui = useUi();
@@ -264,9 +266,10 @@ function Rules() {
   };
   const store = async (list: Draft[]) => { const ok = await ui.attempt(api('PUT', '/rules', list)); refresh('rules'); return !!ok; };
   const swap = (i: number, by: number) => { const l = rules.map(strip); [l[i], l[i + by]] = [l[i + by]!, l[i]!]; void store(l); };
-  const describe = (r: Rule) => `${r.conditions.map((c) => `${t(FIELDS.find(([k]) => k === c.field)![1])}${c.field === 'attachment' ? '' : ` ${t('“{text}”', { text: c.value })}`}`).join(r.match === 'all' ? ` ${t('and')} ` : ` ${t('or')} `)}: ${r.actions.map((a) => `${t(ACTIONS.find(([k]) => k === a.type)![1])}${a.value ? ` (${a.value})` : ''}`).join(', ')}`;
+  const describe = (r: Rule) => `${r.conditions.map((c) => `${c.not ? `${t('not:')} ` : ''}${t(FIELDS.find(([k]) => k === c.field)![1])}${PLAIN.includes(c.field) ? '' : ` ${t('“{text}”', { text: c.value })}`}`).join(r.match === 'all' ? ` ${t('and')} ` : ` ${t('or')} `)}: ${r.actions.map((a) => `${t(ACTIONS.find(([k]) => k === a.type)![1])}${a.value ? ` (${a.value})` : ''}`).join(', ')}`;
   const e = edit?.rule, set = (p: Partial<Draft>) => setEdit((x) => x && { ...x, rule: { ...x.rule, ...p } });
-  const complete = !!e && e.conditions.length > 0 && e.actions.length > 0 && e.conditions.every((c) => c.field === 'attachment' || c.value.trim()) && e.actions.every((a) => !['move', 'category'].includes(a.type) || a.value);
+  const topic = !!e?.conditions.some((c) => c.field === 'topic'), clash = topic && !!e?.actions.some((a) => a.type === 'delete');
+  const complete = !!e && e.conditions.length > 0 && e.actions.length > 0 && e.conditions.every((c) => PLAIN.includes(c.field) || c.value.trim()) && !clash && e.actions.every((a) => !['move', 'category'].includes(a.type) || a.value);
   return (
     <>
       {rules.length ? <p className="lead soft">{t('Rules run from top to bottom over every new message in the inbox.')}</p> : <div className="empty-card"><ListFilter size={30} strokeWidth={1.5} /><p>{t('Rules run from top to bottom over every new message in the inbox.')}</p></div>}
@@ -280,8 +283,9 @@ function Rules() {
         {wish.problem && <p className="notice">{wish.problem}</p>}
         <Field label={t('Name')}><input autoFocus value={e.name} onChange={(x) => set({ name: x.target.value })} /></Field>
         <h3>{t('If')} <select aria-label={t('Combination')} value={e.match} onChange={(x) => set({ match: x.target.value as Rule['match'] })}><option value="all">{t('all of these match')}</option><option value="any">{t('any of these matches')}</option></select></h3>
-        {e.conditions.map((c, i) => { const put = (p: Partial<RuleCondition>) => set({ conditions: e.conditions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select aria-label={t('Condition')} value={c.field} onChange={(x) => put({ field: x.target.value as RuleCondition['field'] })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>{c.field !== 'attachment' && <input aria-label={t('Search text')} value={c.value} onChange={(x) => put({ value: x.target.value })} />}<IconButton label={t('Remove condition')} onClick={() => set({ conditions: e.conditions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
+        {e.conditions.map((c, i) => { const put = (p: Partial<RuleCondition>) => set({ conditions: e.conditions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select className="not" aria-label={t('Applies or does not apply')} value={c.not ? 'not' : ''} onChange={(x) => put({ not: !!x.target.value })}><option value="">{t('Yes')}</option><option value="not">{t('Not')}</option></select><select aria-label={t('Condition')} value={c.field} onChange={(x) => put({ field: x.target.value as RuleCondition['field'] })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>{!PLAIN.includes(c.field) && <input aria-label={t('Search text')} placeholder={c.field === 'topic' ? t('e.g. complaints about deliveries') : undefined} value={c.value} onChange={(x) => put({ value: x.target.value })} />}<IconButton label={t('Remove condition')} onClick={() => set({ conditions: e.conditions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
         <Button onClick={() => set({ conditions: [...e.conditions, { field: 'subject', value: '' }] })}>{t('Add condition')}</Button>
+        {topic && <p className="notice">{boot.settings.aiEnabled ? t('The AI decides this while it sorts new messages. It can be wrong, so such a rule cannot delete anything.') : t('The AI is turned off, so this condition never applies.')}</p>}
         <h3>{t('Then')}</h3>
         {e.actions.map((a, i) => { const put = (p: Partial<RuleAction>) => set({ actions: e.actions.map((x, j) => (j === i ? { ...x, ...p } : x)) }); return <div key={i} className="rule-line"><select aria-label={t('Action')} value={a.type} onChange={(x) => put({ type: x.target.value as RuleAction['type'], value: '' })}>{ACTIONS.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select>
           {a.type === 'move' && <select aria-label={t('Choose folder')} value={a.value} onChange={(x) => put({ value: x.target.value })}><option value="">{t('Choose folder')}</option>{[...new Set(boot.accounts.flatMap((acc) => folderTree(boot.folders, acc.id).map(({ folder }) => folder.path)))].map((p) => <option key={p}>{p}</option>)}</select>}
@@ -289,16 +293,22 @@ function Rules() {
           <IconButton label={t('Remove action')} onClick={() => set({ actions: e.actions.filter((_, j) => j !== i) })}><Trash2 size={15} /></IconButton></div>; })}
         <Button onClick={() => set({ actions: [...e.actions, { type: 'markRead', value: '' }] })}>{t('Add action')}</Button>
         <Check label={t('Do not apply any further rules after this one')} checked={e.stop} onChange={(stop) => set({ stop })} />
-        {complete && <RulePreview rule={e} />}</Dialog>}
+        {complete && <RulePreview rule={e} manual={topic} />}</Dialog>}
+      <QuickSteps />
+      <Senders />
     </>
   );
 }
 
 /** What the rule would catch right now, so that a mistake shows before it does harm. */
-function RulePreview({ rule }: { rule: Draft }) {
+function RulePreview({ rule, manual }: { rule: Draft; /** Asks the AI, so only on request. */ manual: boolean }) {
   const [r, setR] = useState<{ total: number; found: number; examples: string[] } | null>(null);
+  const ui = useUi();
+  const [busy, setBusy] = useState(false);
   const key = JSON.stringify(rule);
-  useEffect(() => { const timer = setTimeout(() => void api<{ total: number; found: number; examples: string[] }>('POST', '/rules/preview', JSON.parse(key)).then(setR, () => {}), 400); return () => clearTimeout(timer); }, [key]);
+  useEffect(() => { setR(null); if (manual) return; const timer = setTimeout(() => void api<{ total: number; found: number; examples: string[] }>('POST', '/rules/preview', JSON.parse(key)).then(setR, () => {}), 400); return () => clearTimeout(timer); }, [key, manual]);
+  const look = async () => { setBusy(true); const x = await ui.attempt(api<{ total: number; found: number; examples: string[] }>('POST', '/rules/preview', rule)); setBusy(false); if (x) setR(x); };
+  if (manual && !r) return <Button disabled={busy} icon={<Sparkles size={15} />} onClick={() => void look()}>{busy ? t('Reading the messages …') : t('Try it on the newest messages')}</Button>;
   return r && <div className="rule-hits"><p>{t('Applies to {found} of {total} messages in the inbox.', { found: r.found, total: r.total })}</p>{r.examples.length > 0 && <ul>{r.examples.map((x, i) => <li key={i} dir="auto">{x}</li>)}</ul>}</div>;
 }
 
@@ -363,9 +373,15 @@ function General() {
       <Field label={t('Language')} hint={t('Drafts are written in the language of the message, whatever you choose here.')}><LanguageSelect /></Field>
       <Field label={t('Undo sending')}><select value={s.undoSeconds} onChange={(e) => void save({ undoSeconds: Number(e.target.value) })}>{[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? t('For {n} seconds', { n }) : t('Off')}</option>)}</select></Field>
       <Field label={t('Fetch mail')} hint={t('Applies to newly added accounts; older messages stay on the server.')}><select value={s.syncDays} onChange={(e) => void save({ syncDays: Number(e.target.value) })}>{[[30, t('Last month')], [90, t('Last 3 months')], [365, t('Last year')], [1095, t('Last 3 years')], [36500, t('All')]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+      <Check label={t('Divide the inbox into Focused and Other')} hint={t('Newsletters and automatic messages are shown under “Other”. For each sender you can change that in the menu of a message.')} checked={s.focusedInbox} onChange={(focusedInbox) => void save({ focusedInbox })} />
       <Check label={t('Always load external images')} hint={t('Senders can tell from this when you open a message.')} checked={s.loadRemoteImages} onChange={(loadRemoteImages) => void save({ loadRemoteImages })} />
       {permission === 'granted' ? <p className="soft">{t('Notifications are on.')}</p> : permission === 'denied' ? <p className="soft">{t('Notifications are blocked by the system or the browser.')}</p> : <Button onClick={() => void Notification.requestPermission().then(setPermission)}>{t('Turn on notifications')}</Button>}
       </div>
+      <section><h2>{t('Notifications')}</h2><div className="group">
+        <Field label={t('New messages')}><select value={s.notifyMail} onChange={(e) => void save({ notifyMail: e.target.value as Settings['notifyMail'] })}><option value="all">{t('All')}</option><option value="focused">{t('Only important ones')}</option><option value="none">{t('Off')}</option></select></Field>
+        <Field label={t('Quiet from')} hint={t('No notifications about new messages during this time. Reminders of events still come.')}><Saved type="time" value={s.quietFrom} onSave={(quietFrom) => void save({ quietFrom })} /></Field>
+        <Field label={t('Quiet until')}><Saved type="time" value={s.quietUntil} onSave={(quietUntil) => void save({ quietUntil })} /></Field>
+      </div></section>
       <Updates />
       <section><h2>{t('Keyboard shortcuts')}</h2><dl className="keys group">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{(/^\S+\+\S+$/.test(k) ? k.split('+') : [k]).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl></section>
     </>

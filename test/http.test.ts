@@ -70,7 +70,7 @@ test('the language setting changes what the server says', async () => {
 });
 
 test('vCard round trip, also old Outlook exports', () => {
-  const c = { id: 1, accountId: null, name: 'Jörg Weiß', email: 'j@w.de', phone: '+49 30 1', company: 'Weiß; Sons', jobTitle: 'Boss', address: 'Way 1, Köln', notes: 'a\nb' };
+  const c = { id: 1, accountId: null, name: 'Jörg Weiß', email: 'j@w.de', phone: '+49 30 1', company: 'Weiß; Sons', jobTitle: 'Boss', address: 'Way 1, Köln', notes: 'a\nb', birthday: '' };
   const { id: _i, accountId: _a, ...plain } = c;
   assert.deepEqual(parseVcards(toVcard(c)), [plain]);
   const old = 'BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Wei=C3=9F;J=C3=B6rg\r\nEMAIL;PREF;INTERNET:j@w.de\r\nEND:VCARD\r\n';
