@@ -1,4 +1,4 @@
-import { CalendarDays, Check as Tick, CheckSquare, Clock, Hourglass, Lightbulb, Mail, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
+import { CalendarDays, Check as Tick, CheckSquare, Clock, Hourglass, Lightbulb, Mail, MessageCircleQuestion, PenLine, RefreshCw, Sparkles, Sun } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
 import { locale, t } from '../../shared/i18n.ts';
 import type { Brief, FollowUp, MessageFull, MessageSummary, Task, Today } from '../../shared/types.ts';
@@ -43,6 +43,7 @@ export default function TodayPage() {
   return (
     <main className="page today">
       <header className="today-head"><h1>{new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
+        {boot.settings.aiEnabled && <span className="only-small"><Button icon={<MessageCircleQuestion size={15} />} onClick={() => go('ask')}>{t('Ask')}</Button></span>}
         {boot.settings.aiEnabled && !nothing && <Button icon={data.brief ? <RefreshCw size={15} /> : <Sparkles size={15} />} disabled={writing} onClick={() => void brief()}>{writing ? t('Writing …') : data.brief ? t('Summarize again') : t('Summarize the day')}</Button>}</header>
       {data.brief && <div className="brief"><Sparkles size={17} /><div><Answer text={data.brief.text} refs={data.brief.refs} onOpen={open} /><small className="soft">{t('Written by the AI, {time}', { time: time(data.brief.createdAt) })}</small></div></div>}
       {nothing && <Empty icon={<Sun size={30} strokeWidth={1.4} />} title={t('Nothing urgent today')} />}

@@ -63,14 +63,14 @@ export function MessageView({ m, open, single, onToggle }: { m: MessageFull; ope
     const viewable = /^(image\/(png|jpeg|gif|webp|bmp)|application\/pdf)$/i.test(a.contentType);
     return <li key={a.id}><Paperclip size={14} /><a href={`/api/attachments/${a.id}${viewable ? '?inline' : ''}`} {...(viewable ? { target: '_blank', rel: 'noreferrer' } : { download: a.filename })}>{a.filename || t('Attachment')}</a><span className="soft">{size(a.size)}</span>{viewable && <a className="save" href={`/api/attachments/${a.id}`} download={a.filename}>{t('Save')}</a>}</li>;
   })}</ul>;
-  if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><b>{nameOf(m.from)}</b><span>{m.snippet}</span><time>{when(m.date)}</time></button>;
+  if (!open) return <button type="button" id={`t${m.id}`} className="message closed" onClick={onToggle}><Avatar {...m.from} /><b>{nameOf(m.from)}</b><span dir="auto">{m.snippet}</span><time>{when(m.date)}</time></button>;
   const people = (list: MessageFull['to']) => list.map((a) => (a.name && a.name !== a.address ? `${a.name} <${a.address}>` : a.address)).join(', ');
   return (
     <section className="message" id={`t${m.id}`}>
       <header>
         <Avatar {...m.from} />
         <div className="message-who">
-          <div><b>{nameOf(m.from)}</b>{m.from.name && <span className="soft"> {m.from.address}</span>}</div>
+          <div><b>{nameOf(m.from)}</b>{m.from.name && <> <span className="soft" title={m.from.address}>{m.from.address}</span></>}</div>
           <button type="button" className="to" aria-expanded={details} onClick={() => setDetails(!details)}>{t('to {names}', { names: m.to.map(nameOf).join(', ') || t('unknown') })}{m.cc.length > 0 && `, Cc ${m.cc.map(nameOf).join(', ')}`} {details ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{m.unsubscribe && !m.warnings.length && <Unsubscribe m={m} />}
           {details && <dl><dt>{t('From')}</dt><dd>{people([m.from])}</dd><dt>{t('To')}</dt><dd>{people(m.to)}</dd>{m.cc.length > 0 && <><dt>Cc</dt><dd>{people(m.cc)}</dd></>}{m.replyTo.length > 0 && <><dt>{t('Reply to')}</dt><dd>{people(m.replyTo)}</dd></>}<dt>{t('Folders')}</dt><dd>{m.folderName}</dd></dl>}
         </div>
@@ -172,7 +172,8 @@ function DraftDock({ m, ai }: { m: MessageFull; ai: AiInfo | null }) {
   const [wish, setWish] = useState('');
   // An answer to a suspicious mail is not put forward.
   const wary = m.warnings.length > 0;
-  const [open, setOpen] = useState(!wary);
+  // In a small window the message comes first; the draft is one tap away.
+  const [open, setOpen] = useState(!wary && !matchMedia('(max-width: 760px)').matches);
   const [toAll, setToAll] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null), dirty = useRef(false);
   const stamp = ai?.updatedAt;

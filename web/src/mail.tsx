@@ -8,7 +8,7 @@ import { answer, api, dayGroup, emptyMail, folderTree, idsOf, nameOf, refresh, u
 import { useApp } from './app.tsx';
 import { Overview } from './overview.tsx';
 import { Reader } from './reader.tsx';
-import { Avatar, Button, Dialog, Empty, IconButton, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Dialog, Empty, IconButton, Marked, Menu, useUi } from './ui.tsx';
 
 export type Action = { type: 'read' | 'unread' | 'flag' | 'unflag' | 'archive' | 'junk' | 'delete' | 'unsnooze' } | { type: 'move'; folderId: number } | { type: 'snooze'; until: number } | { type: 'category' | 'uncategory'; categoryId: number };
 type Place = { view: 'inbox' | 'ai' | 'flagged' | 'snoozed' } | { folderId: number } | { categoryId: number } | { local: 'drafts' | 'outbox' };
@@ -50,6 +50,8 @@ export function MailPage() {
     return `/messages?${p}`;
   }, [place, search, filter, limit]);
   const { data, isPending, error } = useGet<MessageSummary[]>('list', path);
+  // Only free words are marked; from:smith and the like already say where they fit.
+  const words = useMemo(() => search.replace(/[\p{L}]+:("[^"]*"|\S*)/gu, ' '), [search]);
   const rows = useMemo(() => (isLocal ? [] : data ?? []), [data, isLocal]);
 
   const choose = (p: Place) => { setPlace(p); setQuery(''); setSearch(''); setFilter(''); setLimit(PAGE); setMarked(new Set()); setOpen(null); setDrawer(false); listRef.current?.scrollTo(0, 0); };
@@ -108,7 +110,7 @@ export function MailPage() {
   let group = '';
   return (
     <main className={`mail${open ? ' reading' : ''}`} style={{ '--list': `${width}px` } as CSSProperties}>
-      <FolderPane place={place} onChoose={choose} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
+      <FolderPane place={search ? null : place} onChoose={choose} open={drawer} onClose={() => setDrawer(false)} onDropMail={(folder, ids) => void act(rows.filter((r) => ids.includes(r.id)), { type: 'move', folderId: folder.id }, t('Moved to “{folder}”', { folder: folder.name }))} />
       <section className="list-pane" aria-label={t('Messages')}>
         {marked.size > 1 ? (
           <div className="list-head marked">
@@ -119,7 +121,7 @@ export function MailPage() {
         ) : (
           <div className="list-head">
             <span className="only-drawer"><IconButton label={t('Folders')} onClick={() => setDrawer(true)}><PanelLeft size={18} /></IconButton></span>
-            <h1>{search ? t('Search results') : title}</h1>
+            <h1>{search ? t('Search results') : title}</h1>{search && <IconButton label={t('Close')} onClick={() => { setQuery(''); setSearch(''); }}><X size={17} /></IconButton>}
             {!isLocal && (
               <select aria-label={t('Filter')} value={filter} onChange={(e) => { setFilter(e.target.value as Filter); setLimit(PAGE); }}>
                 <option value="">{t('All')}</option><option value="unread">{t('Unread')}</option><option value="flagged">{t('Flagged')}</option><option value="attachments">{t('With attachment')}</option><option value="ai">{t('Draft ready')}</option>
@@ -129,14 +131,14 @@ export function MailPage() {
         )}
         <div className="list" ref={listRef} role="listbox" aria-label={title} aria-multiselectable tabIndex={-1}>
           {isLocal && 'local' in place ? <LocalList kind={place.local} /> : error ? <Empty icon={<AlertTriangle size={26} />} title={t('Loading failed')}><p>{error.message}</p></Empty>
-            : !rows.length ? !isPending && <Empty icon={<Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
+            : !rows.length ? !isPending && <Empty icon={search ? <Search size={28} strokeWidth={1.5} /> : <Inbox size={28} strokeWidth={1.5} />} title={search ? t('Nothing found') : filter ? t('Nothing matches this filter') : t('Nothing to do here')}>{search && <ServerSearch key={search} q={search} />}</Empty>
               : rows.map((r) => {
                 const g = dayGroup(r.date), head = g !== group && <div className="day" role="presentation">{g}</div>;
                 group = g;
                 return (
                   <div key={r.id} role="presentation">
                     {head}
-                    <Row r={r} on={r.id === open} marked={marked.has(r.id)} act={act}
+                    <Row r={r} words={words} on={r.id === open} marked={marked.has(r.id)} act={act}
                       onOpen={(e) => {
                         if (e.ctrlKey || e.metaKey) setMarked((s) => { const n = new Set(s.size ? s : open ? [open] : []); if (!n.delete(r.id)) n.add(r.id); return n; });
                         else if (e.shiftKey && open) { const a = rows.findIndex((x) => x.id === open), b = rows.indexOf(r); setMarked(new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id))); } else openRow(r);
@@ -194,7 +196,7 @@ function Splitter({ width, onChange }: { width: number; onChange: (n: number) =>
   );
 }
 
-function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Place; onChoose: (p: Place) => void; open: boolean; onClose: () => void; onDropMail: (f: Folder, ids: number[]) => void }) {
+function FolderPane({ place, onChoose, open, onClose, onDropMail }: { place: Place | null; onChoose: (p: Place) => void; open: boolean; onClose: () => void; onDropMail: (f: Folder, ids: number[]) => void }) {
   const { boot, compose } = useApp();
   const ui = useUi();
   const [edit, setEdit] = useState<{ accountId: number; folder: Folder | null; name: string } | null>(null);
@@ -291,7 +293,7 @@ function RowActions({ rows, act }: { rows: MessageSummary[]; act: (rows: Message
   );
 }
 
-function Row({ r, on, marked, onOpen, onDrag, act }: { r: MessageSummary; on: boolean; marked: boolean; onOpen: (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void; onDrag: (e: DragEvent) => void; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void> }) {
+function Row({ r, words, on, marked, onOpen, onDrag, act }: { r: MessageSummary; words: string; on: boolean; marked: boolean; onOpen: (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void; onDrag: (e: DragEvent) => void; act: (rows: MessageSummary[], a: Action, done?: string) => Promise<void> }) {
   const { boot } = useApp();
   const sent = boot.folders.find((f) => f.id === r.folderId)?.role === 'sent';
   const who = sent ? t('To {names}', { names: r.to.map(nameOf).join(', ') }) : nameOf(r.from);
@@ -302,11 +304,11 @@ function Row({ r, on, marked, onOpen, onDrag, act }: { r: MessageSummary; on: bo
       onClick={onOpen} onKeyDown={(e: KeyEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(e); } }}>
       <Avatar name={sent ? r.to[0]?.name ?? '' : r.from.name} address={sent ? r.to[0]?.address ?? '' : r.from.address} />
       <div className="row-main">
-      <div className="row-1"><span className="who">{who}{r.threadCount > 1 && <i>{r.threadCount}</i>}</span>
+      <div className="row-1"><span className="who"><Marked text={who} words={words} />{r.threadCount > 1 && <i>{r.threadCount}</i>}</span>
         {r.importance === 'high' && <AlertTriangle size={13} className="high" aria-label={t('Important')} />}{r.hasAttachments && <Paperclip size={13} aria-label={t('With attachment')} />}{r.flagged && <Flag size={13} className="flagged" aria-label={t('Flagged')} />}
         <time>{r.snoozedUntil ? t('until {when}', { when: when(r.snoozedUntil) }) : when(r.date)}</time></div>
-      <div className="row-2" dir="auto">{r.subject || t('(No subject)')}</div>
-      <div className="row-3" dir="auto">{r.ai?.summary || r.snippet}</div>
+      <div className="row-2" dir="auto"><Marked text={r.subject || t('(No subject)')} words={words} /></div>
+      <div className="row-3" dir="auto"><Marked text={r.ai?.summary || r.snippet} words={words} /></div>
       {(status === 'ready' || status === 'queued' || status === 'triaging' || status === 'drafting' || categories.length > 0) && (
         <div className="row-4">
           {status === 'ready' && <span className="chip mark">{t('Draft ready')}</span>}

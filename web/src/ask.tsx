@@ -11,9 +11,10 @@ const EXAMPLES = [msg('Which messages are still waiting for a reply from me?'), 
 /** Text of an answer; [M12] becomes a link to the mail. */
 export function Cited({ text, refs, onOpen }: { text: string; refs: MailRef[]; onOpen: (id: number) => void }) {
   const known = new Map(refs.map((r, i) => [r.id, { r, n: i + 1 }]));
-  return <>{text.split(/(\[M\d+\])/).map((part, i) => {
-    const hit = known.get(Number(/^\[M(\d+)\]$/.exec(part)?.[1]));
-    return hit ? <button key={i} type="button" className="cite" disabled={hit.r.gone} title={`${hit.r.from}: ${hit.r.subject}`} aria-label={t('Message {n}: {subject}', { n: hit.n, subject: hit.r.subject })} onClick={() => onOpen(hit.r.id)}>{hit.n}</button> : part;
+  return <>{text.split(/(\[M\d+\][.,;:!?)]*)/).map((part, i) => {
+    const hit = known.get(Number(/^\[M(\d+)\]/.exec(part)?.[1]));
+    // Punctuation after a number stays on its line.
+    return hit ? <span key={i} className="keep"><button type="button" className="cite" disabled={hit.r.gone} title={`${hit.r.from}: ${hit.r.subject}`} aria-label={t('Message {n}: {subject}', { n: hit.n, subject: hit.r.subject })} onClick={() => onOpen(hit.r.id)}>{hit.n}</button>{part.slice(part.indexOf(']') + 1)}</span> : part;
   })}</>;
 }
 

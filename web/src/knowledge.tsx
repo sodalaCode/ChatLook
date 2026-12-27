@@ -4,7 +4,7 @@ import { t } from '../../shared/i18n.ts';
 import type { AiSource, KnowledgeDoc } from '../../shared/types.ts';
 import { api, readBase64, refresh, size, useGet } from './api.ts';
 import { useApp } from './app.tsx';
-import { Button, IconButton, Kind, useUi } from './ui.tsx';
+import { Button, IconButton, Kind, Marked, useUi } from './ui.tsx';
 
 const TYPES = '.txt,.md,.markdown,.csv,.tsv,.json,.html,.htm,.pdf,.docx,.pptx,.xlsx,.eml,.xml,.yaml,.yml,.log';
 
@@ -41,11 +41,4 @@ export default function KnowledgePage() {
       <section className="group more-sources"><i><Library size={20} /></i><div><h2>{t('More sources')}</h2><p className="soft">{t('Online sources such as Notion, Google Drive or a company wiki can be connected as MCP servers, with Claude also through the connectors of your account.')}</p></div><Button onClick={() => go('settings', 'ai')}>{t('Connect sources')}</Button></section>
     </main>
   );
-}
-
-/** Shows why a passage was found. */
-function Marked({ text, words }: { text: string; words: string }) {
-  const list = (words.match(/[\p{L}\p{N}]{3,}/gu) ?? []);
-  if (!list.length) return text;
-  return text.split(new RegExp(`(${list.join('|')})`, 'giu')).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
 }

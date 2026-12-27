@@ -102,3 +102,10 @@ export function Menu({ label, icon, children, text }: { label: string; icon: Rea
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return <div className="empty">{icon}<h3>{title}</h3>{children}</div>;
 }
+
+/** Shows why a passage or a message was found. */
+export function Marked({ text, words }: { text: string; words: string }) {
+  const list = (words.match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+  if (!list.length) return text;
+  return text.split(new RegExp(`(${list.join('|')})`, 'giu')).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
+}
