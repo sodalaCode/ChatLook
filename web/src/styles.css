@@ -722,3 +722,4 @@ dl.keys { margin: 0; } .settings dl.keys { border-radius: 16px; background: var(
 @media (max-height: 600px) { .dock { margin: 0 8px 8px; } .dock.slim { flex-wrap: nowrap; padding-block: 5px; } .dock.slim:not(:has(.short)) > span:not(.pulse) { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dock.slim:has(.short) { flex-wrap: wrap; } .dock.slim > .icon-btn { order: 3; } .dock.slim > .btn { padding-inline: 10px; } .dock:not(.slim) > header { padding-block: 6px 2px; } .dock footer { padding-block: 4px 8px; } }
 @media (max-height: 600px) { @container (max-width: 480px) { .dock.slim:not(:has(.short)) { flex-wrap: wrap; gap: 4px 8px; } .dock.slim:not(:has(.short)):has(> .icon-btn) > span:not(.pulse) { flex-basis: calc(100% - 60px); } .dock.slim > .icon-btn { order: 1; } } }
 .server { align-items: end; }
+.tasks-page > .empty { flex: none; height: auto; min-height: 0; padding-block: 72px 48px; }
