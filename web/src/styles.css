@@ -711,3 +711,10 @@ dl.keys { margin: 0; } .settings dl.keys { border-radius: 16px; background: var(
 .app:has(> .compose.folded) > .compose:not(.folded) { bottom: 60px; } .app:has(> .compose.folded) > .compose:not(.folded, .large) { height: min(700px, calc(100vh - var(--bar) - 68px)); } .app:has(> .compose.folded) > .compose-desk { padding-block-end: 60px; }
 @media (max-width: 760px) { .app:has(> .compose.folded) > .compose:not(.folded) { bottom: 0; height: auto; } .app:has(> .compose:not(.folded)) > .compose.folded { visibility: hidden; } .app:has(> .compose.folded) > :is(.page, .mail) { padding-bottom: 47px; } }
 :root:has(.compose.folded) .toasts { margin-bottom: 48px; } @media (max-width: 760px) { .app:has(> .compose.folded ~ .compose.folded) > :is(.page, .mail) { padding-bottom: 94px; } :root:has(.compose.folded ~ .compose.folded) .toasts { margin-bottom: 142px; } }
+/* The column scrolls up to its edge. With the long form the greeting steps back. */
+.welcome-form { width: 100%; margin-inline: 0; padding-inline: max(16px, calc((100% - 388px) / 2)); scrollbar-width: thin; } .welcome-form > .wizard { max-width: 100%; }
+.welcome-form:has(.wizard .segments) { gap: 14px; } .welcome-form:has(.wizard .segments) > p, .welcome-form:has(.wizard .segments) > img { display: none; } .welcome-form:has(.wizard .segments) h1 { font-size: 26px; }
+.server { grid-template-columns: minmax(0, 1fr) 68px 116px; } .server input[type=number] { appearance: textfield; padding-inline: 10px; } .server input::-webkit-inner-spin-button { display: none; } .welcome-form:has(.wizard .segments) { padding-inline: max(16px, calc((100% - 460px) / 2)); }
+@media (max-width: 480px) { .server { grid-template-columns: minmax(0, 1fr) 68px; } } @media (min-width: 481px) { .server > :last-child { grid-column: auto; } }
+.dialog .wizard > .buttons:last-child { position: sticky; bottom: -24px; margin: 0 -24px -24px; padding: 12px 24px 18px; background: var(--raised); border-top: 1px solid var(--line); }
+@media (max-width: 760px) { .dialog .wizard > .buttons:last-child { margin-inline: -20px; padding-inline: 20px; } }
