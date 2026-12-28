@@ -17,7 +17,10 @@ export const refresh = (...keys: string[]) => { for (const k of keys) void queri
 /** Loads the chosen language along with the data, so that nothing is ever drawn in the wrong one. */
 export const useBoot = () => useQuery({
   queryKey: ['boot', '/bootstrap'],
-  queryFn: async () => { const boot = await api<Bootstrap>('GET', '/bootstrap'); await setLanguage(boot.language, [boot.locale]); return boot; },
+  queryFn: async () => { const boot = await api<Bootstrap>('GET', '/bootstrap'); await setLanguage(boot.language, [boot.locale]);
+    // Servers call this one folder INBOX in every language; the others have the names given to them there.
+    for (const f of boot.folders) if (f.role === 'inbox') f.name = t('Inbox');
+    return boot; },
 }).data;
 
 const AFFECTED: Record<ServerEvent['type'], string[]> = {
