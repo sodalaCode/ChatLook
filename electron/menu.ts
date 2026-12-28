@@ -75,6 +75,8 @@ export function buildAppMenu(actions: MenuActions): Menu {
         { role: 'resetZoom', label: t('Actual Size') },
         { role: 'zoomIn', label: t('Zoom In') },
         { role: 'zoomOut', label: t('Zoom Out') },
+        // The same from the number pad, and from keyboards on which the plus sign needs the Shift key.
+        ...([['zoomIn', '='], ['zoomIn', 'numadd'], ['zoomOut', 'numsub'], ['resetZoom', 'num0']] as const).map(([role, key]) => ({ role, accelerator: `CommandOrControl+${key}`, visible: false })),
         { type: 'separator' },
         { role: 'togglefullscreen', label: t('Toggle Full Screen') },
         { role: 'toggleDevTools', label: t('Toggle Developer Tools') },

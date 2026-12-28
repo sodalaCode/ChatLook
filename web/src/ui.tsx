@@ -80,6 +80,14 @@ function Ask({ text, yes, danger, answer }: Question) {
   );
 }
 
+const mac = /Mac/.test(navigator.platform);
+/** The keys of a shortcut one by one, with the signs that are on them on a Mac. */
+export const keysOf = (text: string): string[] => {
+  const own = mac ? text.replace(/^(Ctrl|Strg)\+/, '⌘+').replace(/^⌘\+(Shift|Umschalt|Mayús|Maj|Maiusc)\+/, '⌘+⇧+') : text;
+  return /^\S+\+\S+$/.test(own) ? own.split('+') : [mac ? own.replaceAll('+', '') : own];
+};
+export const keyText = (text: string) => keysOf(text).join(mac ? '' : '+');
+
 export function Dialog({ title, face, onClose, children, footer, wide }: { title: string; face?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; d.showModal();

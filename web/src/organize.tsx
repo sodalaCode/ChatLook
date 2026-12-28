@@ -8,7 +8,7 @@ import { alone, useApp } from './app.tsx';
 import { languageOf } from './lang.ts';
 import type { Action } from './mail.tsx';
 import { askAbout, note } from './notes.tsx';
-import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState } from './ui.tsx';
+import { Avatar, Button, Check, Dialog, Field, MenuRest, useUi, type UiState, keyText } from './ui.tsx';
 
 const Unsubscribe = lazy(() => import('./reader.tsx').then((x) => ({ default: x.Unsubscribe })));
 type Act = (rows: MessageSummary[], a: Action, done?: string) => Promise<void>;
@@ -69,7 +69,7 @@ export function StepItems({ rows, act, close }: { rows: MessageSummary[]; act: A
   const { boot } = useApp();
   const run = useSteps(act);
   if (!boot.quickSteps.length) return null;
-  return <>{boot.quickSteps.map((s, i) => <button key={s.id} type="button" title={i < 9 ? t('Ctrl+Shift+{n}', { n: i + 1 }) : undefined} onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
+  return <>{boot.quickSteps.map((s, i) => <button key={s.id} type="button" title={i < 9 ? keyText(t('Ctrl+Shift+{n}', { n: i + 1 })) : undefined} onClick={() => { close(); void run(s, rows); }}><Zap size={15} /><bdi>{s.name}</bdi></button>)}<hr /></>;
 }
 
 /** Everything about a single message that is needed now and then. */

@@ -1,16 +1,18 @@
-import { BookOpen, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, SlidersHorizontal, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
+import { BookOpen, Keyboard, CalendarDays, CalendarPlus, CheckSquare, Cog, Columns2, Mail, MessageCircleQuestion, Moon, Paperclip, PenLine, RefreshCw, Rows3, Search, SlidersHorizontal, Sparkles, Sun, SunMoon, Sunrise, UserPlus, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, MessageSummary, Settings } from '../../shared/types.ts';
 import { api, emptyMail, nameOf, refresh, useGet, when, mainAccount } from './api.ts';
 import { useApp } from './app.tsx';
 import { SearchForm, useWish } from './organize.tsx';
-import { IconButton, Avatar, useUi } from './ui.tsx';
+import { IconButton, Avatar, Dialog, keysOf, useUi } from './ui.tsx';
 
-interface Item { id: string; group: string; icon: ReactNode; title: string; note?: string; side?: string; run: () => void }
+interface Item { id: string; group: string; icon: ReactNode; title: string; note?: string; side?: string; keys?: string; run: () => void }
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 /** Every word typed begins a word of the text. */
 const fits = (text: string, query: string) => { const words = plain(text).split(/[^\p{L}\p{N}]+/u); return plain(query).split(/\s+/).filter(Boolean).every((q) => words.some((w) => w.startsWith(q))); };
+
+export const Keys = () => <dl className="keys">{[[t('Ctrl+N'), t('New message')], [t('Ctrl+R'), t('Reply')], [t('Ctrl+Shift+R'), t('Reply all')], [t('Ctrl+Shift+F'), t('Forward')], [t('Ctrl+Enter'), t('Send')], [t('Ctrl+K or /'), t('Search')], [t('Ctrl+F'), t('Find in this message')], ['↑ ↓', t('Previous or next message')], ['E', t('Archive')], [t('Del'), t('Delete')], [t('Ctrl+Shift+1 to 9'), t('Quick steps')], ['M', t('Flag')], ['U', t('Mark as unread')]].map(([k, l]) => <div key={k}><dt>{keysOf(k).map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{l}</dd></div>)}</dl>;
 
 /** Search in the title bar: finds messages, people and everything ChatLook can do. */
 export function Find({ onMail }: { onMail: boolean }) {
@@ -19,7 +21,7 @@ export function Find({ onMail }: { onMail: boolean }) {
   const wish = useWish();
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0), [form, setForm] = useState(false);
+  const [active, setActive] = useState(0), [form, setForm] = useState(false), [keys, setKeys] = useState(false);
   const [asked, setAsked] = useState('');
   const q = query.trim();
   useEffect(() => { const timer = setTimeout(() => setAsked(q), 160); return () => clearTimeout(timer); }, [q]);
@@ -29,6 +31,7 @@ export function Find({ onMail }: { onMail: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
+      if (e.key === '?' && !mod && !e.altKey) { e.preventDefault(); return setKeys(true); }
       if (mod ? !['f', 'k'].includes(e.key.toLowerCase()) || e.shiftKey || e.altKey : e.key !== '/' || e.altKey) return;
       // With a message open, Ctrl+F looks in there.
       if (e.key.toLowerCase() === 'f' && document.querySelector('article.reader') && !document.querySelector('.compose-desk')) return;
@@ -44,9 +47,9 @@ export function Find({ onMail }: { onMail: boolean }) {
 
   const commands = useMemo<Item[]>(() => {
     const account = boot.accounts.length ? mainAccount(boot) : undefined, save = async (patch: Partial<Settings>) => { await ui.attempt(api('PATCH', '/settings', patch)); refresh('boot'); }, theme = (value: Settings['theme']) => save({ theme: value });
-    const make = (id: string, icon: ReactNode, title: string, run: () => void): Item => ({ id, group: '', icon, title, run });
+    const make = (id: string, icon: ReactNode, title: string, run: () => void, keys?: string): Item => ({ id, group: '', icon, title, run, keys });
     return [
-      ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)))] : []),
+      ...(account ? [make('new', <PenLine size={17} />, t('New message'), () => compose(emptyMail(account.id, account.signature)), t('Ctrl+N'))] : []),
       make('event', <CalendarPlus size={17} />, t('New event'), () => go('calendar', 'new')),
       make('contact', <UserPlus size={17} />, t('New contact'), () => go('contacts', 'new')),
       make('form', <SlidersHorizontal size={17} />, t('Search with a form'), () => setForm(true)),
@@ -60,6 +63,7 @@ export function Find({ onMail }: { onMail: boolean }) {
       make('files', <Paperclip size={17} />, t('Files from messages'), () => go('knowledge', 'files')),
       make('knowledge', <BookOpen size={17} />, t('Knowledge'), () => go('knowledge')),
       ...([['accounts', t('Accounts')], ['mail', t('Mail')], ['ai', t('AI')], ['rules', t('Rules')], ['templates', t('Templates')], ['categories', t('Categories')], ['look', t('Appearance')], ['general', t('General')]] as const).map(([k, l]) => make(`settings-${k}`, <Cog size={17} />, `${t('Settings')} › ${l}`, () => go('settings', k))),
+      make('keys', <Keyboard size={17} />, t('Keyboard shortcuts'), () => setKeys(true), '?'),
       make('light', <Sun size={17} />, `${t('Appearance')} › ${t('Light')}`, () => void theme('light')),
       make('dark', <Moon size={17} />, `${t('Appearance')} › ${t('Dark')}`, () => void theme('dark')),
       make('system', <SunMoon size={17} />, `${t('Appearance')} › ${t('Same as the system')}`, () => void theme('system')),
@@ -102,8 +106,9 @@ export function Find({ onMail }: { onMail: boolean }) {
       {open && <div className="found" id="found" role="listbox" aria-label={t('Suggestions')}>{items.map((item, i) => (
         <div key={item.id} role="presentation">{item.group && item.group !== items[i - 1]?.group && <h3 role="presentation">{item.group}</h3>}
           <button type="button" id={`found-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onPointerMove={() => { if (i !== at) setActive(i); }} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(item)}>
-            <i>{item.icon}</i><span><b dir="auto">{item.title}</b>{item.note && <small dir="auto">{item.note}</small>}</span>{item.side && <em>{item.side}</em>}</button></div>))}</div>}
+            <i>{item.icon}</i><span><b dir="auto">{item.title}</b>{item.note && <small dir="auto">{item.note}</small>}</span>{item.side && <em>{item.side}</em>}{item.keys && <em className="keyed">{keysOf(item.keys).map((k) => <kbd key={k}>{k}</kbd>)}</em>}</button></div>))}</div>}
     </div>
+    {keys && <Dialog title={t('Keyboard shortcuts')} wide onClose={() => setKeys(false)}><Keys /></Dialog>}
     {form && <SearchForm onSearch={(text) => { setQuery(text); if (!onMail) go('mail'); }} onClose={() => setForm(false)} />}
   </>;
 }
