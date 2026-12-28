@@ -691,3 +691,4 @@ a.btn { text-decoration: none; }
 .compose .files li:has(> .save:only-child) { padding-inline: 12px; }
 .dialog > header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; } [dir=rtl] .dialog > header h2 { text-align: right; } .dialog > header > .avatar { width: 42px; height: 42px; margin-inline-end: 14px; font-size: 17px; }
 .titled > input[type=color] { width: 34px; height: 34px; }
+@media print { html, body, #root, .app { background: #fff !important; min-height: 0; } }
