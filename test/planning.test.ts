@@ -67,6 +67,8 @@ test('subscribed calendars: shown, read-only, not counted as busy, read again', 
     assert.deepEqual([list.filter((e) => e.title === 'Trip').length, list.filter((e) => e.title === 'Break').length, list[0]!.reminderMinutes], [1, 5, null]);
     await assert.rejects(t.api('PUT', `/calendar/${list[0]!.eventId}`, { event: event(), scope: 'series', occurrenceStart: null }), /only be read/);
     await assert.rejects(t.api('POST', `/calendar/${list[0]!.eventId}/delete`, { scope: 'series', occurrenceStart: null }), /only be read/);
+    // On some days of the week an event of the demo is in the way.
+    for (const e of (await t.api<CalendarOccurrence[]>('GET', range)).filter((x) => x.eventId && x.calendarId !== cal.id && !x.recurring)) await t.api('POST', `/calendar/${e.eventId}/delete`, { scope: 'series', occurrenceStart: null }).catch(() => {});
     const { people } = await t.api('POST', '/calendar/availability', { accountId: null, addresses: [], start: list[0]!.start, minutes: 30, tz: 'UTC', eventId: null });
     assert.equal(people[0].busy, false);
     assert.doesNotMatch(await (await t.raw('GET', '/api/calendar.ics')).text(), /SUMMARY:Trip/);

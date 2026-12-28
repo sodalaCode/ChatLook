@@ -234,8 +234,8 @@ function CalendarDialog({ value, onClose }: { value: Partial<Calendar>; onClose:
       {!value.id && <div className="segments"><button type="button" aria-pressed={!feed} onClick={() => setKind('own')}>{t('Own calendar')}</button><button type="button" aria-pressed={feed} onClick={() => setKind('feed')}>{t('Subscribe')}</button></div>}
       {value.error && <p className="notice"><TriangleAlert size={16} /><span>{value.error}</span></p>}
       {feed && <Field label={t('Address of the calendar')}><input type="url" dir="ltr" value={url} readOnly={!!value.id} autoFocus={!value.id} placeholder="https://…/calendar.ics" onChange={(e) => setUrl(e.target.value)} /></Field>}
-      <Field label={fresh ? t('Name (optional)') : t('Name')}><input value={name} autoFocus={!feed} onChange={(e) => setName(e.target.value)} /></Field>
-      <Field label={t('Color')}><input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></Field>
+      <div className="titled"><input type="color" aria-label={t('Color')} title={t('Color')} value={color} onChange={(e) => setColor(e.target.value)} />
+        <input className="headline" value={name} autoFocus={!feed && !name} placeholder={fresh ? t('Name (optional)') : t('Name')} aria-label={t('Name')} dir="auto" onChange={(e) => setName(e.target.value)} /></div>
       <p className="soft">{feed ? t('ChatLook reads this calendar every few hours. It can only be read, and its events do not count as busy.') : t('This calendar is only on this computer. Calendars of your accounts appear by themselves.')}</p>
     </Dialog>
   );
