@@ -1,5 +1,5 @@
 import { EditorContent, useEditor } from '@tiptap/react';
-import { ALargeSmall, AppWindow, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, Minimize2, Monitor, MoreHorizontal, Paperclip, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
+import { ALargeSmall, AppWindow, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, Minimize2, Minus, Monitor, MoreHorizontal, Paperclip, PenLine, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, LocalDraft, MessageFull } from '../../shared/types.ts';
@@ -40,7 +40,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   const [p, setP] = useState(state.payload);
   const [copies, setCopies] = useState(state.payload.cc.length + state.payload.bcc.length > 0);
   const [large, setLarge] = useState(() => own || startsLarge(state.payload));
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(false), [folded, setFolded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
   const [over, setOver] = useState<'files' | 'pictures' | null>(null);
@@ -56,6 +56,9 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   const searched = useRef(query);
   useEffect(() => { if (!own && (wanted || query !== searched.current)) setLarge(false); }, [own, wanted, query]);
   useEffect(() => { if (own) return; const small = () => { if (Date.now() - state.key > 500) setLarge(false); /* else the change that led here */ }; addEventListener('hashchange', small); return () => removeEventListener('hashchange', small); }, [own, state.key]);
+  /** Only the title stays in view, so that one can look something up behind the window. */
+  const fold = () => { setLarge(false); setFolded(true); requestAnimationFrame(() => sheet.current?.querySelector<HTMLElement>('.unfold')?.focus()); };
+  const unfold = () => { setFolded(false); requestAnimationFrame(() => editor?.commands.focus()); };
   const resize = () => { localStorage.setItem(sizeKey(p), large ? 'small' : 'large'); setLarge(!large); };
   /** Nothing has been written yet: the draft is only there because the message moved into this window. */
   const blank = useRef(own && location.hash.endsWith('&blank'));
@@ -81,6 +84,8 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
     textDirection: 'auto', editorProps: { attributes: { 'aria-label': t('Message'), class: 'prose' },
       // A copied picture goes into the text. Office programs add one to copied text as well; there the text counts.
       handleKeyDown: (_view, e) => mention.current(e),
+      // The editor would select the whole paragraph, and the next letter would replace it.
+      handleDOMEvents: { keydown: (_view, e) => { if (e.key !== 'Escape') return false; if (mention.current(e)) e.preventDefault(); return true; } },
       handlePaste: (_view, e) => { const list = [...e.clipboardData?.files ?? []]; if (!list.length || e.clipboardData!.getData('text/plain').trim()) return false; place.current(list); return true; } },
     onUpdate: ({ editor: e }) => change({ html: e.getHTML() }),
   });
@@ -191,11 +196,11 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   const pair = large && p.mode !== 'new' && source;
   return (<>
     {large && <div className="compose-desk">{pair && <aside className="original" aria-label={t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}><h2 className="subject" dir="auto">{source.subject || t('(No subject)')}</h2><MessageView m={source} open single onToggle={() => {}} /></aside>}</div>}
-    <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}`} ref={sheet} tabIndex={-1} role="dialog" aria-label={title}
+    <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}${folded ? ' folded' : ''}`} ref={sheet} tabIndex={-1} role="dialog" aria-label={title}
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver([...e.dataTransfer.items].every(isPicture) ? 'pictures' : 'files'); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
       onDropCapture={(e) => { setOver(null); const list = [...e.dataTransfer.files]; if (!list.length) return; e.preventDefault(); e.stopPropagation(); if ((e.target as Element).closest('.into')) { (e.target as Element).closest<HTMLElement>('.drop-hint')!.style.display = 'none'; place.current(list, editor?.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos); } else void attach(list); }}>
-      <header><h2>{title}</h2>{saved && <small role="status">{t('Saved')}</small>}<span className="push" />{!own && <><span className="not-small"><IconButton label={t('Open in a new window')} disabled={busy} onClick={() => void letGo()}><AppWindow size={16} /></IconButton><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={resize}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></>}</header>
+      <header>{folded ? <button type="button" className="unfold" title={t('Open')} onClick={unfold}><PenLine size={15} /><b dir="auto">{p.subject || title}</b></button> : <h2>{title}</h2>}{saved && <small role="status">{t('Saved')}</small>}<span className="push" />{!own && <><span className="not-small">{!folded && <IconButton label={t('Minimize')} onClick={fold}><Minus size={17} /></IconButton>}<IconButton label={t('Open in a new window')} disabled={busy} onClick={() => void letGo()}><AppWindow size={16} /></IconButton><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={() => { if (folded) unfold(); else resize(); }}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></>}</header>
       <div className="compose-fields">
         {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
           const [id, from] = e.target.value.split(' '), next = Number(id);

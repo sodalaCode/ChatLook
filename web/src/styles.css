@@ -692,3 +692,7 @@ a.btn { text-decoration: none; }
 .dialog > header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; } [dir=rtl] .dialog > header h2 { text-align: right; } .dialog > header > .avatar { width: 42px; height: 42px; margin-inline-end: 14px; font-size: 17px; }
 .titled > input[type=color] { width: 34px; height: 34px; }
 @media print { html, body, #root, .app { background: #fff !important; min-height: 0; } }
+.compose.folded { width: min(400px, calc(100vw - 36px)); height: auto; inset-block: auto 0; border-radius: 16px 16px 0 0; } .compose.folded > :not(header) { display: none; } .compose.folded > header { padding: 7px 8px 7px 6px; }
+.compose.folded .push { display: none; } .unfold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; text-align: start; } .unfold:hover { background: var(--fill); } .unfold svg { flex: none; color: var(--plum); } .unfold b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; } .compose.folded > header small { display: none; } .compose.folded .not-small { display: inline-flex; } .app:has(> .compose.folded) .dock { margin-bottom: 60px; }
+@media (max-width: 760px) { .compose.folded { inset-inline: 0; bottom: 61px; width: 100%; border-radius: 0; box-shadow: 0 -1px var(--line); } }
+.mini .shown.other { color: color-mix(in oklab, var(--soft) 72%, var(--ink)); }
