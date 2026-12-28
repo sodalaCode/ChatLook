@@ -122,16 +122,16 @@ test('CalDAV: a change that cannot be stored is undone; read-only calendars stay
 });
 
 test('Finding a time: attendees from the server, own events, working hours', async () => {
-  const a = device();
+  const a = device(), next = Math.ceil((Date.now() / 86_400_000 - 4) / 7) * 7 + 4 + 7, day = (n: number) => new Date((next + n) * 86_400_000).toISOString().slice(0, 10), MON = day(0), TUE = day(1); // a Monday to come: only times ahead are offered
   await a.sync();
-  await a.cal.create({ ...base, rrule: null, start: '2027-01-04T10:00', end: '2027-01-04T11:00', tz: 'UTC' }, null); // a Monday
-  dav.busy.set('anna@company.test', '20270104T080000Z/20270104T100000Z,20270104T120000Z/PT5H');
-  const q = { accountId: 1, addresses: ['anna@company.test', 'who@else.test'], start: at('2027-01-04T08:00Z'), minutes: 60, tz: 'UTC', eventId: null };
+  await a.cal.create({ ...base, rrule: null, start: `${MON}T10:00`, end: `${MON}T11:00`, tz: 'UTC' }, null);
+  dav.busy.set('anna@company.test', 'DT080000Z/DT100000Z,DT120000Z/PT5H'.replaceAll('D', MON.replaceAll('-', '')));
+  const q = { accountId: 1, addresses: ['anna@company.test', 'who@else.test'], start: at(`${MON}T08:00Z`), minutes: 60, tz: 'UTC', eventId: null };
   const r = await a.cal.availability(q);
   assert.deepEqual(r.people, [{ address: '', busy: false }, { address: 'anna@company.test', busy: true }, { address: 'who@else.test', busy: null }]);
-  assert.deepEqual(r.slots.slice(0, 4).map((s) => new Date(s.start).toISOString().slice(0, 16)), ['2027-01-04T11:00', '2027-01-04T17:00', '2027-01-05T08:00', '2027-01-05T11:00']);
+  assert.deepEqual(r.slots.slice(0, 4).map((s) => new Date(s.start).toISOString().slice(0, 16)), [`${MON}T11:00`, `${MON}T17:00`, `${TUE}T08:00`, `${TUE}T11:00`]);
   assert.ok(r.slots.every((s) => ![0, 6].includes(new Date(s.start).getUTCDay())));
-  assert.deepEqual((await a.cal.availability({ ...q, addresses: [], eventId: a.all()[0]!.eventId, start: at('2027-01-04T10:00Z') })).people, [{ address: '', busy: false }], 'the event itself does not count');
+  assert.deepEqual((await a.cal.availability({ ...q, addresses: [], eventId: a.cal.list(at(`${MON}T00:00Z`), at(`${TUE}T00:00Z`))[0]!.eventId, start: at(`${MON}T10:00Z`) })).people, [{ address: '', busy: false }], 'the event itself does not count');
 });
 
 test('CardDAV: contacts in both directions, unknown fields stay', async () => {
