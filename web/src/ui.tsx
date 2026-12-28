@@ -80,7 +80,7 @@ function Ask({ text, yes, danger, answer }: Question) {
   );
 }
 
-export function Dialog({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Dialog({ title, face, onClose, children, footer, wide }: { title: string; face?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; d.showModal();
     // The browser would take the button for closing, where a space ends everything. On a phone the keyboard stays away.
@@ -91,7 +91,7 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
   return (
     <dialog ref={ref} className={`dialog${wide ? ' wide' : ''}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => e.stopPropagation() /* shortcuts of the window behind stay out of it */}>
-      <header><h2>{title}</h2><IconButton label={t('Close')} onClick={onClose}><X size={18} /></IconButton></header>
+      <header>{face}<h2 dir="auto">{title}</h2><IconButton label={t('Close')} onClick={onClose}><X size={18} /></IconButton></header>
       <div className="dialog-body">{children}</div>
       {footer && <footer>{footer}</footer>}
     </dialog>
