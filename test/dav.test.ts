@@ -131,7 +131,7 @@ test('Finding a time: attendees from the server, own events, working hours', asy
   assert.deepEqual(r.people, [{ address: '', busy: false }, { address: 'anna@company.test', busy: true }, { address: 'who@else.test', busy: null }]);
   assert.deepEqual(r.slots.slice(0, 4).map((s) => new Date(s.start).toISOString().slice(0, 16)), [`${MON}T11:00`, `${MON}T17:00`, `${TUE}T08:00`, `${TUE}T11:00`]);
   assert.ok(r.slots.every((s) => ![0, 6].includes(new Date(s.start).getUTCDay())));
-  assert.deepEqual((await a.cal.availability({ ...q, addresses: [], eventId: a.all()[0]!.eventId, start: at(`${MON}T10:00Z`) })).people, [{ address: '', busy: false }], 'the event itself does not count');
+  assert.deepEqual((await a.cal.availability({ ...q, addresses: [], eventId: a.cal.list(at(`${MON}T00:00Z`), at(`${TUE}T00:00Z`))[0]!.eventId, start: at(`${MON}T10:00Z`) })).people, [{ address: '', busy: false }], 'the event itself does not count');
 });
 
 test('CardDAV: contacts in both directions, unknown fields stay', async () => {
