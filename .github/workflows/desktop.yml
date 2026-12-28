@@ -118,13 +118,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           version="$(jq -r .version package.json)"
+          name="$(jq -r .displayVersion package.json)"
           tag="v$version"
-          for name in windows-x64.exe windows-arm64.exe macos-arm64.zip macos-x64.zip linux-x86_64.AppImage linux-arm64.AppImage; do
-            test -s "files/ChatLook-$version-$name" || { echo "::error::ChatLook-$version-$name is missing"; exit 1; }
+          for file in windows-x64.exe windows-arm64.exe macos-arm64.zip macos-x64.zip linux-x86_64.AppImage linux-arm64.AppImage; do
+            test -s "files/ChatLook-$version-$file" || { echo "::error::ChatLook-$version-$file is missing"; exit 1; }
           done
           state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)"
           if [ "$state" = false ]; then echo "::error::$tag is already published. Please increase the version in package.json."; exit 1; fi
           if [ "$state" = true ]; then gh release delete "$tag" --yes; fi
           sed "s/VERSION/$version/g" docs/release.md > notes.md
           (cd files && sha256sum -- ChatLook-* > SHA256SUMS.txt)
-          gh release create "$tag" files/* --draft --target "$GITHUB_SHA" --title "ChatLook $version" --notes-file notes.md
+          gh release create "$tag" files/* --draft --target "$GITHUB_SHA" --title "ChatLook $name" --notes-file notes.md

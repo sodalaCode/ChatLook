@@ -24,14 +24,15 @@ export interface UpdateInstaller {
 export interface UpdateOptions { auto?: boolean; installer?: UpdateInstaller; /** For tests. */ api?: string }
 
 const releaseShape = z.object({
-  tag_name: z.string().regex(/^v?\d{1,6}\.\d{1,6}\.\d{1,6}$/),
+  tag_name: z.string().regex(/^v?\d{1,6}(\.\d{1,6}){2,3}$/),
   assets: z.array(z.object({ name: z.string(), size: z.number().int().positive(), digest: z.string().nullish(), url: z.url(), browser_download_url: z.url() })),
 });
 type Asset = z.infer<typeof releaseShape>['assets'][number];
 
+/** Up to four parts; a missing one counts as 0, so that 0.2.1 and 0.2.1.0 are the same. */
 export function isNewer(candidate: string, current: string): boolean {
   const a = candidate.split('.').map(Number), b = current.split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! > b[i]!;
+  for (let i = 0; i < 4; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   return false;
 }
 

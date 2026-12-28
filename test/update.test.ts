@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import pkg from '../package.json' with { type: 'json' };
 import { VERSION } from '../server/app.ts';
 import { isNewer, type UpdateInstaller } from '../server/update.ts';
 import { app, until } from './support/app.ts';
@@ -40,6 +41,9 @@ async function setup(installer: Partial<UpdateInstaller> | null = {}) {
 test('Versions are compared as numbers', () => {
   assert.ok(isNewer('0.1.10', '0.1.9') && isNewer('1.0.0', '0.9.9'));
   assert.ok(!isNewer('0.1.2', '0.1.2') && !isNewer('0.1.2', '0.2.0'));
+  assert.ok(isNewer('0.2.1.1', '0.2.1.0') && isNewer('0.2.1.1', '0.2.1') && isNewer('0.2.2', '0.2.1.9'));
+  assert.ok(!isNewer('0.2.1', '0.2.1.0') && !isNewer('0.2.1.0', '0.2.1'));
+  assert.ok(VERSION === pkg.version || VERSION.startsWith(`${pkg.version}.`));
 });
 
 test('Update: found, downloaded, checked and installed only on click', async () => {
@@ -64,6 +68,9 @@ test('Update: same version, wrong checksum, missing checksum, block and failure 
     t.github.tag = `v${VERSION}`;
     assert.equal((await t.check()).state, 'current');
     await assert.rejects(t.api('POST', '/update/download'), /no update/);
+    t.github.tag = 'v99.0.0.1';
+    const four = await t.check();
+    assert.deepEqual([four.state, four.version, four.manual], ['available', '99.0.0.1', null]);
     t.github.tag = 'v99.0.0';
     await t.check();
     for (const body of [Buffer.alloc(FILE.length, 'old'), Buffer.concat([FILE, FILE]), FILE.subarray(1)]) {

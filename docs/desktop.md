@@ -78,7 +78,7 @@ Once a day ChatLook asks GitHub for the latest release and shows a note if there
 
 - ChatLook checks the size and the SHA-256 checksum that GitHub states for the file and then replaces its own program file. Administrator rights are not needed. The checksum protects against damaged downloads, not against a hijacked GitHub account; only a signature helps against that.
 - The file name stays the same so that shortcuts keep working. If you do not want the version number in the name, call the file `ChatLook.exe`, for example.
-- The previous version stays next to it as `….chatlook-old` until the new one has started once. If the new one does not start, remove this ending and keep using the old one.
+- The previous version stays next to it as `….chatlook-old` until the new one has started once. If the new one does not start, remove this ending and keep using the old one. This only works as long as the new version has not yet converted the database, see the release notes; an older ChatLook refuses to open a newer database and changes nothing in it.
 - If the folder is write-protected, a link leads to the download on GitHub.
 - As long as the repository is private, GitHub shows the releases only with an access key: on GitHub, under **Settings → Developer settings → Fine-grained tokens**, create a key only for this repository with **Contents: Read-only** and enter it in ChatLook. It is stored encrypted.
 

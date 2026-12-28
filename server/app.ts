@@ -43,7 +43,8 @@ import { SecretBox } from './secrets.ts';
 import { SettingsStore } from './settings.ts';
 import { Updater, type UpdateOptions } from './update.ts';
 
-export const VERSION = pkg.version;
+/** The name of the version, with four parts; npm and the file names only know the first three. */
+export const VERSION = pkg.displayVersion;
 
 export interface StartOptions {
   dataDir: string; port?: number; host?: string; token?: string; secretKey?: Buffer; webDir: string; demo?: boolean;

@@ -10,6 +10,7 @@ import {
   app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, session, shell, Tray,
   type BrowserWindowConstructorOptions, type WebContents,
 } from 'electron';
+import pkg from '../package.json' with { type: 'json' };
 import { msg, onLanguageChange, region, setLanguage, t } from '../shared/i18n.ts';
 import { FRAME, frameOptions } from './frame.ts';
 import { chromiumLocale, spellCheckerLanguages } from './language.ts';
@@ -501,7 +502,7 @@ function about(): void {
   void dialog.showMessageBox({
     type: 'info',
     title: t('About ChatLook'),
-    message: `ChatLook ${app.getVersion()}`,
+    message: `ChatLook ${pkg.displayVersion}`,
     detail: [
       `Copyright © 2026 sodalaCode. ${t('Free software under the GNU AGPL, version 3, without any warranty.')}`,
       `Electron ${process.versions.electron}, Chromium ${process.versions.chrome}, Node.js ${process.versions.node}`,
