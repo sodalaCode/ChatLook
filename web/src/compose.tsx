@@ -1,6 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react';
 import { ALargeSmall, AppWindow, ChevronDown, ImagePlus, Lock, LockOpen, Mail, Maximize2, Minimize2, Minus, Monitor, MoreHorizontal, Paperclip, PenLine, ShieldCheck, Sparkles, SpellCheck, NotepadText, Trash2, Users, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { t } from '../../shared/i18n.ts';
 import type { Address, ComposePayload, LocalDraft, MessageFull } from '../../shared/types.ts';
 import { MAIL_FONTS } from '../../shared/mailfont.ts';
@@ -16,7 +16,7 @@ import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
 import { Avatar, Button, Check, Failed, Field, IconButton, Kind, Menu, useUi, keyText } from './ui.tsx';
 
 const PickFiles = lazy(() => import('./files.tsx').then((m) => ({ default: m.PickFiles })));
-export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null; unsaved?: boolean }
+export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null; unsaved?: boolean; /** Only the title is in view. aside: because another message was opened. */ folded?: boolean | 'aside' }
 /** Replies start next to the original where there is room, new messages in the corner; the last choice counts. */
 const sizeKey = (p: ComposePayload) => (p.mode === 'new' ? 'compose-new' : 'compose-reply');
 const startsLarge = (p: ComposePayload) => innerWidth >= 1000 && (localStorage.getItem(sizeKey(p)) ?? (p.mode === 'new' ? 'small' : 'large')) === 'large';
@@ -34,13 +34,13 @@ export function ComposeWindow({ id }: { id: number }) {
   return state && <Compose state={state} own onClose={() => window.close()} />;
 }
 
-export function Compose({ state, own = false, onClose }: { state: ComposeState; own?: boolean; onClose: () => void }) {
+export function Compose({ state, own = false, slot = 0, onClose, onFold = () => {} }: { state: ComposeState; own?: boolean; /** Position among the folded ones. */ slot?: number; onClose: () => void; onFold?: (folded: boolean) => void }) {
   const { boot, send, check, go, wanted, query } = useApp();
   const ui = useUi();
   const [p, setP] = useState(state.payload);
   const [copies, setCopies] = useState(state.payload.cc.length + state.payload.bcc.length > 0);
   const [large, setLarge] = useState(() => own || startsLarge(state.payload));
-  const [saved, setSaved] = useState(false), [folded, setFolded] = useState(false);
+  const [saved, setSaved] = useState(false), folded = !!state.folded, written = useRef(false);
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
   const [over, setOver] = useState<'files' | 'pictures' | null>(null);
@@ -57,12 +57,19 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   useEffect(() => { if (!own && (wanted || query !== searched.current)) setLarge(false); }, [own, wanted, query]);
   useEffect(() => { if (own) return; const small = () => { if (Date.now() - state.key > 500) setLarge(false); /* else the change that led here */ }; addEventListener('hashchange', small); return () => removeEventListener('hashchange', small); }, [own, state.key]);
   /** Only the title stays in view, so that one can look something up behind the window. */
-  const fold = () => { setLarge(false); setFolded(true); requestAnimationFrame(() => sheet.current?.querySelector<HTMLElement>('.unfold')?.focus()); };
-  const unfold = () => { setFolded(false); requestAnimationFrame(() => editor?.commands.focus()); };
+  const fold = () => { onFold(true); requestAnimationFrame(() => sheet.current?.querySelector<HTMLElement>('.unfold')?.focus()); };
+  const unfold = () => { onFold(false); requestAnimationFrame(() => editor?.commands.focus()); };
+  // A message in which nothing was written does not wait at the bottom of the window.
+  useEffect(() => { if (!folded) return; setLarge(false); if (state.folded === 'aside' && !written.current) onClose(); }, [folded]);
+  // The draft is open here already: a second copy would overwrite it.
+  useEffect(() => {
+    const show = (e: Event) => { const d = (e as CustomEvent<{ id: number; open: boolean }>).detail; if (d.id !== draftId.current) return; d.open = true; unfold(); };
+    addEventListener('draft', show); return () => removeEventListener('draft', show);
+  });
   const resize = () => { localStorage.setItem(sizeKey(p), large ? 'small' : 'large'); setLarge(!large); };
   /** Nothing has been written yet: the draft is only there because the message moved into this window. */
   const blank = useRef(own && location.hash.endsWith('&blank'));
-  const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = true; blank.current = false; setSaved(false); setP((x) => ({ ...x, ...patch })); }, []);
+  const change = useCallback((patch: Partial<ComposePayload>) => { touched.current = written.current = true; blank.current = false; setSaved(false); setP((x) => ({ ...x, ...patch })); }, []);
   const source = useGet<MessageFull>('source', p.relatedMessageId ? `/messages/${p.relatedMessageId}` : null).data;
 
   // S/MIME is only offered to those who have a certificate for the sender.
@@ -111,7 +118,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
     return () => { removeEventListener('pagehide', last); removeEventListener('blur', soon); removeEventListener('quit', quit); };
   }, [save]);
   // Another message takes the place of this one.
-  useEffect(() => () => { if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }, [save]);
+  useEffect(() => () => { if (written.current && !closed.current) ui.toast(t('Saved as a draft')); if (touched.current && !closed.current) void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }, [save]);
 
   /** Pictures into the text, everything else next to it. */
   const place = useRef<(list: File[], at?: number) => void>(() => {});
@@ -196,11 +203,11 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
   const pair = large && p.mode !== 'new' && source;
   return (<>
     {large && <div className="compose-desk">{pair && <aside className="original" aria-label={t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}><h2 className="subject" dir="auto">{source.subject || t('(No subject)')}</h2><MessageView m={source} open single onToggle={() => {}} /></aside>}</div>}
-    <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}${folded ? ' folded' : ''}`} ref={sheet} tabIndex={-1} role="dialog" aria-label={title}
+    <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}${folded ? ' folded' : ''}`} ref={sheet} style={{ '--place': slot } as CSSProperties} tabIndex={-1} role="dialog" aria-label={folded ? p.subject || title : title}
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver([...e.dataTransfer.items].every(isPicture) ? 'pictures' : 'files'); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
       onDropCapture={(e) => { setOver(null); const list = [...e.dataTransfer.files]; if (!list.length) return; e.preventDefault(); e.stopPropagation(); if ((e.target as Element).closest('.into')) { (e.target as Element).closest<HTMLElement>('.drop-hint')!.style.display = 'none'; place.current(list, editor?.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos); } else void attach(list); }}>
-      <header>{folded ? <button type="button" className="unfold" title={t('Open')} onClick={unfold}><PenLine size={15} /><b dir="auto">{p.subject || title}</b></button> : <h2>{title}</h2>}{saved && <small role="status">{t('Saved')}</small>}<span className="push" />{!own && <><span className="not-small">{!folded && <IconButton label={t('Minimize')} onClick={fold}><Minus size={17} /></IconButton>}<IconButton label={t('Open in a new window')} disabled={busy} onClick={() => void letGo()}><AppWindow size={16} /></IconButton><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={() => { if (folded) unfold(); else resize(); }}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></>}</header>
+      <header>{folded ? <button type="button" className="unfold" title={t('Open')} onClick={unfold}><PenLine size={15} /><b dir="auto">{p.subject || title}</b></button> : <h2>{title}</h2>}{saved && <small role="status">{t('Saved')}</small>}<span className="push" />{!own && <>{!folded && <IconButton label={t('Minimize')} onClick={fold}><Minus size={17} /></IconButton>}<span className="not-small"><IconButton label={t('Open in a new window')} disabled={busy} onClick={() => void letGo()}><AppWindow size={16} /></IconButton><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={() => { if (folded) unfold(); else resize(); }}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></>}</header>
       <div className="compose-fields">
         {(boot.accounts.length > 1 || account.aliases.length > 0) && <label className="line"><span>{t('From')}</span><select value={`${p.accountId} ${p.from ?? ''}`} disabled={p.forwardAttachmentIds.length > 0} onChange={(e) => {
           const [id, from] = e.target.value.split(' '), next = Number(id);

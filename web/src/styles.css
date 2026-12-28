@@ -692,9 +692,9 @@ a.btn { text-decoration: none; }
 .dialog > header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; } [dir=rtl] .dialog > header h2 { text-align: right; } .dialog > header > .avatar { width: 42px; height: 42px; margin-inline-end: 14px; font-size: 17px; }
 .titled > input[type=color] { width: 34px; height: 34px; }
 @media print { html, body, #root, .app { background: #fff !important; min-height: 0; } }
-.compose.folded { width: min(400px, calc(100vw - 36px)); height: auto; inset-block: auto 0; border-radius: 16px 16px 0 0; } .compose.folded > :not(header) { display: none; } .compose.folded > header { padding: 7px 8px 7px 6px; }
+.compose.folded { width: min(360px, (100vw - var(--rail, 80px) - 44px) / 3); inset-inline-end: calc(20px + var(--place) * (min(360px, (100vw - var(--rail, 80px) - 44px) / 3) + 8px)); height: auto; inset-block: auto 0; border-radius: 16px 16px 0 0; } .compose.folded > :not(header) { display: none; } .compose.folded > header { padding: 7px 8px 7px 6px; }
 .compose.folded .push { display: none; } .unfold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; text-align: start; } .unfold:hover { background: var(--fill); } .unfold svg { flex: none; color: var(--plum); } .unfold b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; } .compose.folded > header small { display: none; } .compose.folded .not-small { display: inline-flex; } .app:has(> .compose.folded) .dock { margin-bottom: 60px; }
-@media (max-width: 760px) { .compose.folded { inset-inline: 0; bottom: 61px; width: 100%; border-radius: 0; box-shadow: 0 -1px var(--line); } }
+@media (max-width: 760px) { .compose.folded { inset-inline: 0; bottom: calc(61px + var(--place) * 47px); width: 100%; border-radius: 0; box-shadow: 0 -1px var(--line); } }
 .mini .shown.other { color: color-mix(in oklab, var(--soft) 72%, var(--ink)); }
 dl.keys { margin: 0; } .settings dl.keys { border-radius: 16px; background: var(--pane); } .dialog dl.keys { padding: 4px 0 8px; gap: 14px 40px; } .keyed { display: inline-flex; gap: 4px; } .find .keyed kbd { position: static; min-width: 22px; }
 .summary.long { flex-wrap: wrap; } .summary.long > .answer { flex: 1; } .summary.long > small { flex-basis: 100%; padding-inline-start: 24px; font-size: 13px; color: var(--soft); }
@@ -703,7 +703,11 @@ dl.keys { margin: 0; } .settings dl.keys { border-radius: 16px; background: var(
 .file-note summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .18s var(--out); } .file-note[open] summary::after { transform: translateY(4px) rotate(225deg); }
 @media print { .file-note { display: none; } }
 .column > .event { container-type: inline-size; } @container (max-width: 52px) { .column > .event b { hyphens: none; overflow-wrap: normal; white-space: nowrap; text-overflow: clip !important; } .column > .event span { display: none; } }
-.event:focus-visible { z-index: 2; }
+.event:focus-visible { outline-offset: -2px; }
 .event.under > span { display: none; }
 /* Dark calendar colors would sink into the dark page. */
 .event:not(.free, .past, .tentative, .open-invite, :hover) { background: light-dark(color-mix(in oklab, var(--c) 17%, var(--paper)), color-mix(in oklab, color-mix(in oklab, var(--c) 75%, #fff) 24%, var(--paper))); }
+/* The bars of waiting messages lie below the one being written. */
+.app:has(> .compose.folded) > .compose:not(.folded) { bottom: 60px; } .app:has(> .compose.folded) > .compose:not(.folded, .large) { height: min(700px, calc(100vh - var(--bar) - 68px)); } .app:has(> .compose.folded) > .compose-desk { padding-block-end: 60px; }
+@media (max-width: 760px) { .app:has(> .compose.folded) > .compose:not(.folded) { bottom: 0; height: auto; } .app:has(> .compose:not(.folded)) > .compose.folded { visibility: hidden; } .app:has(> .compose.folded) > :is(.page, .mail) { padding-bottom: 47px; } }
+:root:has(.compose.folded) .toasts { margin-bottom: 48px; } @media (max-width: 760px) { .app:has(> .compose.folded ~ .compose.folded) > :is(.page, .mail) { padding-bottom: 94px; } :root:has(.compose.folded ~ .compose.folded) .toasts { margin-bottom: 142px; } }

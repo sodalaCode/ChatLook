@@ -140,7 +140,7 @@ export function MailPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose') || document.querySelector('.compose-desk')) return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose:not(.folded)') || document.querySelector('.compose-desk')) return;
       const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
       const run = (fn: () => unknown) => { e.preventDefault(); void fn(); };
       // Ctrl+Shift+1 to 9 run the quick steps, whatever the digit looks like with Shift.
@@ -258,7 +258,7 @@ export function MailWindow({ id }: { id: number }) {
   // The same keys as in the main window.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!mail || e.defaultPrevented || e.altKey || (e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose') || document.querySelector('.compose-desk')) return;
+      if (!mail || e.defaultPrevented || e.altKey || (e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose:not(.folded)') || document.querySelector('.compose-desk')) return;
       const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), rows = [{ ...mail, threadCount: 1, threadUnread: 0, ai: null }];
       const answers = mod && (key === 'r' ? e.shiftKey ? 'replyAll' : 'reply' : key === 'f' && e.shiftKey ? 'forward' : null);
       const run = answers ? () => compose(answer(mail, answers, boot)) : mod ? null : ({

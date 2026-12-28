@@ -30,7 +30,7 @@ export function Reader({ id, summary, onBack, actions, act }: { id: number; summ
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     const open = () => { setFinding(true); scroll.current?.parentElement?.querySelector<HTMLInputElement>('.seek input')?.select(); };
-    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && !(e.target as HTMLElement).closest?.('dialog, .compose') && !document.querySelector('.compose-desk')) { e.preventDefault(); open(); } };
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && !(e.target as HTMLElement).closest?.('dialog, .compose:not(.folded)') && !document.querySelector('.compose-desk')) { e.preventDefault(); open(); } };
     addEventListener('keydown', key); addEventListener('find', open);
     return () => { removeEventListener('keydown', key); removeEventListener('find', open); };
   }, []);

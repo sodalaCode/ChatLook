@@ -30,7 +30,7 @@ export function Find({ onMail }: { onMail: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose')) return;
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog, .compose:not(.folded)')) return;
       if (e.key === '?' && !mod && !e.altKey) { e.preventDefault(); return setKeys(true); }
       if (mod ? !['f', 'k'].includes(e.key.toLowerCase()) || e.shiftKey || e.altKey : e.key !== '/' || e.altKey) return;
       // With a message open, Ctrl+F looks in there.

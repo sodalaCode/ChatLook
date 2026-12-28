@@ -56,13 +56,17 @@ function fromMailto(url: string, base: ComposePayload): ComposePayload {
   return { ...base, to: parseAddresses(decodeURIComponent(u.pathname)).concat(parseAddresses(q('to'))), cc: parseAddresses(q('cc')), bcc: parseAddresses(q('bcc')), subject: q('subject'), html: `${q('body') ? `<p>${escapeHtml(q('body')).replace(/\r?\n/g, '<br>')}</p>` : ''}${base.html}` };
 }
 
+/** Beyond three, the one waiting longest goes to the drafts. */
+const waiting = (list: ComposeState[]) => { const folded = list.filter((x) => x.folded); return folded.length > 3 ? list.filter((x) => x !== folded[0]) : list; };
+
 export function App() {
   const boot = useBoot();
   const lang = boot?.language;
   useEffect(() => { if (lang) document.documentElement.lang = lang; document.documentElement.dir = isRtl(lang) ? 'rtl' : 'ltr'; }, [lang]);
   const ui = useUi();
   const [route, setRoute] = useState(readHash);
-  const [compose, setCompose] = useState<ComposeState | null>(null);
+  /** One is being written, up to three wait at the bottom of the window. */
+  const [mails, setMails] = useState<ComposeState[]>([]);
   const [wanted, setWanted] = useState<number | null>(null);
   const want = useCallback((id: number | null) => { if (!id || !apart()) return setWanted(id); tell({ want: id }); (window.opener as Window | null)?.focus(); }, []);
   const [query, setQuery] = useState('');
@@ -71,7 +75,9 @@ export function App() {
 
   const go = useCallback((page: Page, detail = '') => { if (apart()) { tell({ go: [page, detail] }); (window.opener as Window | null)?.focus(); return; } location.hash = `/${page}${detail ? `/${encodeURIComponent(detail)}` : ''}`; }, []);
   const openCompose = useCallback((payload: ComposePayload, draftId: number | null = null, unsaved = false) => {
-    const start = () => setCompose({ key: Date.now(), payload, draftId, unsaved });
+    const start = () => setMails((list) => [...waiting(list.map((x): ComposeState => (x.folded ? x : { ...x, folded: 'aside' }))), { key: Date.now(), payload, draftId, unsaved }]);
+    const here = { id: draftId, open: false };
+    if (draftId) { dispatchEvent(new CustomEvent('draft', { detail: here })); if (here.open) return; }
     if (!draftId || !navigator.locks) return start();
     // Open in a window of its own already: two of them would overwrite each other.
     void navigator.locks.query().then(({ held }) => { if (held?.some((x) => x.name === `draft-${draftId}`)) openDraft(draftId); else start(); }, start);
@@ -172,7 +178,9 @@ export function App() {
   if (!state || !boot) return <div className="loading">{t('Loading ChatLook …')}</div>;
   if (!boot.accounts.length && route.page !== 'settings') return <Context.Provider value={state}><div className="app bare" key={boot.language}><TitleBar /><Welcome /></div></Context.Provider>;
   const over = <>
-        {compose && <Guard key={compose.key} onFail={(e) => { setCompose(null); void ui.attempt(Promise.reject(e)); }}><Suspense><Compose state={compose} onClose={() => setCompose(null)} /></Suspense></Guard>}
+        {mails.map((x) => { const close = () => setMails((list) => list.filter((y) => y.key !== x.key)); return (
+          <Guard key={x.key} onFail={(e) => { close(); void ui.attempt(Promise.reject(e)); }}><Suspense><Compose state={x} slot={mails.filter((y) => y.folded && y.key > x.key).length} onClose={close}
+            onFold={(folded) => setMails((list) => waiting(list.map((y) => (y.key === x.key ? { ...y, folded } : folded || y.folded ? y : { ...y, folded: 'aside' }))))} /></Suspense></Guard>); })}
         {found && <Dialog title={found.sending ? t('Before you send') : t('What stands out')} onClose={() => found.decide(false)} footer={found.sending ? <><Button onClick={() => found.decide(true)}>{t('Send anyway')}</Button><Button kind="main" onClick={() => found.decide(false)}>{t('Keep editing')}</Button></> : <Button kind="main" onClick={() => found.decide(false)}>{t('OK')}</Button>}>
           <ul className="problems">{found.problems.map((x) => <li key={x} dir="auto">{x}</li>)}</ul></Dialog>}
   </>, only = alone(), draft = writing();
