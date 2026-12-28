@@ -50,11 +50,12 @@ test('subscribed calendars: address, limits, redirects', async () => {
 });
 
 test('subscribed calendars: shown, read-only, not counted as busy, read again', async () => {
-  const soon = new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10).replaceAll('-', '');
+  // Later than all events of the demo, which lie in this week and would make the time busy on some weekdays.
+  const soon = new Date(Date.now() + 8 * DAY).toISOString().slice(0, 10).replaceAll('-', '');
   let body = ics(`UID:a|DTSTART:${soon}T080000Z|DTEND:${soon}T090000Z|SUMMARY:Trip|BEGIN:VALARM|TRIGGER:-PT5M|END:VALARM`, `UID:b|DTSTART:${soon}T100000Z|DTEND:${soon}T110000Z|RRULE:FREQ=DAILY;COUNT=5|SUMMARY:Break`), broken = false;
   const w = await web((_req, res) => void (broken ? res.writeHead(500).end() : res.end(body)));
   const t = await demo(nothing, {}, { feeds: w.feeds });
-  const range = `/calendar?from=${Date.now()}&to=${Date.now() + 10 * DAY}`;
+  const range = `/calendar?from=${Date.now()}&to=${Date.now() + 16 * DAY}`;
   const shown = async () => (await t.api<CalendarOccurrence[]>('GET', range)).filter((e) => e.calendarId === cal.id);
   let cal: any;
   try {
