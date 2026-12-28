@@ -181,6 +181,8 @@ test('pinned mail leads its list; more words for the search; all files at once',
 
     const q = (text: string) => list(`q=${encodeURIComponent(text)}`);
     assert.deepEqual((await q('in:projects')).map((m) => m.subject), ['Library floor plan, version 3']);
+    const inside = (await q('in:inbox')).length; t.sql(`UPDATE folders SET name = 'Eingang' WHERE role = 'inbox'`);
+    assert.ok(inside > 0); assert.equal((await q('in:inbox')).length, inside, 'found by the name the app shows, too');
     assert.ok((await q('category:invoices')).every((m) => /Invoice/.test(m.subject))); assert.equal((await q('category:%')).length, 0);
     assert.deepEqual((await q('larger:5M')).map((m) => m.subject), ['Catalog proofs']);
 
