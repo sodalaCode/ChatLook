@@ -103,7 +103,9 @@ test('S/MIME: understands OpenSSL and is understood by it', { skip }, async () =
 
   const body = file('body.txt', Buffer.concat([Buffer.from('Content-Type: text/plain; charset=utf-8\r\n\r\n'), Buffer.from('Grüße\r\n')]));
   const head = ['-from', 'anna@company.test', '-to', 'otto@company.test', '-subject', 'x'];
-  const reads = async (raw: Buffer, state: string) => { const r = openMail(raw, 'anna@company.test', [you], roots)!; assert.equal(r.signature?.state ?? '', state); assert.equal((await parseMime(r.content)).text.trim(), 'Grüße'); };
+  // On Windows, OpenSSL writes in text mode and turns the line ends of the signed text into \r\r\n. No mail server does that.
+  const sent = (raw: Buffer) => Buffer.from(raw.toString('latin1').replaceAll('\r\r\n', '\r\n'), 'latin1');
+  const reads = async (raw: Buffer, state: string) => { const r = openMail(sent(raw), 'anna@company.test', [you], roots)!; assert.equal(r.signature?.state ?? '', state); assert.equal((await parseMime(r.content)).text.trim(), 'Grüße'); };
   const signing = ['-sign', '-in', body, '-signer', cert, '-inkey', key, ...head];
   await reads(run('cms', ...signing), 'valid');
   await reads(run('cms', ...signing, '-nodetach', '-md', 'sha512'), 'valid');
