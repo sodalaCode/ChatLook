@@ -241,7 +241,7 @@ function McpServers() {
       ))}
       <Button icon={<Plus size={16} />} onClick={() => setEdit({ id: Math.random().toString(36).slice(2, 10), label: '', url: '', token: '', isNew: true })}>{t('Connect MCP server')}</Button>
       {edit && <Dialog title={t('MCP server')} onClose={() => setEdit(null)} footer={<Button kind="main" disabled={!URL.canParse(edit.url)} onClick={() => void store()}>{t('Save')}</Button>}>
-        <Field label={t('Name')}><input autoFocus value={edit.label} onChange={(e) => setEdit({ ...edit, label: e.target.value })} placeholder={t('e.g. company wiki')} /></Field>
+        <input className="headline" autoFocus={!edit.label} value={edit.label} placeholder={t('e.g. company wiki')} aria-label={t('Name')} dir="auto" onChange={(e) => setEdit({ ...edit, label: e.target.value })} />
         <Field label={t('Address')}><input type="url" value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} placeholder="https://mcp.example.com/mcp" /></Field>
         <Field label={t('Access token')} hint={t('Only if the server asks for one')}><input type="password" autoComplete="off" value={edit.token} onChange={(e) => setEdit({ ...edit, token: e.target.value })} /></Field></Dialog>}
     </>
