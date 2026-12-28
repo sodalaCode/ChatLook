@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import ICAL from 'ical.js';
 import { strToU8, zipSync } from 'fflate';
 import { extractText } from '../server/ai/knowledge.ts';
 import { ahead, startTime } from '../server/calendar/recur.ts';
 import { CalendarService } from '../server/calendar/service.ts';
-import { ANSWERS, Db } from '../server/db.ts';
+import { ANSWERS, Db, MIGRATIONS } from '../server/db.ts';
 import { calm, EventBus } from '../server/events.ts';
 import { MailService } from '../server/mail/service.ts';
 import { Outbox } from '../server/mail/outbox.ts';
@@ -300,4 +304,26 @@ test('A PDF is read page by page and only as far as is needed', async () => {
   file += `xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
   assert.deepEqual((await extractText('a.pdf', Buffer.from(file))).split(/\s+/), pages);
   assert.deepEqual((await extractText('a.pdf', Buffer.from(file), 16)).split(/\s+/), ['one']);
+});
+
+test('An update of the database that fails half way leaves it as it was', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chatlook-update-')), file = join(dir, 'a.db');
+  const look = () => { const d = new DatabaseSync(file), r = [d.prepare('PRAGMA user_version').get()!.user_version, JSON.stringify(d.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all())]; d.close(); return r; };
+  const change = (sql: string) => { const d = new DatabaseSync(file); d.exec(sql); d.close(); };
+  try {
+    change(`${MIGRATIONS[0]!}; PRAGMA user_version = 1`);
+    // In the way of the last step, then of the indexes that follow the steps.
+    for (const name of ['contact_groups', 'outbox_items']) {
+      change(`CREATE TABLE ${name} (x)`);
+      const before = look();
+      assert.throws(() => new Db(file), /already/);
+      assert.deepEqual(look(), before); assert.equal(before[0], 1);
+      change(`DROP TABLE ${name}`);
+    }
+    new Db(file).close();
+    assert.equal(look()[0], MIGRATIONS.length);
+    const now = look(); new Db(file).close(); assert.deepEqual(look(), now);
+    change(`PRAGMA user_version = ${MIGRATIONS.length + 1}`);
+    assert.throws(() => new Db(file), /newer version/);
+  } finally { rmSync(dir, { recursive: true }); }
 });

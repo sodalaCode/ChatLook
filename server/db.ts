@@ -2,7 +2,7 @@ import { chmodSync, closeSync, openSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 import { t } from '../shared/i18n.ts';
-const MIGRATIONS = [
+export const MIGRATIONS = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE accounts (
@@ -217,12 +217,20 @@ export class Db {
     }
     this.raw = new DatabaseSync(file);
     this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA recursive_triggers = ON;');
+    try { this.#update(); }
+    catch (e) { this.close(); throw e; }
+  }
+
+  /** All or nothing: if a step fails, the version of ChatLook that was here before can still open the file. */
+  #update() {
     const { user_version } = this.get('PRAGMA user_version')!;
     if (user_version > MIGRATIONS.length) throw new Error(t('The database comes from a newer version of ChatLook.'));
-    for (let v = user_version; v < MIGRATIONS.length; v++) {
-      this.tx(() => { this.raw.exec(MIGRATIONS[v]!); this.raw.exec(`PRAGMA user_version = ${v + 1}`); });
-    }
-    this.raw.exec(INDEXES);
+    if (user_version === MIGRATIONS.length) return this.raw.exec(INDEXES);
+    this.tx(() => {
+      for (const step of MIGRATIONS.slice(user_version)) this.raw.exec(step);
+      this.raw.exec(INDEXES);
+      this.raw.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+    });
   }
 
   #stmt(sql: string) {
@@ -247,7 +255,7 @@ export class Db {
     this.#depth++;
     this.raw.exec('BEGIN IMMEDIATE');
     try { const r = fn(); this.raw.exec('COMMIT'); return r; }
-    catch (e) { this.raw.exec('ROLLBACK'); throw e; }
+    catch (e) { try { this.raw.exec('ROLLBACK'); } catch { /* with a full disk, SQLite has done it already */ } throw e; }
     finally { this.#depth--; }
   }
   close() { this.#cache.clear(); this.raw.close(); }
