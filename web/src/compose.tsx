@@ -13,7 +13,7 @@ import { EXTENSIONS, heavy, insertPictures, isPicture, smaller, Toolbar } from '
 import { Mentions } from './mention.tsx';
 import { MessageView, REMIND } from './reader.tsx';
 import { fillIn, TemplateDialog, useTemplates } from './templates.tsx';
-import { Avatar, Button, Check, Failed, Field, IconButton, Kind, Menu, useUi } from './ui.tsx';
+import { Avatar, Button, Check, Failed, Field, IconButton, Kind, Menu, useUi, keyText } from './ui.tsx';
 
 const PickFiles = lazy(() => import('./files.tsx').then((m) => ({ default: m.PickFiles })));
 export interface ComposeState { key: number; payload: ComposePayload; draftId: number | null; unsaved?: boolean }
@@ -235,7 +235,7 @@ export function Compose({ state, own = false, onClose }: { state: ComposeState; 
       {p.encrypt && ready && ready.missing.length > 0 && <p className="notice"><Lock size={16} /><span>{t('There is no trusted certificate for {address}. To get one, open a signed message from this person.', { address: ready.missing.join(', ') })}</span></p>}
       {editor && format && <Toolbar editor={editor} people={[...p.to, ...p.cc]} accountId={p.accountId} />}
       <footer>
-        <div className="send"><Button kind="main" disabled={busy} title={t('Ctrl+Enter')} onClick={() => void submit()}>{t('Send')}</Button>
+        <div className="send"><Button kind="main" disabled={busy} title={keyText(t('Ctrl+Enter'))} onClick={() => void submit()}>{t('Send')}</Button>
           <Menu label={t('Send later')} icon={<ChevronDown size={16} />}>{(done) => <Later onPick={(at) => { done(); void submit(at); }} />}</Menu></div>
         <IconButton label={t('Formatting')} on={format} onClick={() => { localStorage.setItem('compose-format', format ? 'off' : 'on'); setFormat(!format); }}><ALargeSmall size={19} /></IconButton>
         <Menu label={t('Attach file')} icon={<Paperclip size={17} />}>{(done) => <><button type="button" onClick={() => { files.current?.click(); done(); }}><Monitor size={15} />{t('From this computer …')}</button><button type="button" onClick={() => { done(); setPicking(true); }}><Mail size={15} />{t('From messages …')}</button></>}</Menu>
