@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { t as tr } from '../../shared/i18n.ts';
 import type {
   Address, AiInfo, Category, FileEntry, Folder, InviteInfo, MessageFull, MessageSummary, SenderList, Suggestion,
 } from '../../shared/types.ts';
@@ -390,7 +391,8 @@ export function searchClauses(input: string): { sql: string; args: (string | num
   if (t.attachments) out.push({ sql: 'm.has_attachments = 1', args: [] });
   if (t.seen !== undefined) out.push({ sql: 'm.seen = ?', args: [Number(t.seen)] });
   if (t.flagged) out.push({ sql: 'm.flagged = 1', args: [] });
-  if (t.folder) out.push({ sql: `f.name LIKE ? ESCAPE '\\'`, args: [`${likeQuote(t.folder)}%`] });
+  // The inbox is shown in the language of the app, whatever the server calls it.
+  if (t.folder) out.push({ sql: `(f.name LIKE ? ESCAPE '\\'${tr('Inbox').toLowerCase().startsWith(t.folder.toLowerCase()) ? ` OR f.role = 'inbox'` : ''})`, args: [`${likeQuote(t.folder)}%`] });
   if (t.category) out.push({ sql: `EXISTS (SELECT 1 FROM message_categories mc JOIN categories c ON c.id = mc.category_id WHERE mc.message_id = m.id AND c.name LIKE ? ESCAPE '\\')`, args: [`${likeQuote(t.category)}%`] });
   if (t.larger) out.push({ sql: '(SELECT COALESCE(SUM(size), 0) FROM attachments a WHERE a.message_id = m.id) > ?', args: [t.larger] });
   if (t.before !== undefined) out.push({ sql: 'm.date < ?', args: [t.before] });
