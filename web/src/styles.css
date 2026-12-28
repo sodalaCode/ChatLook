@@ -697,3 +697,7 @@ a.btn { text-decoration: none; }
 @media (max-width: 760px) { .compose.folded { inset-inline: 0; bottom: 61px; width: 100%; border-radius: 0; box-shadow: 0 -1px var(--line); } }
 .mini .shown.other { color: color-mix(in oklab, var(--soft) 72%, var(--ink)); }
 dl.keys { margin: 0; } .settings dl.keys { border-radius: 16px; background: var(--pane); } .dialog dl.keys { padding: 4px 0 8px; gap: 14px 40px; } .keyed { display: inline-flex; gap: 4px; } .find .keyed kbd { position: static; min-width: 22px; }
+.summary.long { flex-wrap: wrap; } .summary.long > .answer { flex: 1; } .summary.long > small { flex-basis: 100%; padding-inline-start: 24px; font-size: 13px; color: var(--soft); }
+.translation header small { order: 3; flex-basis: 100%; margin: -4px 0 0 23px; } [dir=rtl] .translation header small { margin: -4px 23px 0 0; }
+.file-note { padding: 11px 16px; border-radius: 14px; background: var(--pane); box-shadow: var(--edge); } .file-note summary { list-style: none; } .file-note summary::-webkit-details-marker { display: none; } .file-note summary bdi { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-note summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .18s var(--out); } .file-note[open] summary::after { transform: translateY(4px) rotate(225deg); }
