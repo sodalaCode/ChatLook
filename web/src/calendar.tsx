@@ -127,16 +127,31 @@ function Month({ days, month, events, color, onOpen, onCreate, onDay }: ViewProp
   );
 }
 
-/** Places overlapping events side by side. */
-function layout(list: CalendarOccurrence[], day: Date) {
+/**
+ * Places overlapping events. Those that start at about the same time share the width. In a week, where columns are narrow, one that
+ * starts later lies on top, moved in a little: the first line of the one below stays readable.
+ */
+function layout(list: CalendarOccurrence[], day: Date, narrow: boolean) {
   const from = day.getTime(), minutes = (t: number) => { const d = new Date(Math.min(Math.max(t, from), addDays(day, 1).getTime() - 1)); return d.getHours() * 60 + d.getMinutes() + (t >= addDays(day, 1).getTime() ? 1 : 0); };
-  const boxes = list.map((e) => ({ e, a: minutes(e.start), b: Math.max(minutes(e.end), minutes(e.start) + 24), col: 0, cols: 1 })).sort((x, y) => x.a - y.a || y.b - x.b);
-  let cluster: typeof boxes = [], end = -1;
-  const close = () => { const cols = Math.max(1, ...cluster.map((c) => c.col + 1)); cluster.forEach((c) => { c.cols = cols; }); cluster = []; };
+  const boxes = list.map((e) => ({ e, a: minutes(e.start), b: Math.max(minutes(e.end), minutes(e.start) + 24), col: 0, left: 0, width: 100, under: false })).sort((x, y) => x.a - y.a || y.b - x.b);
+  type Box = (typeof boxes)[number];
+  const meet = (x: Box, y: Box) => x.a < y.b && y.a < x.b, placed: Box[] = [];
+  let group: Box[] = [];
+  const close = () => {
+    const cols = Math.max(1, ...group.map((c) => c.col + 1)), below = placed.filter((o) => group.some((c) => meet(o, c)));
+    const left = below.length ? Math.min(60, Math.max(...below.map((o) => o.left)) + 14) : 0;
+    for (const o of below) o.under ||= group.some((c) => meet(o, c) && c.a - o.a < 60);
+    for (const c of group) {
+      let span = 1;
+      while (c.col + span < cols && !group.some((o) => o.col === c.col + span && meet(o, c))) span++;
+      c.left = left + c.col * (100 - left) / cols; c.width = span * (100 - left) / cols;
+    }
+    placed.push(...group); group = [];
+  };
   for (const box of boxes) {
-    if (box.a >= end) close();
-    while (cluster.some((c) => c.col === box.col && c.b > box.a)) box.col++;
-    cluster.push(box); end = Math.max(cluster.length === 1 ? 0 : end, box.b);
+    if (!group.some((c) => meet(c, box)) || (narrow && box.a >= group[0]!.a + 30)) close();
+    while (group.some((c) => c.col === box.col && meet(c, box))) box.col++;
+    group.push(box);
   }
   close();
   return boxes;
@@ -179,9 +194,10 @@ function Grid({ days, events, color, onOpen, onCreate, onDay }: ViewProps & { on
               at.setHours(0, m); onCreate(at);
             }}>
               {isToday(d) && <i className="now" style={{ top: hour * HOUR_PX }} />}
-              {layout(events.filter((e) => !isFull(e) && covers(e, d)), d).map(({ e, a, b, col, cols: n }) => (
-                <button key={e.key} type="button" className={`event ${e.showAs}${e.myStatus === 'declined' ? ' declined' : ''}${e.myStatus === 'needs-action' ? ' open-invite' : ''}${b - a < 45 ? ' short' : b - a < 75 ? ' tight' : ''}${e.end < now.getTime() ? ' past' : ''}`} onClick={() => onOpen(e)}
-                  style={{ '--c': color(e), top: a / 60 * HOUR_PX, height: (b - a) / 60 * HOUR_PX - 2, insetInlineStart: `${col / n * 100}%`, width: `calc(${100 / n}% - 4px)` } as React.CSSProperties}>
+              {layout(events.filter((e) => !isFull(e) && covers(e, d)), d, days.length > 1).map(({ e, a, b, left, width, under }) => (
+                <button key={e.key} type="button" className={`event ${e.showAs}${e.myStatus === 'declined' ? ' declined' : ''}${e.myStatus === 'needs-action' ? ' open-invite' : ''}${b - a < 45 ? ' short' : b - a < 75 || under ? ' tight' : ''}${under ? ' under' : ''}${e.end < now.getTime() ? ' past' : ''}`} onClick={() => onOpen(e)}
+                  style={{ '--c': color(e), top: a / 60 * HOUR_PX, height: (b - a) / 60 * HOUR_PX - 2, insetInlineStart: `${left}%`, width: `calc(${width}% - 4px)` } as React.CSSProperties}
+                  title={`${e.title || t('(No title)')}\n${time(e.start)} – ${time(e.end)}${e.location && `, ${e.location}`}`}>
                   <b><bdi>{e.title || t('(No title)')}</bdi></b><span>{time(e.start)}{e.location && <>, <bdi>{e.location}</bdi></>}</span></button>
               ))}
             </div>
