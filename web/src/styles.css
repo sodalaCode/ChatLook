@@ -718,3 +718,6 @@ dl.keys { margin: 0; } .settings dl.keys { border-radius: 16px; background: var(
 @media (max-width: 480px) { .server { grid-template-columns: minmax(0, 1fr) 68px; } } @media (min-width: 481px) { .server > :last-child { grid-column: auto; } }
 .dialog .wizard > .buttons:last-child { position: sticky; bottom: -24px; margin: 0 -24px -24px; padding: 12px 24px 18px; background: var(--raised); border-top: 1px solid var(--line); }
 @media (max-width: 760px) { .dialog .wizard > .buttons:last-child { margin-inline: -20px; padding-inline: 20px; } }
+/* Low windows: the bar below a message keeps to one line, a draft leaves the message its half. */
+@media (max-height: 600px) { .dock { margin: 0 8px 8px; } .dock.slim { flex-wrap: nowrap; padding-block: 5px; } .dock.slim:not(:has(.short)) > span:not(.pulse) { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dock.slim:has(.short) { flex-wrap: wrap; } .dock.slim > .icon-btn { order: 3; } .dock.slim > .btn { padding-inline: 10px; } .dock:not(.slim) > header { padding-block: 6px 2px; } .dock footer { padding-block: 4px 8px; } }
+@media (max-height: 600px) { @container (max-width: 480px) { .dock.slim:not(:has(.short)) { flex-wrap: wrap; gap: 4px 8px; } .dock.slim:not(:has(.short)):has(> .icon-btn) > span:not(.pulse) { flex-basis: calc(100% - 60px); } .dock.slim > .icon-btn { order: 1; } } }
