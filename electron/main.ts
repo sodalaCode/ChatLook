@@ -320,6 +320,14 @@ function guard(contents: WebContents): void {
     if (drawsBar(url)) { framed.add(child); child.once('closed', () => framed.delete(child)); }
     child.once('ready-to-show', () => child.show());
   });
+  // Ctrl and the mouse wheel, as in every browser; the size stays after a restart.
+  // One notch may be reported twice, and a touchpad reports far more than anyone means.
+  let zoomed = 0;
+  contents.on('zoom-changed', (_event, direction) => {
+    if (Date.now() - zoomed < 40) return;
+    zoomed = Date.now();
+    contents.setZoomLevel(Math.min(4, Math.max(-3, contents.getZoomLevel() + (direction === 'in' ? 0.5 : -0.5))));
+  });
   contents.on('context-menu', (_event, params) => {
     const owner = BrowserWindow.fromWebContents(contents);
     if (owner) showContextMenu(owner, contents, params, openExternal);
