@@ -28,6 +28,13 @@ export default function TasksPage() {
     refresh('tasks', 'today');
     return ok;
   };
+  const drop = async (x: Task) => {
+    if (await ui.attempt(api('DELETE', `/tasks/${x.id}`)) === undefined) return;
+    refresh('tasks', 'today');
+    // A reminder that has already come does not come again.
+    const { id: _id, createdAt: _at, ...rest } = x, again = { ...rest, remindAt: x.remindAt && x.remindAt > Date.now() ? x.remindAt : null };
+    ui.toast(t('Task deleted'), { ms: 8000, action: { label: t('Undo'), run: () => void ui.attempt(api('POST', '/tasks', again)).then(() => refresh('tasks', 'today')) } });
+  };
   /** The sentence in the field becomes a filled-in form, which the user saves. */
   const understand = async () => {
     setReading(true);
@@ -53,7 +60,7 @@ export default function TasksPage() {
       {groups.map(([name, list]) => list.length > 0 && <section key={name}><h2>{name}<small>{list.length}</small></h2><ul className="tasks group">{list.map((x) => (
         <li key={x.id} className={x.done ? 'done' : ''}><input type="checkbox" className="round" checked={x.done} aria-label={t('{title} done', { title: x.title })} onChange={(e) => void put(x, { done: e.target.checked })} />
           <button type="button" onClick={() => setEdit(x)}><span dir="auto">{x.title}{!!x.steps?.length && <em>{x.steps.filter((s) => s.done).length}/{x.steps.length}</em>}{x.notes && <small>{x.notes}</small>}</span>{x.repeat && <Repeat size={14} aria-label={t(REPEAT[x.repeat])} />}{!x.done && !!x.remindAt && x.remindAt > Date.now() && <Bell size={14} aria-label={t('Reminder')} />}{x.priority === 'high' && <i className="high">{t('Important')}</i>}{x.due && <time className={!x.done && x.due < today ? 'late' : ''}><CalendarDays size={13} />{new Date(`${x.due}T00:00:00`).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</time>}</button>
-          <IconButton label={t('Delete')} onClick={() => void ui.attempt(api('DELETE', `/tasks/${x.id}`), t('Task deleted')).then(() => refresh('tasks'))}><Trash2 size={15} /></IconButton></li>))}</ul></section>)}
+          <IconButton label={t('Delete')} onClick={() => void drop(x)}><Trash2 size={15} /></IconButton></li>))}</ul></section>)}
       {all.some((x) => x.done) && <Button kind="quiet" onClick={() => setShowDone(!showDone)}>{showDone ? t('Hide completed') : t('Show completed')}</Button>}
       {edit && <TaskDialog key={edit.id ?? 0} value={edit} onClose={() => setEdit(null)} onSaved={() => { if (!edit.id) { setTitle(''); setDue(''); } }} />}
       <Suspense>{event && <NewEvent title={event.title} location={event.location} start={event.start} end={event.end} allDay={event.allDay} more={{ rrule: event.rrule, attendees: event.attendees }} onSaved={() => setTitle('')} onClose={() => setEvent(null)} />}</Suspense>
