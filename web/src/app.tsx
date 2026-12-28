@@ -67,6 +67,9 @@ export function App() {
   const [route, setRoute] = useState(readHash);
   /** One is being written, up to three wait at the bottom of the window. */
   const [mails, setMails] = useState<ComposeState[]>([]);
+  // In another language everything is built anew. Open messages go to the drafts then: here they would come back as they were at the start.
+  const [spoken, setSpoken] = useState(lang);
+  if (lang !== spoken) { setSpoken(lang); if (spoken) setMails([]); }
   const [wanted, setWanted] = useState<number | null>(null);
   const want = useCallback((id: number | null) => { if (!id || !apart()) return setWanted(id); tell({ want: id }); (window.opener as Window | null)?.focus(); }, []);
   const [query, setQuery] = useState('');

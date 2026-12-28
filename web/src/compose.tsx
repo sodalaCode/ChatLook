@@ -40,7 +40,7 @@ export function Compose({ state, own = false, slot = 0, onClose, onFold = () => 
   const [p, setP] = useState(state.payload);
   const [copies, setCopies] = useState(state.payload.cc.length + state.payload.bcc.length > 0);
   const [large, setLarge] = useState(() => own || startsLarge(state.payload));
-  const [saved, setSaved] = useState(false), folded = !!state.folded, written = useRef(false);
+  const [saved, setSaved] = useState(false), folded = !!state.folded, written = useRef(!!state.unsaved);
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState<{ open: boolean; prompt: string; busy: boolean; note: string }>({ open: false, prompt: '', busy: false, note: '' });
   const [over, setOver] = useState<'files' | 'pictures' | null>(null);
@@ -162,6 +162,8 @@ export function Compose({ state, own = false, slot = 0, onClose, onFold = () => 
     if (await send({ ...p, sign, html: editor?.getHTML() ?? p.html }, { sendAt, draftId: draftId.current, alive: (last) => { if (under.current === 'stopped') return false; if (last) under.current = 'gone'; return true; } })) return onClose();
     if (under.current as string === 'stopped') return; // closed in the meantime
     closed.current = false; setBusy(false);
+    // It did not leave, and its place has been taken in the meantime.
+    if (!sheet.current && touched.current) { ui.toast(t('Saved as a draft')); void save(latest.current, true).then(() => refresh('drafts', 'boot'), () => {}); }
   };
   const close = async () => {
     if (under.current === 'gone') return;
@@ -204,7 +206,7 @@ export function Compose({ state, own = false, slot = 0, onClose, onFold = () => 
   return (<>
     {large && <div className="compose-desk">{pair && <aside className="original" aria-label={t('Original message from {name}, {date}', { name: nameOf(source.from), date: when(source.date) })}><h2 className="subject" dir="auto">{source.subject || t('(No subject)')}</h2><MessageView m={source} open single onToggle={() => {}} /></aside>}</div>}
     <section className={`compose${large ? ' large' : ''}${pair ? ' paired' : ''}${over ? ' over' : ''}${folded ? ' folded' : ''}`} ref={sheet} style={{ '--place': slot } as CSSProperties} tabIndex={-1} role="dialog" aria-label={folded ? p.subject || title : title}
-      onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
+      onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (!folded) void submit(); /* not what is out of sight */ } if (e.key === 'Escape' && !e.defaultPrevented) void close(); }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver([...e.dataTransfer.items].every(isPicture) ? 'pictures' : 'files'); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}
       onDropCapture={(e) => { setOver(null); const list = [...e.dataTransfer.files]; if (!list.length) return; e.preventDefault(); e.stopPropagation(); if ((e.target as Element).closest('.into')) { (e.target as Element).closest<HTMLElement>('.drop-hint')!.style.display = 'none'; place.current(list, editor?.view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos); } else void attach(list); }}>
       <header>{folded ? <button type="button" className="unfold" title={t('Open')} onClick={unfold}><PenLine size={15} /><b dir="auto">{p.subject || title}</b></button> : <h2>{title}</h2>}{saved && <small role="status">{t('Saved')}</small>}<span className="push" />{!own && <>{!folded && <IconButton label={t('Minimize')} onClick={fold}><Minus size={17} /></IconButton>}<span className="not-small"><IconButton label={t('Open in a new window')} disabled={busy} onClick={() => void letGo()}><AppWindow size={16} /></IconButton><IconButton label={large ? t('Make smaller') : t('Make larger')} onClick={() => { if (folded) unfold(); else resize(); }}>{large ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton></span><IconButton label={t('Close and save')} onClick={() => void close()}><X size={18} /></IconButton></>}</header>
